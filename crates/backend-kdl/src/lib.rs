@@ -1,22 +1,21 @@
 #![feature(default_field_values)]
 #![feature(try_blocks)]
-// `wit_bindgen`'s generated code triggers this, see the `generate!` call below
 
-use crate::spyglass::config::host::log;
+use crate::config::Config;
 use exports::spyglass::config::plugin::Guest;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::default::Default;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use miette::{Context, Diagnostic as MietteDiagnostic, IntoDiagnostic};
 
-use crate::schema::{Bind, KdlConfig};
+use crate::schema::KdlConfig;
 use crate::spyglass::config::types::{
-    Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Initial, Label, Severity,
+    Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Initial, Keystate, Label, Severity,
 };
 
+mod config;
 mod schema;
 
 wit_bindgen::generate!({
@@ -86,9 +85,7 @@ fn write_default_kdl() -> miette::Result<KdlConfig> {
 }
 
 struct EngineImpl {
-    config: RefCell<KdlConfig>,
-
-    action_callbacks: HashMap<BindingId, Bind>,
+    config: RefCell<Config>,
 }
 
 impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
@@ -96,7 +93,7 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         let config_path = get_config_path();
         let name = config_path.to_string_lossy();
 
-        let config = try {
+        let kdl_config = try {
             if config_path.exists() {
                 let string = fs::read_to_string(&config_path)
                     .into_diagnostic()
@@ -110,25 +107,22 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             }
         }?;
 
-        log(&format!("{config:?}"));
-
-        let actions = (0u32..).zip(config.base.binds.clone()).collect();
+        let config = Config::new(kdl_config).map_err(|err| to_wit_tree(err.as_ref(), None))?;
 
         Ok(Self {
             config: config.into(),
-            action_callbacks: actions,
         })
     }
 
     fn init(&self) -> ::core::result::Result<Initial, DiagnosticTree> {
-        let config = self.config.borrow();
+        let bg = &self.config.borrow().get_background();
 
         Ok(Initial {
             background: spyglass::config::types::Rgba {
-                r: config.base.theme.background.r,
-                g: config.base.theme.background.g,
-                b: config.base.theme.background.b,
-                a: config.base.theme.background.a,
+                r: bg.r,
+                g: bg.g,
+                b: bg.b,
+                a: bg.a,
             },
         })
     }
@@ -140,45 +134,29 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
     fn get_remap_table(
         &self,
     ) -> ::core::result::Result<_rt::Vec<(String, String)>, DiagnosticTree> {
-        let config = self.config.borrow();
-
-        Ok(config
-            .base
-            .remaps
-            .iter()
-            .map(|x| (x.original.clone(), x.remapped.clone()))
-            .collect())
+        Ok(self.config.borrow().get_remap_table())
     }
 
     fn get_resolution(&self) -> ::core::option::Option<(u32, u32)> {
-        let config = self.config.borrow();
-
-        config.base.resolution.as_ref().map(|x| (x.0, x.1))
+        self.config
+            .borrow()
+            .get_resolution()
+            .map(|res| (res.0, res.1))
     }
 
     fn get_actions(&self) -> ::core::result::Result<_rt::Vec<Binding>, DiagnosticTree> {
-        Ok(self
-            .action_callbacks
-            .iter()
-            .map(|(id, bind)| Binding {
-                id: *id,
-                combo: bind.key.clone(),
-            })
-            .collect())
+        Ok(self.config.borrow().get_actions())
     }
 
     fn action_callback(
         &self,
         id: BindingId,
+        s: Keystate,
     ) -> ::core::result::Result<Disposition, DiagnosticTree> {
-        let Some(bind) = self.action_callbacks.get(&id) else {
-            log(&format!("suspicious action_callback, id {id:?} not found?"));
-            return Ok(Disposition::PassThrough);
-        };
-
-        log(&format!("got action! {bind:?}, id {id:?}"));
-
-        Ok(Disposition::PassThrough)
+        self.config
+            .borrow_mut()
+            .action_callback(id, s)
+            .map_err(|err| to_wit_tree(err.as_ref(), None))
     }
 }
 

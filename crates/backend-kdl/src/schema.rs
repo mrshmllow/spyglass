@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use hex_color::HexColor;
 
-#[derive(Default, Debug, PartialEq, knus::Decode)]
+#[derive(Default, Clone, Debug, PartialEq, knus::Decode)]
 pub struct Sensitivity {
     #[knus(argument, default = 1.0)]
     pub value: f64,
@@ -13,7 +15,7 @@ pub struct Sensitivity {
 pub struct Input {
     /// Will override the parent wayland session's value.
     #[knus(child, unwrap(argument))]
-    pub layout: Option<String>,
+    pub layout: Option<Arc<String>>,
     /// Will override the parent wayland session's value.
     #[knus(child, unwrap(argument))]
     pub repeat_rate: Option<i32>,
@@ -21,17 +23,11 @@ pub struct Input {
     #[knus(child, unwrap(argument))]
     pub repeat_delay: Option<i32>,
 
-    #[knus(child, default)]
-    pub sensitivity: Sensitivity,
-
-    /// Instead of only confining the pointer when minecraft requests, confine all of the time.
-    ///
-    /// Stops you from leaving the game when flicking in inventories
     #[knus(child)]
-    pub always_confine_pointer: bool,
+    pub sensitivity: Option<Sensitivity>,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::DecodeScalar)]
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::DecodeScalar)]
 pub enum Anchor {
     TopLeft,
     Top,
@@ -43,7 +39,7 @@ pub enum Anchor {
     BottomRight,
 }
 
-#[derive(Debug, Default, PartialEq, Eq, knus::DecodeScalar, Clone)]
+#[derive(Debug, Default, PartialEq, Eq, knus::DecodeScalar, Clone, Hash, Copy)]
 pub enum Gamestate {
     #[default]
     Always,
@@ -53,15 +49,16 @@ pub enum Gamestate {
 #[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
 pub struct Bind {
     #[knus(argument)]
-    pub key: String,
+    pub key: Arc<String>,
 
     /// Only apply when game is in given state
-    #[knus(argument, default)]
+    #[knus(property, default)]
     pub when: Gamestate,
 
-    #[knus(argument)]
-    pub toggle_scene: Option<String>,
-    #[knus(argument, default)]
+    #[knus(property)]
+    pub toggle_scene: Option<Arc<String>>,
+
+    #[knus(property, default)]
     pub toggle_floating: bool,
 }
 
@@ -73,20 +70,20 @@ pub struct Remap {
     pub remapped: String,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::DecodeScalar)]
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::DecodeScalar)]
 pub enum CursorShapeValue {
     #[default]
     Default,
     Crosshair,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::Decode)]
 pub struct NinbAnchor {
     #[knus(argument, default)]
     pub anchor: Anchor,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::Decode)]
 pub struct CursorShape {
     #[knus(argument, default)]
     pub shape: CursorShapeValue,
@@ -94,14 +91,14 @@ pub struct CursorShape {
 
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct Theme {
-    #[knus(property, str)]
-    pub background: HexColor,
+    #[knus(property, str, default=Some(HexColor::default()))]
+    pub background: Option<HexColor>,
 
     #[knus(child)]
-    pub ninb_anchor: NinbAnchor,
+    pub ninb_anchor: Option<NinbAnchor>,
 
     #[knus(child)]
-    pub cursor_shape: CursorShape,
+    pub cursor_shape: Option<CursorShape>,
 }
 
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
@@ -127,7 +124,7 @@ pub struct ColourKey {
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct Mirror {
     #[knus(argument)]
-    pub name: String,
+    pub name: Arc<String>,
 
     #[knus(child)]
     pub src: Dimensions,
@@ -138,69 +135,54 @@ pub struct Mirror {
     pub colour_keys: Vec<ColourKey>,
 }
 
-#[derive(Debug, PartialEq, Eq, Default, knus::Decode)]
+#[derive(Debug, Hash, PartialEq, Eq, Default, knus::Decode, Clone)]
 pub struct Resolution(#[knus(argument)] pub u32, #[knus(argument)] pub u32);
 
 #[derive(Debug, PartialEq, Default, knus::Decode)]
 pub struct Scene {
     #[knus(argument)]
-    pub name: String,
+    pub name: Arc<String>,
 
     #[knus(child)]
     pub resolution: Option<Resolution>,
 
-    #[knus(child)]
+    #[knus(children(name = "extend"), unwrap(argument))]
+    pub extends: Vec<Arc<String>>,
+
+    #[knus(child, default)]
     pub input: Input,
+
     #[knus(child)]
     pub theme: Theme,
 
-    #[knus(children(name = "bind"))]
-    pub binds: Vec<Bind>,
+    #[knus(children(name = "action"))]
+    pub actions: Vec<Arc<Bind>>,
     #[knus(children(name = "remap"))]
-    pub remaps: Vec<Remap>,
+    pub remaps: Vec<Arc<Remap>>,
     #[knus(children(name = "mirror"))]
-    pub mirrors: Vec<Mirror>,
+    pub mirrors: Vec<Arc<Mirror>>,
 }
 
 #[derive(Debug, PartialEq, Default, knus::Decode)]
 pub struct Profile {
     #[knus(argument)]
-    pub name: String,
+    pub name: Arc<String>,
+
+    #[knus(property)]
+    pub default_scene: Arc<String>,
+
     #[knus(children(name = "scene"))]
-    pub scenes: Vec<Scene>,
-    #[knus(children(name = "remap"))]
-    pub remap: Vec<Remap>,
-    #[knus(children(name = "bind"))]
-    pub binds: Vec<Bind>,
+    pub scenes: Vec<Arc<Scene>>,
+
+    #[knus(child, default)]
+    pub input: Input,
 }
 
 #[derive(Debug, PartialEq, Default, knus::Decode)]
 pub struct KdlConfig {
-    #[knus(child)]
-    pub base: Scene,
     #[knus(children(name = "profile"))]
-    pub profiles: Vec<Profile>,
-}
+    pub profiles: Vec<Arc<Profile>>,
 
-// mod binding {
-//     use serde::{Deserialize, Deserializer, Serializer};
-//
-//     use crate::Binding;
-//
-//     #[expect(clippy::trivially_copy_pass_by_ref)]
-//     pub fn serialize<S>(val: &Binding, serializer: S) -> Result<S::Ok, S::Error>
-//     where
-//         S: Serializer,
-//     {
-//         let str = crate::spyglass::config::host::serialize_binding(*val);
-//         serializer.serialize_str(&str)
-//     }
-//
-//     pub fn deserialize<'de, D>(deserializer: D) -> Result<Binding, D::Error>
-//     where
-//         D: Deserializer<'de>,
-//     {
-//         let s = String::deserialize(deserializer)?;
-//         crate::spyglass::config::host::deserialize_binding(&s).map_err(serde::de::Error::custom)
-//     }
-// }
+    #[knus(child, unwrap(argument))]
+    pub default_profile: Arc<String>,
+}

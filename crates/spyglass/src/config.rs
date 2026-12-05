@@ -277,14 +277,38 @@ impl ConfigEngine {
     pub(crate) fn action_callback(
         &mut self,
         id: u32,
+        s: wayland_client::protocol::wl_keyboard::KeyState,
     ) -> miette::Result<Disposition, SpyglassError> {
-        Ok(self
+        let disposition = self
             .bindings
             .spyglass_config_plugin()
             .engine()
-            .call_action_callback(&mut self.store, self.engine, id)?
+            .call_action_callback(
+                &mut self.store,
+                self.engine,
+                id,
+                match s {
+                    wayland_client::protocol::wl_keyboard::KeyState::Released => {
+                        spyglass::config::types::Keystate::Released
+                    }
+                    wayland_client::protocol::wl_keyboard::KeyState::Pressed => {
+                        spyglass::config::types::Keystate::Pressed
+                    }
+                    _ => {
+                        // repeated or unknown... just pass through
+                        return Ok(Disposition::PassThrough);
+                    }
+                },
+            )?
             .map_err(WitDiagnostic::new)
-            .map_err(Box::new)?)
+            .map_err(Box::new)?;
+
+        // any action callback may have reconfigured the plugin
+        // (e.g. a scene switch), so refresh what we cache
+        self.refresh_waited_actions()?;
+        self.refresh_remap_table()?;
+
+        Ok(disposition)
     }
 
     #[instrument(skip(self), ret)]
@@ -301,8 +325,6 @@ impl ConfigEngine {
             .into_iter()
             .map(|x| state.deserialize_binding(&x.combo).map(|b| (b, x.id)))
             .collect::<Result<HashMap<_, _>, _>>()?;
-
-        info!(bindings = ?self.current_remaps, "built waited actions");
 
         Ok(())
     }

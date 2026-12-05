@@ -112,6 +112,11 @@ pub struct App {
     pub(crate) config: ConfigEngine,
 
     pub(crate) ui_active: bool,
+
+    /// last size of the host window, before any config resolution override
+    pub(crate) host_size: Option<Size<i32, Logical>>,
+    /// the config resolution override currently applied to the guest
+    pub(crate) resolution_override: Option<Size<i32, Logical>>,
 }
 
 impl App {
@@ -173,13 +178,39 @@ impl App {
         Ok(socket_name)
     }
 
+    /// Re-apply the configured resolution override to the guest if it changed.
+    fn sync_resolution(&mut self) -> Result<(), SpyglassError> {
+        let resolution_override = self.config.get_resolution()?;
+        if resolution_override == self.resolution_override {
+            return Ok(());
+        }
+
+        self.resolution_override = resolution_override;
+
+        match resolution_override {
+            Some(size) => self.guest.handle(HostEvent::Resize(size)),
+            // the configured resolution went away, we fall back to the host's size again.
+            None if let Some(size) = self.host_size => {
+                self.guest.handle(HostEvent::Resize(size));
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
-            if let HostEvent::Resize(_) = ev
-                && let Some(size_override) = self.config.get_resolution()?
-            {
-                self.guest.handle(HostEvent::Resize(size_override));
-                continue;
+            if let HostEvent::Resize(size) = ev {
+                self.host_size = Some(size);
+
+                let resolution_override = self.config.get_resolution()?;
+                self.resolution_override = resolution_override;
+
+                if let Some(size) = resolution_override {
+                    self.guest.handle(HostEvent::Resize(size));
+                    continue;
+                }
             }
             if let HostEvent::KeyboardKey {
                 key, state, time, ..
@@ -193,12 +224,17 @@ impl App {
 
                 if let Some(ref binding) = binding
                     && let Some(action_id) = self.config.action_ids.get(binding)
-                    && matches!(
-                        self.config.action_callback(*action_id)?,
-                        Disposition::Consume
-                    )
                 {
-                    continue;
+                    let should_consume = matches!(
+                        self.config.action_callback(*action_id, state)?,
+                        Disposition::Consume
+                    );
+
+                    self.sync_resolution()?;
+
+                    if should_consume {
+                        continue;
+                    }
                 }
 
                 if let Some(binding) = binding
