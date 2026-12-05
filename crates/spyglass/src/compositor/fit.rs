@@ -1,66 +1,37 @@
-use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
+use smithay::utils::{Point, Rectangle, Size};
 
 pub struct Fit<T> {
-    pub dst: Rectangle<i32, Physical>,
-
-    guest: Size<f64, T>,
+    pub dst: Rectangle<i32, T>,
 }
 
 impl<T> Fit<T> {
-    /// Takes the host size and the guest's size, and centres the guest scaled to fit inside the
-    /// host
-    #[expect(clippy::cast_possible_truncation)]
-    pub fn translate_size(host: Size<i32, T>, guest: Size<i32, T>) -> Self {
-        let (ow, oh, iw, ih) = (
-            i64::from(host.w),
-            i64::from(host.h),
-            i64::from(guest.w),
-            i64::from(guest.h),
-        );
-
-        let (w, h) = if ow * ih <= oh * iw {
-            // width-limited
-            (ow, (ih * ow + iw / 2) / iw)
-        } else {
-            // height-limited
-            ((iw * oh + ih / 2) / ih, oh)
-        };
-
+    /// Puts the guest centered in the host, does not scale.
+    pub fn centered(host: Size<i32, T>, guest: Size<i32, T>) -> Self {
+        let x = (host.w - guest.w).div_euclid(2);
+        let y = (host.h - guest.h).div_euclid(2);
         Self {
-            dst: Rectangle::<i32, Physical>::new(
-                Point::new(((ow - w) / 2) as i32, ((oh - h) / 2) as i32),
-                Size::new(w as i32, h as i32),
-            ),
-            guest: guest.to_f64(),
+            dst: Rectangle::new(Point::new(x, y), guest),
         }
     }
 
-    /// Translate host-local pointer motion to guest local motion
-    ///
-    /// Returns None if the motion lies in the letterboxing
-    pub fn host_motion_to_guest(&self, motion: Point<f64, Logical>) -> Option<Point<f64, Logical>> {
-        let dst = self.dst.to_f64();
+    /// Host-local -> guest-local. None if the point is outside the geust.
+    pub fn host_to_guest(&self, point: Point<f64, T>) -> Option<Point<f64, T>> {
+        let u = point.x - f64::from(self.dst.loc.x);
+        let v = point.y - f64::from(self.dst.loc.y);
+        let (w, h) = (f64::from(self.dst.size.w), f64::from(self.dst.size.h));
 
-        let u = (motion.x - dst.loc.x) * (self.guest.w / dst.size.w);
-        let v = (motion.y - dst.loc.y) * (self.guest.h / dst.size.h);
-
-        // outside of the guest, aka inside a letterboxing bar, so just ignore
-        if !((0.0..self.guest.w).contains(&u)) || !((0.0..self.guest.h).contains(&v)) {
-            return None;
-        }
-
-        Some(Point::new(u, v))
+        ((0.0..w).contains(&u) && (0.0..h).contains(&v)).then(|| Point::new(u, v))
     }
 
-    pub(crate) fn guest_motion_to_guest(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
-        let dst = self.dst.to_f64();
-
-        let u = pos.x.clamp(0.0, self.guest.w);
-        let v = pos.y.clamp(0.0, self.guest.h);
-
-        Point::from((
-            dst.loc.x + u * dst.size.w / self.guest.w,
-            dst.loc.y + v * dst.size.h / self.guest.h,
-        ))
+    /// Guest-local -> host-local
+    pub fn guest_to_host(&self, point: Point<f64, T>) -> Point<f64, T> {
+        let u = point.x.clamp(0.0, f64::from(self.dst.size.w));
+        let v = point.y.clamp(0.0, f64::from(self.dst.size.h));
+        Point::new(u + f64::from(self.dst.loc.x), v + f64::from(self.dst.loc.y))
     }
+}
+
+pub fn retag<A, B>(s: Size<i32, A>) -> Size<i32, B> {
+    let (w, h): (i32, i32) = s.into();
+    Size::from((w, h))
 }

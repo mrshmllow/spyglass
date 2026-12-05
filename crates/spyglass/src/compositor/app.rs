@@ -56,6 +56,7 @@ pub enum HostEvent {
     PointerEnter {
         surface_x: f64,
         surface_y: f64,
+        host_size: Option<Size<i32, Logical>>,
     },
     PointerLeave,
     PointerMotion {

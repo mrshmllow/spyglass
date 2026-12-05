@@ -436,7 +436,7 @@ impl Host {
             return;
         };
 
-        let pos = Fit::translate_size(size, guest_size).guest_motion_to_guest(pos);
+        let pos = Fit::centered(size, guest_size).guest_to_host(pos);
 
         if let Some(ref warp) = self.pointer_warp {
             debug!("warped via WpPointerWarpV1");
@@ -739,6 +739,11 @@ impl Dispatch<WlPointer, ()> for Host {
                 state.events.push(HostEvent::PointerEnter {
                     surface_x,
                     surface_y,
+                    host_size: if let Phase::Mapped { size } = state.window.phase {
+                        Some(size)
+                    } else {
+                        None
+                    },
                 });
             }
             wl_pointer::Event::Leave { .. } => {

@@ -220,6 +220,17 @@ impl Guest {
         self.output.set_preferred(mode);
     }
 
+    /// Maps a host-window-local point into guest coordinates.
+    fn host_to_guest_point(
+        &self,
+        host: Point<f64, Logical>,
+        host_size: Option<Size<i32, Logical>>,
+    ) -> Option<Point<f64, Logical>> {
+        host_size.map_or(Some(host), |host_size| {
+            Fit::centered(host_size, self.size).host_to_guest(host)
+        })
+    }
+
     #[expect(clippy::too_many_lines)]
     pub(crate) fn handle(&mut self, ev: HostEvent) {
         match ev {
@@ -297,23 +308,29 @@ impl Guest {
             HostEvent::PointerEnter {
                 surface_x,
                 surface_y,
+                host_size
             } => {
                 self.is_pointer_over = true;
 
                 let Some(surface) = self.surface.clone() else {
                     return;
                 };
-                let serial = SERIAL_COUNTER.next_serial();
 
-                self.pointer_handle.clone().motion(
-                    self,
-                    Some((surface.clone(), Point::<f64, Logical>::from((0.0, 0.0)))),
-                    &MotionEvent {
-                        location: Point::new(surface_x, surface_y),
-                        serial,
-                        time: InputTime::now(),
-                    },
-                );
+                if let Some(location) =
+                    self.host_to_guest_point(Point::new(surface_x, surface_y), host_size)
+                {
+                    let serial = SERIAL_COUNTER.next_serial();
+
+                    self.pointer_handle.clone().motion(
+                        self,
+                        Some((surface.clone(), Point::<f64, Logical>::from((0.0, 0.0)))),
+                        &MotionEvent {
+                            location,
+                            serial,
+                            time: InputTime::now(),
+                        },
+                    );
+                }
 
                 // a pending constraint (created while the pointer was elsewhere)
                 // becomes active as soon as the pointer enters the surface
@@ -346,7 +363,7 @@ impl Guest {
                 let serial = SERIAL_COUNTER.next_serial();
 
                 let location = if let Some(host_size) = host_size {
-                    if let Some(motion) = Fit::translate_size(host_size, self.size).host_motion_to_guest(Point::new(surface_x, surface_y)) {
+                    if let Some(motion) = Fit::centered(host_size, self.size).host_to_guest(Point::new(surface_x, surface_y)) {
                         motion
                     } else {
                         return;
@@ -556,14 +573,18 @@ impl Guest {
             }
         };
 
-        let fit = Fit::translate_size(target_size, buffer_size);
+        let output: Size<i32, Physical> = super::fit::retag(target_size);
+        let guest: Size<i32, Physical> = super::fit::retag(buffer_size);
+
+        let fit = Fit::centered(output, guest);
+        let dst = fit.dst;
         let src = Rectangle::<i32, Buffer>::from_size(buffer_size).to_f64();
 
         if let Err(err) = Frame::render_texture_from_to(
             &mut frame,
             &texture,
             src,
-            fit.dst,
+            dst,
             &[Rectangle::<i32, Physical>::from_size(fit.dst.size)],
             &[],
             Transform::Normal,
