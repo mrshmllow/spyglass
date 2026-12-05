@@ -5,7 +5,7 @@ use calloop_wayland_source::WaylandSource;
 use rustix::net::sockopt::socket_peercred;
 use smithay::{
     reexports::wayland_server::Display,
-    utils::{Logical, Point, Size},
+    utils::{Logical, Point, Rectangle, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
 use tracing::{error, trace};
@@ -26,6 +26,9 @@ use crate::{
     config::{ConfigEngine, spyglass::config::types::Disposition},
     error::SpyglassError,
 };
+
+/// mirror source and destination
+pub type Mirror = (Rectangle<u32, Logical>, Rectangle<u32, Logical>);
 
 /// host -> guest events (outer window -> minecraft)
 pub enum HostEvent {
@@ -301,7 +304,8 @@ impl App {
 
         if self.host.wants_frame() {
             let guest = &mut self.guest;
-            self.host.present(|r, t| guest.render(r, t));
+            self.host
+                .present(&self.config.mirrors, |r, t| guest.render(r, t));
             self.guest.send_frames();
         }
 

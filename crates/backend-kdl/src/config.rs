@@ -4,9 +4,9 @@ use bimap::BiMap;
 use hex_color::HexColor;
 use miette::{Report, Result};
 use petgraph::{
-    Direction,
     algo::toposort,
     graph::{DiGraph, NodeIndex},
+    Direction,
 };
 
 use crate::{
@@ -185,6 +185,30 @@ impl Config {
         let (_, scene) = self.get_current_profile_scene();
 
         scene.theme.background.unwrap_or_default()
+    }
+
+    pub fn get_mirrors(&self) -> Vec<crate::spyglass::config::types::Mirror> {
+        let (_, scene) = self.get_current_profile_scene();
+
+        scene
+            .mirrors
+            .clone()
+            .into_iter()
+            .map(|x| crate::spyglass::config::types::Mirror {
+                src: crate::spyglass::config::types::MirrorDim {
+                    x: x.src.x,
+                    y: x.src.y,
+                    w: x.src.w,
+                    h: x.src.h,
+                },
+                dst: crate::spyglass::config::types::MirrorDim {
+                    x: x.dst.x,
+                    y: x.dst.y,
+                    w: x.dst.w,
+                    h: x.dst.h,
+                },
+            })
+            .collect()
     }
 }
 

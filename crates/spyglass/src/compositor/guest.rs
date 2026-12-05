@@ -1,7 +1,10 @@
 use std::time::Instant;
 
 use smithay::{
-    backend::renderer::{gles::GlesTarget, glow::GlowRenderer},
+    backend::renderer::{
+        gles::{GlesTarget, GlesTexture},
+        glow::GlowRenderer,
+    },
     input::pointer::RelativeMotionEvent,
     wayland::{
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
@@ -223,11 +226,11 @@ impl Guest {
     /// Maps a host-window-local point into guest coordinates.
     fn host_to_guest_point(
         &self,
-        host: Point<f64, Logical>,
+        point: Point<f64, Logical>,
         host_size: Option<Size<i32, Logical>>,
     ) -> Option<Point<f64, Logical>> {
-        host_size.map_or(Some(host), |host_size| {
-            Fit::centered(host_size, self.size).host_to_guest(host)
+        host_size.map_or(Some(point), |host_size| {
+            Fit::centered(host_size, self.size).host_to_guest(point)
         })
     }
 
@@ -308,7 +311,7 @@ impl Guest {
             HostEvent::PointerEnter {
                 surface_x,
                 surface_y,
-                host_size
+                host_size,
             } => {
                 self.is_pointer_over = true;
 
@@ -360,17 +363,13 @@ impl Guest {
                     return;
                 }
 
-                let serial = SERIAL_COUNTER.next_serial();
-
-                let location = if let Some(host_size) = host_size {
-                    if let Some(motion) = Fit::centered(host_size, self.size).host_to_guest(Point::new(surface_x, surface_y)) {
-                        motion
-                    } else {
-                        return;
-                    }
-                } else {
-                    Point::<f64, Logical>::new(surface_x, surface_y)
+                let Some(location) =
+                    self.host_to_guest_point(Point::new(surface_x, surface_y), host_size)
+                else {
+                    return;
                 };
+
+                let serial = SERIAL_COUNTER.next_serial();
 
                 self.pointer_handle.clone().motion(
                     self,
@@ -542,60 +541,81 @@ impl Guest {
         }
     }
 
-    /// The game renders at a configured size which may or may not be the same as the host's size
+    /// Returns the imported screen texture so mirrors can sample from it.
     #[instrument(skip_all)]
-    pub(crate) fn render(&self, r: &mut GlowRenderer, target: &mut GlesTarget) {
+    pub(crate) fn render(
+        &self,
+        r: &mut GlowRenderer,
+        target: &mut GlesTarget,
+    ) -> Option<GlesTexture> {
         let Some(ref buffer) = self.buffer else {
             debug!("no buffer");
-            return;
+            return None;
         };
 
         let Some(buffer_size) = buffer_dimensions(buffer) else {
             error!("buffer has no size");
-            return;
+            return None;
         };
 
         let target_size = target.size();
-        let damage = [Rectangle::<i32, Buffer>::from_size(target_size)];
+        let damage = [Rectangle::<i32, Buffer>::from_size(buffer_size)];
 
-        let output = Size::<i32, Physical>::from((target_size.w, target_size.h));
-
-        let Some(Ok(texture)) = r.import_buffer(buffer, None, &damage) else {
-            error!("failed to import buffer");
-            return;
-        };
-
-        let mut frame = match r.render(target, output, Transform::Flipped180) {
-            Ok(frame) => frame,
-            Err(err) => {
-                error!(?err, "failed to start guest frame");
-                return;
+        let texture = match r.import_buffer(buffer, None, &damage) {
+            Some(Ok(t)) => t,
+            Some(Err(err)) => {
+                error!(?err, ?buffer_size, "failed to import buffer");
+                return None;
+            }
+            None => {
+                error!("unsupported buffer type");
+                return None;
             }
         };
 
         let output: Size<i32, Physical> = super::fit::retag(target_size);
         let guest: Size<i32, Physical> = super::fit::retag(buffer_size);
 
+        let src = Rectangle::<i32, Buffer>::from_size(buffer_size).to_f64();
         let fit = Fit::centered(output, guest);
         let dst = fit.dst;
-        let src = Rectangle::<i32, Buffer>::from_size(buffer_size).to_f64();
 
-        if let Err(err) = Frame::render_texture_from_to(
-            &mut frame,
-            &texture,
-            src,
-            dst,
-            &[Rectangle::<i32, Physical>::from_size(fit.dst.size)],
-            &[],
-            Transform::Normal,
-            1.0,
-        ) {
-            error!(?err, "failed to render buffer");
+        let visible = Rectangle::<i32, Physical>::from_size(output)
+            .intersection(dst)
+            .map(|r| Rectangle::new(r.loc - dst.loc, r.size));
+
+        {
+            let mut frame = match r.render(target, output, Transform::Flipped180) {
+                Ok(frame) => frame,
+                Err(err) => {
+                    error!(?err, "failed to start guest frame");
+                    return None;
+                }
+            };
+
+            // this render is visible for the host, mirrors are sampled from the GlesTexture so it
+            // does not affect the possible sampling space.
+            if let Some(local) = visible
+                && let Err(err) = Frame::render_texture_from_to(
+                    &mut frame,
+                    &texture,
+                    src,
+                    dst,
+                    &[local],
+                    &[],
+                    Transform::Normal,
+                    1.0,
+                )
+            {
+                error!(?err, "failed to render buffer");
+            }
+
+            if let Err(err) = frame.finish() {
+                error!(?err, "failed to finish frame");
+            }
         }
 
-        if let Err(err) = frame.finish() {
-            error!(?err, "failed to finish frame");
-        }
+        Some(texture)
     }
 
     pub(crate) fn send_frames(&self) {

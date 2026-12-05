@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use rgb::Rgba;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::renderer::ImportDma;
-use smithay::backend::renderer::gles::GlesTarget;
+use smithay::backend::renderer::gles::{GlesTarget, GlesTexture};
 use smithay::backend::renderer::glow::GlowRenderer;
 use smithay::output::Mode;
 use smithay::utils::{Logical, Physical, Point, Size};
@@ -72,6 +72,7 @@ use wayland_protocols::{
 };
 
 use crate::compositor::app::GuestRequest;
+use crate::compositor::app::Mirror;
 use crate::compositor::fit::Fit;
 use crate::compositor::host::presenter::HostPresenter;
 use crate::compositor::{APP_ID, app::HostEvent};
@@ -367,13 +368,14 @@ impl Host {
 
         self.window.phase = Phase::Mapped { size };
 
-        self.presenter.resize(size.w, size.h);
+        // todo bubble this somehow
+        self.presenter.resize(size);
 
         if previous != Some(size) {
             self.events.push(HostEvent::Resize(size));
 
             // paint the background so the surface has something to show
-            self.present(|_, _| {});
+            self.present(&[], |_, _| None);
         }
 
         self.surface.commit();
@@ -436,7 +438,12 @@ impl Host {
             return;
         };
 
-        let pos = Fit::centered(size, guest_size).guest_to_host(pos);
+        let mut pos = Fit::centered(size, guest_size).guest_to_host(pos);
+
+        // the guest may overflow the host window, so this is clamped back to the host size in case
+        // its too big to far offset to fit
+        pos.x = pos.x.clamp(0.0, f64::from(size.w));
+        pos.y = pos.y.clamp(0.0, f64::from(size.h));
 
         if let Some(ref warp) = self.pointer_warp {
             debug!("warped via WpPointerWarpV1");
@@ -530,12 +537,16 @@ impl Host {
         self.show_cursor();
     }
 
-    pub(crate) fn present(&mut self, draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget)) {
+    pub(crate) fn present(
+        &mut self,
+        mirrors: &[Mirror],
+        draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget) -> Option<GlesTexture>,
+    ) {
         let Phase::Mapped { size } = self.window.phase else {
             return;
         };
 
-        if let Err(err) = self.presenter.draw(size, self.bg_colour, draw) {
+        if let Err(err) = self.presenter.draw(size, mirrors, self.bg_colour, draw) {
             error!(error = ?err, "failed to present frame");
             return;
         }

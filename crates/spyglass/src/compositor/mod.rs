@@ -1,4 +1,4 @@
-mod app;
+pub mod app;
 mod colour;
 mod fit;
 mod guest;

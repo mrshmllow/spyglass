@@ -87,6 +87,7 @@ interface plugin {
     use types.{binding-id};
     use types.{disposition};
     use types.{keystate};
+    use types.{mirror};
 
     resource engine {
         constructor() -> result<engine, diagnostic-tree>;
@@ -97,6 +98,7 @@ interface plugin {
         get-remap-table: func() -> result<list<tuple<string, string>>, diagnostic-tree>;
         get-resolution: func() -> option<tuple<u32, u32>>;
         get-actions: func() -> result<list<binding>, diagnostic-tree>;
+        get-mirrors: func() -> result<list<mirror>, diagnostic-tree>;
 
         action-callback: func(id: binding-id, s: keystate) -> result<disposition, diagnostic-tree>;
     }

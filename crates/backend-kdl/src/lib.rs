@@ -12,7 +12,8 @@ use miette::{Context, Diagnostic as MietteDiagnostic, IntoDiagnostic};
 
 use crate::schema::KdlConfig;
 use crate::spyglass::config::types::{
-    Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Initial, Keystate, Label, Severity,
+    self, Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Initial, Keystate, Label,
+    Severity,
 };
 
 mod config;
@@ -157,6 +158,10 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             .borrow_mut()
             .action_callback(id, s)
             .map_err(|err| to_wit_tree(err.as_ref(), None))
+    }
+
+    fn get_mirrors(&self) -> ::core::result::Result<_rt::Vec<types::Mirror>, DiagnosticTree> {
+        Ok(self.config.borrow_mut().get_mirrors())
     }
 }
 

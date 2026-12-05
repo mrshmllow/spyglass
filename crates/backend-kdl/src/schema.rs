@@ -101,19 +101,19 @@ pub struct Theme {
     pub cursor_shape: Option<CursorShape>,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode, Clone)]
 pub struct Dimensions {
     #[knus(property)]
-    pub x: i32,
+    pub x: u32,
     #[knus(property)]
-    pub y: i32,
+    pub y: u32,
     #[knus(property)]
-    pub w: i32,
+    pub w: u32,
     #[knus(property)]
-    pub h: i32,
+    pub h: u32,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode, Clone)]
 pub struct ColourKey {
     #[knus(argument, str)]
     pub input: HexColor,
@@ -130,7 +130,7 @@ pub struct Image {
     pub dst: Dimensions,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode, Clone)]
 pub struct Mirror {
     #[knus(argument)]
     pub name: Arc<String>,

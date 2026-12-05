@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
-use smithay::utils::{Logical, Size};
+use smithay::utils::{Logical, Point, Rectangle, Size};
 use tracing::{info, instrument};
 use wasmtime::Precompiled;
 use wasmtime::component::{HasSelf, ResourceAny};
@@ -35,6 +35,7 @@ pub struct ConfigEngine {
 
     pub(crate) current_remaps: HashMap<Binding, Binding>,
     pub(crate) action_ids: HashMap<Binding, u32>,
+    pub(crate) mirrors: Vec<crate::compositor::app::Mirror>,
 }
 
 struct ConfigEngineState {
@@ -251,6 +252,7 @@ impl ConfigEngine {
             xkb_state: Rc::new(Mutex::new(XkbState::new())),
             current_remaps: HashMap::new(),
             action_ids: HashMap::new(),
+            mirrors: Vec::new(),
         })
     }
 
@@ -265,13 +267,17 @@ impl ConfigEngine {
     }
 
     pub(crate) fn init(&mut self) -> miette::Result<Initial, SpyglassError> {
-        Ok(self
+        let init = self
             .bindings
             .spyglass_config_plugin()
             .engine()
             .call_init(&mut self.store, self.engine)?
             .map_err(WitDiagnostic::new)
-            .map_err(Box::new)?)
+            .map_err(Box::new)?;
+
+        self.refresh_mirrors()?;
+
+        Ok(init)
     }
 
     pub(crate) fn action_callback(
@@ -307,6 +313,7 @@ impl ConfigEngine {
         // (e.g. a scene switch), so refresh what we cache
         self.refresh_waited_actions()?;
         self.refresh_remap_table()?;
+        self.refresh_mirrors()?;
 
         Ok(disposition)
     }
@@ -349,6 +356,32 @@ impl ConfigEngine {
             .collect::<Result<HashMap<_, _>, _>>()?;
 
         info!(bindings = ?self.current_remaps, "build remap table");
+
+        Ok(())
+    }
+
+    pub(crate) fn refresh_mirrors(&mut self) -> miette::Result<(), SpyglassError> {
+        self.mirrors = self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_get_mirrors(&mut self.store, self.engine)?
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?
+            .iter()
+            .map(|x| {
+                (
+                    Rectangle::new(
+                        Point::new(x.src.x, x.src.y),
+                        Size::<_, Logical>::new(x.src.w, x.src.h),
+                    ),
+                    Rectangle::new(
+                        Point::new(x.dst.x, x.dst.y),
+                        Size::<_, Logical>::new(x.dst.w, x.dst.h),
+                    ),
+                )
+            })
+            .collect();
 
         Ok(())
     }

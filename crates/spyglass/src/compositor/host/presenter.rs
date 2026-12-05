@@ -8,14 +8,15 @@ use smithay::backend::egl::EGLDevice;
 use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
-use smithay::backend::renderer::gles::GlesTarget;
+use smithay::backend::renderer::gles::{GlesTarget, GlesTexture};
 use smithay::backend::renderer::glow::GlowRenderer;
-use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer};
+use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer, TextureFilter};
 use smithay::egl_platform;
-use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
 use wayland_egl::WlEglSurface;
 
+use crate::compositor::app::Mirror;
 use crate::compositor::{APP_ID, colour::premultiply};
 use crate::error::SpyglassError;
 
@@ -47,7 +48,7 @@ pub struct HostPresenter {
     imgui_context: imgui::Context,
     imgui_renderer: imgui_glow_renderer::AutoRenderer,
 
-    // used to derive delta time
+    /// used to derive delta time
     last_frame: Instant,
 
     pub(crate) state: ImguiInputState,
@@ -63,7 +64,7 @@ impl HostPresenter {
         let context = EGLContext::new_with_config(
             &egl_display,
             smithay::backend::egl::context::GlAttributes {
-                version: (2, 0),
+                version: (3, 0),
                 profile: None,
                 debug: false,
                 vsync: false,
@@ -118,8 +119,8 @@ impl HostPresenter {
         })
     }
 
-    pub fn resize(&self, width: i32, height: i32) {
-        self.egl_surface.resize(width, height, 0, 0);
+    pub fn resize(&self, size: Size<i32, Logical>) {
+        self.egl_surface.resize(size.w, size.h, 0, 0);
     }
 
     pub fn get_set_delta_time(&mut self) -> Duration {
@@ -175,13 +176,13 @@ impl HostPresenter {
     pub(crate) fn draw(
         &mut self,
         host_size: Size<i32, Logical>,
+        mirrors: &[Mirror],
         bg_colour: Rgba<u8>,
-        draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget),
+        draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget) -> Option<GlesTexture>,
     ) -> Result<(), SpyglassError> {
         self.update_imgui_io(host_size.to_f64());
 
         let size = host_size.to_physical(Scale::from(1));
-
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
         {
@@ -190,8 +191,13 @@ impl HostPresenter {
             drop(frame.finish()?);
         }
 
-        draw(&mut self.renderer, &mut target);
+        let screen = draw(&mut self.renderer, &mut target);
 
+        if !mirrors.is_empty()
+            && let Some(screen) = screen
+        {
+            draw_mirrors(&mut self.renderer, &screen, &mut target, size, mirrors)?;
+        }
         let draw_data = {
             let ui = self.imgui_context.new_frame();
             ui.window("hello world")
@@ -213,6 +219,51 @@ impl HostPresenter {
 
         Ok(())
     }
+}
+
+#[expect(clippy::cast_possible_wrap)]
+fn draw_mirrors(
+    renderer: &mut GlowRenderer,
+    screen: &GlesTexture,
+    target: &mut GlesTarget,
+    size: Size<i32, Physical>,
+    mirrors: &[Mirror],
+) -> Result<(), SpyglassError> {
+    // looks blurry without setting to nearest and then reseting to linear at the end of the
+    // function
+    renderer.upscale_filter(TextureFilter::Nearest)?;
+
+    {
+        let mut frame = renderer.render(target, size, Transform::Flipped180)?;
+
+        for (src, dst) in mirrors {
+            let src_f = Rectangle::<f64, Buffer>::new(
+                (f64::from(src.loc.x), f64::from(src.loc.y)).into(),
+                (f64::from(src.size.w), f64::from(src.size.h)).into(),
+            );
+
+            let dst_p = Rectangle::<i32, Physical>::new(
+                (dst.loc.x as i32, dst.loc.y as i32).into(),
+                (dst.size.w as i32, dst.size.h as i32).into(),
+            );
+
+            frame.render_texture_from_to(
+                screen,
+                src_f,
+                dst_p,
+                &[Rectangle::from_size(dst_p.size)],
+                &[],
+                Transform::Normal,
+                1.0,
+            )?;
+        }
+
+        drop(frame.finish()?);
+    }
+
+    renderer.upscale_filter(TextureFilter::Linear)?;
+
+    Ok(())
 }
 
 struct WaylandNativeDisplay(*mut c_void);
