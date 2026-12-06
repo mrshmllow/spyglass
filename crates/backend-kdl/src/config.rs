@@ -273,15 +273,18 @@ impl FlattenedScene {
             value.mirrors.extend(scene.mirrors.clone());
         }
 
-        if let Some(v) = s.theme.background {
-            value.theme.background = Some(v);
+        if let Some(ref theme) = s.theme {
+            if let Some(v) = theme.background {
+                value.theme.background = Some(v);
+            }
+            if let Some(v) = theme.ninb_anchor {
+                value.theme.ninb_anchor = Some(v);
+            }
+            if let Some(v) = theme.cursor_shape {
+                value.theme.cursor_shape = Some(v);
+            }
         }
-        if let Some(v) = s.theme.ninb_anchor {
-            value.theme.ninb_anchor = Some(v);
-        }
-        if let Some(v) = s.theme.cursor_shape {
-            value.theme.cursor_shape = Some(v);
-        }
+
         if let Some(ref v) = s.input.layout {
             value.input.layout = Some(v.clone());
         }

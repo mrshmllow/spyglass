@@ -91,7 +91,7 @@ pub struct CursorShape {
 
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct Theme {
-    #[knus(property, str, default=Some(HexColor::default()))]
+    #[knus(property, str)]
     pub background: Option<HexColor>,
 
     #[knus(child)]
@@ -159,7 +159,7 @@ pub struct Scene {
     pub input: Input,
 
     #[knus(child)]
-    pub theme: Theme,
+    pub theme: Option<Theme>,
 
     #[knus(children(name = "action"))]
     pub actions: Vec<Arc<Bind>>,
