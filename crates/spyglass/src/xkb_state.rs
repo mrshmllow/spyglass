@@ -1,4 +1,5 @@
 use bitflags::bitflags;
+use rustix::path::Arg;
 use std::fmt;
 
 use xkbcommon::xkb::{self};
@@ -147,7 +148,42 @@ impl XkbState {
             });
         }
 
+        match key.to_lowercase().as_str() {
+            "lmb" | "m1" | "mouse1" | "leftmouse" => {
+                return Ok(Binding {
+                    evdev_key: input_event_codes::BTN_LEFT!(),
+                    modifiers,
+                });
+            }
+            "mmb" | "m3" | "mouse3" | "middlemouse" => {
+                return Ok(Binding {
+                    evdev_key: input_event_codes::BTN_MIDDLE!(),
+                    modifiers,
+                });
+            }
+            "rmb" | "m2" | "mouse2" | "rightmouse" => {
+                return Ok(Binding {
+                    evdev_key: input_event_codes::BTN_RIGHT!(),
+                    modifiers,
+                });
+            }
+            "mb4" | "m4" | "mouse4" => {
+                return Ok(Binding {
+                    evdev_key: input_event_codes::BTN_SIDE!(),
+                    modifiers,
+                });
+            }
+            "mb5" | "m5" | "mouse5" => {
+                return Ok(Binding {
+                    evdev_key: input_event_codes::BTN_EXTRA!(),
+                    modifiers,
+                });
+            }
+            _ => {}
+        }
+
         let name = key.replace('-', "_");
+
         let keysym = xkb::keysym_from_name(&name, xkb::KEYSYM_CASE_INSENSITIVE);
 
         if keysym.raw() == smithay::reexports::x11rb::NO_SYMBOL {
@@ -186,7 +222,14 @@ impl XkbState {
 
 impl fmt::Display for Binding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut name = xkb::keysym_get_name(self.evdev_key.into());
+        let mut name = match self.evdev_key {
+            input_event_codes::BTN_LEFT!() => "lmb".to_string(),
+            input_event_codes::BTN_MIDDLE!() => "mmb".to_string(),
+            input_event_codes::BTN_RIGHT!() => "rmb".to_string(),
+            input_event_codes::BTN_SIDE!() => "mb4".to_string(),
+            input_event_codes::BTN_EXTRA!() => "mb5".to_string(),
+            _ => xkb::keysym_get_name(self.evdev_key.into()),
+        };
 
         if name.chars().count() == 1 {
             name = name.to_uppercase();

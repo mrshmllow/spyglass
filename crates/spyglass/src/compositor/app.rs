@@ -216,6 +216,78 @@ impl App {
                     continue;
                 }
             }
+            if let HostEvent::PointerButton {
+                time,
+                button,
+                state,
+            } = ev
+            {
+                let binding = {
+                    let xkb = self.config.xkb_state.lock().unwrap();
+                    xkb.event_binding(button)
+                };
+
+                let key_state = match state {
+                    ButtonState::Released => KeyState::Released,
+                    ButtonState::Pressed => KeyState::Pressed,
+                    _ => continue,
+                };
+
+                if let Some(ref binding) = binding
+                    && let Some(action_id) = self.config.action_ids.get(binding)
+                {
+                    let should_consume = matches!(
+                        self.config.action_callback(*action_id, key_state)?,
+                        Disposition::Consume
+                    );
+
+                    self.sync_resolution()?;
+
+                    if should_consume {
+                        continue;
+                    }
+                }
+
+                if let Some(binding) = binding
+                    && let Some(remap) = self.config.current_remaps.get(&binding)
+                    && let Some(mods_depressed) = self
+                        .config
+                        .xkb_state
+                        .lock()
+                        .unwrap()
+                        .binding_mods_to_mask(remap)
+                {
+                    trace!(?binding, ?remap, ?mods_depressed, "applying remap");
+
+                    if (input_event_codes::BTN_MOUSE!()..=input_event_codes::BTN_TASK!())
+                        .contains(&remap.evdev_key)
+                    {
+                        self.guest.handle(HostEvent::PointerButton {
+                            button: remap.evdev_key,
+                            time,
+                            state,
+                        });
+
+                        continue;
+                    }
+
+                    self.guest.handle(HostEvent::KeyboardModifiers {
+                        mods_depressed,
+                        mods_latched: 0,
+                        mods_locked: 0,
+                        group: 0,
+                    });
+
+                    self.guest.handle(HostEvent::KeyboardKey {
+                        key: remap.evdev_key,
+                        state: key_state,
+                        time,
+                    });
+
+                    continue;
+                }
+            }
+
             if let HostEvent::KeyboardKey {
                 key, state, time, ..
             } = ev
@@ -251,6 +323,24 @@ impl App {
                         .binding_mods_to_mask(remap)
                 {
                     trace!(?binding, ?remap, ?mods_depressed, "applying remap");
+
+                    if (input_event_codes::BTN_MOUSE!()..=input_event_codes::BTN_TASK!())
+                        .contains(&remap.evdev_key)
+                    {
+                        self.guest.handle(HostEvent::PointerButton {
+                            button: remap.evdev_key,
+                            state: match state {
+                                KeyState::Released => ButtonState::Released,
+                                KeyState::Pressed => ButtonState::Pressed,
+                                _ => {
+                                    continue;
+                                }
+                            },
+                            time,
+                        });
+
+                        continue;
+                    }
 
                     self.guest.handle(HostEvent::KeyboardModifiers {
                         mods_depressed,
