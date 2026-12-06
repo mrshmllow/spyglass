@@ -132,9 +132,6 @@ pub struct Image {
 
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode, Clone)]
 pub struct Mirror {
-    #[knus(argument)]
-    pub name: Arc<String>,
-
     #[knus(child)]
     pub src: Dimensions,
     #[knus(child)]

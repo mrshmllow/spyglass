@@ -38,7 +38,8 @@ profile "hi" default-scene="default" {
 	scene "eye" {
 		extend "default"
 		resolution 384 16384
-		mirror "eye" {
+
+		mirror {
 			src x=162 y=7902 w=60 h=580
 			dst x=0 y=414 w=1088 h=612
 		}
