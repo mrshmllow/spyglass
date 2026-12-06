@@ -13,7 +13,7 @@ use miette::{Context, Diagnostic as MietteDiagnostic, IntoDiagnostic};
 use crate::schema::KdlConfig;
 use crate::spyglass::config::types::{
     self, Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Element, Initial, Keystate,
-    Label, Severity, Window,
+    Label, Rgba, Severity, Window,
 };
 
 mod config;
@@ -121,9 +121,11 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
     }
 
     fn init(&self) -> ::core::result::Result<Initial, DiagnosticTree> {
-        let bg = &self.config.borrow().get_background();
+        let config = self.config.borrow();
+        let bg = &config.get_background();
 
         Ok(Initial {
+            cursor_shape: config.get_cursor_shape(),
             background: spyglass::config::types::Rgba {
                 r: bg.r,
                 g: bg.g,
@@ -148,7 +150,8 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
                 )),
                 Element::Text(format!("actions: {:?}", self.get_actions())),
                 Element::Text(format!("remaps: {:?}", self.get_remap_table())),
-                Element::Text(format!("mirros: {:?}", self.get_mirrors())),
+                Element::Text(format!("mirrors: {:?}", self.get_mirrors())),
+                Element::Text(format!("background: {:?}", self.get_background())),
             ],
         }])
     }
@@ -183,6 +186,23 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
 
     fn get_mirrors(&self) -> ::core::result::Result<_rt::Vec<types::Mirror>, DiagnosticTree> {
         Ok(self.config.borrow_mut().get_mirrors())
+    }
+
+    fn get_cursor_shape(
+        &self,
+    ) -> ::core::result::Result<exports::spyglass::config::plugin::CursorShape, DiagnosticTree>
+    {
+        Ok(self.config.borrow().get_cursor_shape())
+    }
+
+    fn get_background(&self) -> ::core::result::Result<Rgba, DiagnosticTree> {
+        let bg = self.config.borrow().get_background();
+        Ok(Rgba {
+            r: bg.r,
+            g: bg.g,
+            b: bg.b,
+            a: bg.a,
+        })
     }
 }
 

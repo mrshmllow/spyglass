@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
+use rgb::Rgba;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 use tracing::{info, instrument};
 use wasmtime::Precompiled;
@@ -12,6 +13,7 @@ use wasmtime::{
     component::{Component, Linker},
 };
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
 use crate::config::spyglass::config::types::{
     Diagnostic, DiagnosticTree, Disposition, Initial, Severity, Window,
@@ -393,5 +395,47 @@ impl ConfigEngine {
             .engine()
             .call_get_resolution(&mut self.store, self.engine)?
             .map(|(w, h)| Size::new(w as i32, h as i32)))
+    }
+
+    pub(crate) fn get_cursor_shape(&mut self) -> miette::Result<Shape, SpyglassError> {
+        Ok(self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_get_cursor_shape(&mut self.store, self.engine)?
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)
+            .map(std::convert::Into::into)?)
+    }
+
+    pub(crate) fn get_background(&mut self) -> miette::Result<Rgba<u8>, SpyglassError> {
+        Ok(self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_get_background(&mut self.store, self.engine)?
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)
+            .map(std::convert::Into::into)?)
+    }
+}
+
+impl From<spyglass::config::types::Rgba> for Rgba<u8> {
+    fn from(value: spyglass::config::types::Rgba) -> Self {
+        Self {
+            r: value.r,
+            g: value.g,
+            b: value.b,
+            a: value.a,
+        }
+    }
+}
+
+impl From<spyglass::config::types::CursorShape> for Shape {
+    fn from(value: spyglass::config::types::CursorShape) -> Self {
+        match value {
+            spyglass::config::types::CursorShape::Default => Self::Default,
+            spyglass::config::types::CursorShape::Crosshair => Self::Crosshair,
+        }
     }
 }

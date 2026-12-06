@@ -686,7 +686,8 @@ impl Guest {
             info!("pointer lock activated");
 
             self.pointer_locked = true;
-            self.requests.push(GuestRequest::PointerLock(true));
+            self.requests
+                .push(GuestRequest::PointerLock { is_locked: true });
         }
     }
 
@@ -752,7 +753,8 @@ impl PointerConstraintsHandler for Guest {
 
         if was_active {
             self.pointer_locked = false;
-            self.requests.push(GuestRequest::PointerLock(false));
+            self.requests
+                .push(GuestRequest::PointerLock { is_locked: false });
             info!(?constraint_remove, "guest pointer constraint removed");
         }
     }

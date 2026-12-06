@@ -11,8 +11,8 @@ use petgraph::{
 
 use crate::{
     schema::{
-        Bind, CursorShape, Gamestate, Image, KdlConfig, Mirror, NinbAnchor, Profile, Remap,
-        Resolution, Scene, Sensitivity,
+        Bind, Gamestate, Image, KdlConfig, Mirror, NinbAnchor, Profile, Remap, Resolution, Scene,
+        Sensitivity,
     },
     spyglass::config::{
         host::log,
@@ -157,6 +157,22 @@ impl Config {
         Ok(())
     }
 
+    pub fn get_cursor_shape(&self) -> crate::exports::spyglass::config::plugin::CursorShape {
+        let (_, scene) = self.get_current_profile_scene();
+
+        scene.theme.cursor_shape.map_or(
+            crate::exports::spyglass::config::plugin::CursorShape::Default,
+            |x| match x.shape {
+                crate::schema::CursorShapeValue::Default => {
+                    crate::exports::spyglass::config::plugin::CursorShape::Default
+                }
+                crate::schema::CursorShapeValue::Crosshair => {
+                    crate::exports::spyglass::config::plugin::CursorShape::Crosshair
+                }
+            },
+        )
+    }
+
     pub fn action_callback(&mut self, id: BindingId, s: Keystate) -> Result<Disposition> {
         let Some(bind) = self.action_callbacks.get(&id) else {
             log(&format!("suspicious action_callback, id {id:?} not found?"));
@@ -224,7 +240,7 @@ pub struct FlattenedInput {
 pub struct FlattenedTheme {
     pub background: Option<HexColor>,
     pub ninb_anchor: Option<NinbAnchor>,
-    pub cursor_shape: Option<CursorShape>,
+    pub cursor_shape: Option<crate::schema::CursorShape>,
 }
 
 #[derive(Default, Debug)]

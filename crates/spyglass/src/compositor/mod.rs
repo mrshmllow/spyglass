@@ -7,7 +7,6 @@ mod host;
 use std::process::{Command, Stdio};
 
 use calloop::EventLoop;
-use rgb::Rgba;
 use smithay::reexports::wayland_server::Display;
 use tracing::info;
 use wayland_client::{Connection, globals::registry_queue_init};
@@ -32,14 +31,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
 
     let initial = config.init()?;
 
-    let bg_colour = Rgba {
-        r: initial.background.r,
-        g: initial.background.g,
-        b: initial.background.b,
-        a: initial.background.a,
-    };
-
-    let mut host = Host::new(&globals, &qh, conn, bg_colour, config.xkb_state.clone())?;
+    let mut host = Host::new(&globals, &qh, conn, initial, config.xkb_state.clone())?;
     let guest = Guest::new(
         &display.handle(),
         &host.dmabuf_formats(),

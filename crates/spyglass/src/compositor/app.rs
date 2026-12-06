@@ -103,7 +103,9 @@ pub enum HostEvent {
 /// guest -> host requests (minecraft -> outer window)
 #[derive(Debug, Clone, Copy)]
 pub enum GuestRequest {
-    PointerLock(bool),
+    PointerLock {
+        is_locked: bool,
+    },
     PointerWarp {
         guest_local: Point<f64, Logical>,
         guest_size: Size<i32, Logical>,
@@ -203,6 +205,20 @@ impl App {
         Ok(())
     }
 
+    /// Re-apply the configured cursor shape
+    fn sync_cursor_shape(&mut self) -> Result<(), SpyglassError> {
+        self.host.set_cursor_shape(self.config.get_cursor_shape()?);
+
+        Ok(())
+    }
+
+    /// Re-apply the configured cursor shape
+    fn sync_background(&mut self) -> Result<(), SpyglassError> {
+        self.host.set_bg(self.config.get_background()?);
+
+        Ok(())
+    }
+
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
             if let HostEvent::Resize(size) = ev {
@@ -242,6 +258,8 @@ impl App {
                     );
 
                     self.sync_resolution()?;
+                    self.sync_background()?;
+                    self.sync_cursor_shape()?;
 
                     if should_consume {
                         continue;
@@ -307,6 +325,8 @@ impl App {
                     );
 
                     self.sync_resolution()?;
+                    self.sync_background()?;
+                    self.sync_cursor_shape()?;
 
                     if should_consume {
                         continue;
@@ -380,6 +400,10 @@ impl App {
         }
 
         for req in self.guest.drain_requests() {
+            if let GuestRequest::PointerLock { is_locked } = req {
+                self.host.apply(GuestRequest::PointerLock { is_locked });
+            }
+
             self.host.apply(req);
         }
 

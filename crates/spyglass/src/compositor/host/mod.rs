@@ -76,6 +76,7 @@ use crate::compositor::app::Mirror;
 use crate::compositor::fit::Fit;
 use crate::compositor::host::presenter::HostPresenter;
 use crate::compositor::{APP_ID, app::HostEvent};
+use crate::config::spyglass::config::types::Initial;
 use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
 
@@ -163,6 +164,7 @@ pub struct Host {
     pub viewport: WpViewport,
     // pub tearing_control: Option<WpTearingControlV1>,
     bg_colour: Rgba<u8>,
+    cursor_shape: Shape,
 
     pub outputs: HashMap<WlOutput, Arc<Mutex<OutputInfo>>>,
     pub entered_output: Option<WlOutput>,
@@ -198,7 +200,7 @@ impl Host {
         globals: &GlobalList,
         qh: &QueueHandle<Self>,
         connection: Connection,
-        bg_colour: Rgba<u8>,
+        initial: Initial,
         xkb_state: Rc<Mutex<XkbState>>,
     ) -> Result<Self, SpyglassError> {
         let compositor = bind::<WlCompositor>(globals, qh)?;
@@ -274,7 +276,8 @@ impl Host {
             entered_output: None,
             viewport,
             // tearing_control,
-            bg_colour,
+            bg_colour: initial.background.into(),
+            cursor_shape: initial.cursor_shape.into(),
             presenter,
             seat,
             pointer: None,
@@ -398,9 +401,9 @@ impl Host {
 
     pub(crate) fn apply(&mut self, req: GuestRequest) {
         match req {
-            GuestRequest::PointerLock(true) => self.lock_pointer(),
+            GuestRequest::PointerLock { is_locked: true } => self.lock_pointer(),
             // unlocking is deferred until the end of the request batch
-            GuestRequest::PointerLock(false) => self.pointer_pending_unlock = true,
+            GuestRequest::PointerLock { is_locked: false } => self.pointer_pending_unlock = true,
             GuestRequest::PointerWarp {
                 guest_local,
                 guest_size,
@@ -487,8 +490,7 @@ impl Host {
             return;
         };
 
-        // todo: let wasm provide a custom cursor shape
-        cursor_shape_device.set_shape(serial, Shape::Default);
+        cursor_shape_device.set_shape(serial, self.cursor_shape);
     }
 
     fn lock_pointer(&mut self) {
@@ -535,6 +537,26 @@ impl Host {
         }
 
         self.show_cursor();
+    }
+
+    pub(crate) fn set_cursor_shape(&mut self, shape: Shape) {
+        self.cursor_shape = shape;
+
+        // apply immediately if it's legally possible right now
+        if self.pointer_locked {
+            return;
+        }
+
+        if let (Some(shape_dev), Some(serial)) = (
+            &self.cursor_shape_device,
+            self.latest_wl_pointer_enter_serial,
+        ) {
+            shape_dev.set_shape(serial, shape);
+        }
+    }
+
+    pub(crate) fn set_bg(&mut self, colour: Rgba<u8>) {
+        self.bg_colour = colour;
     }
 
     pub(crate) fn present(
@@ -748,6 +770,9 @@ impl Dispatch<WlPointer, ()> for Host {
                 serial,
                 ..
             } => {
+                if let Some(ref shape_device) = state.cursor_shape_device {
+                    shape_device.set_shape(serial, state.cursor_shape.into());
+                }
                 state.latest_wl_pointer_enter_serial = Some(serial);
                 state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
                 state.presenter.state.pos = Some(Point::new(surface_x, surface_y));
