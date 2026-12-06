@@ -35,9 +35,7 @@ fn main() -> miette::Result<()> {
     info!(config_plugin = ?config_plugin);
     trace!(arguments = ?arguments);
 
-    let mut config = ConfigEngine::new(config_plugin)?;
-
-    info!(tick = ?config.tick());
+    let config = ConfigEngine::new(config_plugin)?;
 
     compositor::run(config, &arguments)?;
 

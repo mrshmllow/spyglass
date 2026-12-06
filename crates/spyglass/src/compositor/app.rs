@@ -304,8 +304,9 @@ impl App {
 
         if self.host.wants_frame() {
             let guest = &mut self.guest;
+            let imgui_data = self.config.tick()?;
             self.host
-                .present(&self.config.mirrors, |r, t| guest.render(r, t));
+                .present(&self.config.mirrors, |r, t| guest.render(r, t), &imgui_data);
             self.guest.send_frames();
         }
 

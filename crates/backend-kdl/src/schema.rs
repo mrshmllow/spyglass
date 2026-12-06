@@ -196,4 +196,7 @@ pub struct KdlConfig {
 
     #[knus(child, unwrap(argument))]
     pub default_profile: Arc<String>,
+
+    #[knus(child, default = false)]
+    pub debug: bool,
 }

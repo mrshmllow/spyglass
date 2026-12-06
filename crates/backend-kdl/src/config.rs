@@ -4,9 +4,9 @@ use bimap::BiMap;
 use hex_color::HexColor;
 use miette::{Report, Result};
 use petgraph::{
+    Direction,
     algo::toposort,
     graph::{DiGraph, NodeIndex},
-    Direction,
 };
 
 use crate::{
@@ -105,7 +105,7 @@ impl Config {
             .collect()
     }
 
-    fn get_current_profile_scene(&self) -> (&CompiledProfile, &FlattenedScene) {
+    pub fn get_current_profile_scene(&self) -> (&CompiledProfile, &FlattenedScene) {
         let profile = self.profiles.get(self.current_profile_id.0).unwrap();
         (
             profile,

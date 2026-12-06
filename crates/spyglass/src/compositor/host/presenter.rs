@@ -18,6 +18,7 @@ use wayland_egl::WlEglSurface;
 
 use crate::compositor::app::Mirror;
 use crate::compositor::{APP_ID, colour::premultiply};
+use crate::config::spyglass::config::types::Element;
 use crate::error::SpyglassError;
 
 #[derive(Default)]
@@ -179,6 +180,7 @@ impl HostPresenter {
         mirrors: &[Mirror],
         bg_colour: Rgba<u8>,
         draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget) -> Option<GlesTexture>,
+        imgui_data: &[crate::config::spyglass::config::types::Window],
     ) -> Result<(), SpyglassError> {
         self.update_imgui_io(host_size.to_f64());
 
@@ -198,13 +200,37 @@ impl HostPresenter {
         {
             draw_mirrors(&mut self.renderer, &screen, &mut target, size, mirrors)?;
         }
+
+        drop(target);
+
+        self.render_config_imgui(imgui_data)?;
+
+        self.egl_surface.swap_buffers(None)?;
+
+        Ok(())
+    }
+
+    fn render_config_imgui(
+        &mut self,
+        windows: &[crate::config::spyglass::config::types::Window],
+    ) -> Result<(), SpyglassError> {
         let draw_data = {
             let ui = self.imgui_context.new_frame();
-            ui.window("hello world")
-                .size([300.0, 100.0], imgui::Condition::FirstUseEver)
-                .build(|| {
-                    ui.text("hii");
-                });
+
+            for window in windows {
+                ui.window(&window.title)
+                    .size(
+                        [window.size.0, window.size.1],
+                        imgui::Condition::FirstUseEver,
+                    )
+                    .build(|| {
+                        for element in &window.elements {
+                            match element {
+                                Element::Text(text) => ui.text(text),
+                            }
+                        }
+                    });
+            }
 
             self.imgui_context.render()
         };
@@ -212,10 +238,6 @@ impl HostPresenter {
         self.imgui_renderer
             .render(draw_data)
             .map_err(SpyglassError::ImguiRenderError)?;
-
-        drop(target);
-
-        self.egl_surface.swap_buffers(None)?;
 
         Ok(())
     }

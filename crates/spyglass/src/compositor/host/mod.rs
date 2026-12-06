@@ -375,7 +375,7 @@ impl Host {
             self.events.push(HostEvent::Resize(size));
 
             // paint the background so the surface has something to show
-            self.present(&[], |_, _| None);
+            self.present(&[], |_, _| None, &[]);
         }
 
         self.surface.commit();
@@ -541,12 +541,16 @@ impl Host {
         &mut self,
         mirrors: &[Mirror],
         draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget) -> Option<GlesTexture>,
+        imgui_data: &[crate::config::spyglass::config::types::Window],
     ) {
         let Phase::Mapped { size } = self.window.phase else {
             return;
         };
 
-        if let Err(err) = self.presenter.draw(size, mirrors, self.bg_colour, draw) {
+        if let Err(err) = self
+            .presenter
+            .draw(size, mirrors, self.bg_colour, draw, imgui_data)
+        {
             error!(error = ?err, "failed to present frame");
             return;
         }

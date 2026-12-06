@@ -12,8 +12,8 @@ use miette::{Context, Diagnostic as MietteDiagnostic, IntoDiagnostic};
 
 use crate::schema::KdlConfig;
 use crate::spyglass::config::types::{
-    self, Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Initial, Keystate, Label,
-    Severity,
+    self, Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Element, Initial, Keystate,
+    Label, Severity, Window,
 };
 
 mod config;
@@ -87,6 +87,8 @@ fn write_default_kdl() -> miette::Result<KdlConfig> {
 
 struct EngineImpl {
     config: RefCell<Config>,
+
+    debug_enabled: bool,
 }
 
 impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
@@ -108,9 +110,12 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             }
         }?;
 
+        let debug_enabled = kdl_config.debug;
+
         let config = Config::new(kdl_config).map_err(|err| to_wit_tree(err.as_ref(), None))?;
 
         Ok(Self {
+            debug_enabled,
             config: config.into(),
         })
     }
@@ -128,8 +133,24 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         })
     }
 
-    fn tick(&self) -> ::core::result::Result<(), DiagnosticTree> {
-        Ok(())
+    fn tick(&self) -> ::core::result::Result<Vec<Window>, DiagnosticTree> {
+        if !self.debug_enabled {
+            return Ok(Vec::new());
+        }
+
+        Ok(vec![Window {
+            title: "KDL Config Backend Debug".to_string(),
+            size: (300.0, 200.0),
+            elements: vec![
+                Element::Text(format!(
+                    "overridden resolution: {:?}",
+                    self.get_resolution()
+                )),
+                Element::Text(format!("actions: {:?}", self.get_actions())),
+                Element::Text(format!("remaps: {:?}", self.get_remap_table())),
+                Element::Text(format!("mirros: {:?}", self.get_mirrors())),
+            ],
+        }])
     }
 
     fn get_remap_table(

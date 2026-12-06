@@ -14,7 +14,7 @@ use wasmtime::{
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
 use crate::config::spyglass::config::types::{
-    Diagnostic, DiagnosticTree, Disposition, Initial, Severity,
+    Diagnostic, DiagnosticTree, Disposition, Initial, Severity, Window,
 };
 use crate::xkb_state::Binding;
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
@@ -24,7 +24,6 @@ static BUILTIN_KDL_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_KDL_CWASM"));
 wasmtime::component::bindgen!({
     world: "backend",
     path: "../../wit",
-    additional_derives: [Eq, PartialEq],
 });
 
 pub struct ConfigEngine {
@@ -256,7 +255,7 @@ impl ConfigEngine {
         })
     }
 
-    pub(crate) fn tick(&mut self) -> miette::Result<(), SpyglassError> {
+    pub(crate) fn tick(&mut self) -> miette::Result<Vec<Window>, SpyglassError> {
         Ok(self
             .bindings
             .spyglass_config_plugin()
@@ -354,8 +353,6 @@ impl ConfigEngine {
                     .and_then(|k| state.deserialize_binding(&v).map(|v| (k, v)))
             })
             .collect::<Result<HashMap<_, _>, _>>()?;
-
-        info!(bindings = ?self.current_remaps, "build remap table");
 
         Ok(())
     }

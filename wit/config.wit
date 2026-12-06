@@ -70,6 +70,17 @@ interface types {
         top-level: u32,
         diagnostics: list<diagnostic>,
     }
+
+    variant element {
+        text(string),
+    }
+
+    record window {
+        title: string,
+        size: tuple<f32, f32>,
+
+        elements: list<element>
+    }
 }
 
 interface host {
@@ -88,12 +99,13 @@ interface plugin {
     use types.{disposition};
     use types.{keystate};
     use types.{mirror};
+    use types.{window};
 
     resource engine {
         constructor() -> result<engine, diagnostic-tree>;
 
         init: func() -> result<initial, diagnostic-tree>;
-        tick: func() -> result<_, diagnostic-tree>;
+        tick: func() -> result<list<window>, diagnostic-tree>;
 
         get-remap-table: func() -> result<list<tuple<string, string>>, diagnostic-tree>;
         get-resolution: func() -> option<tuple<u32, u32>>;
