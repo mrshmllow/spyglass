@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use hex_color::HexColor;
 
@@ -122,6 +122,15 @@ pub struct ColourKey {
 }
 
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+pub struct Image {
+    #[knus(argument)]
+    pub path: PathBuf,
+
+    #[knus(child)]
+    pub dst: Dimensions,
+}
+
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct Mirror {
     #[knus(argument)]
     pub name: Arc<String>,
@@ -161,6 +170,8 @@ pub struct Scene {
     pub remaps: Vec<Arc<Remap>>,
     #[knus(children(name = "mirror"))]
     pub mirrors: Vec<Arc<Mirror>>,
+    #[knus(children(name = "image"))]
+    pub images: Vec<Arc<Image>>,
 }
 
 #[derive(Debug, PartialEq, Default, knus::Decode)]

@@ -11,8 +11,8 @@ use petgraph::{
 
 use crate::{
     schema::{
-        Bind, CursorShape, Gamestate, KdlConfig, Mirror, NinbAnchor, Profile, Remap, Resolution,
-        Scene, Sensitivity,
+        Bind, CursorShape, Gamestate, Image, KdlConfig, Mirror, NinbAnchor, Profile, Remap,
+        Resolution, Scene, Sensitivity,
     },
     spyglass::config::{
         host::log,
@@ -211,6 +211,7 @@ pub struct FlattenedScene {
     pub actions: HashMap<(Arc<String>, Gamestate), BindingWithDefinitionSite>,
     pub remaps: Vec<Arc<Remap>>,
     pub mirrors: Vec<Arc<Mirror>>,
+    pub images: Vec<Arc<Image>>,
 }
 
 impl FlattenedScene {
@@ -280,6 +281,7 @@ impl FlattenedScene {
         );
         value.remaps.extend(s.remaps.clone());
         value.mirrors.extend(s.mirrors.clone());
+        value.images.extend(s.images.clone());
 
         value
     }
