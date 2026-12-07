@@ -6,6 +6,8 @@ little experimental minecraft compositor for speedrunning. currently, the plan i
 - [x] Remaps
 - [x] Mirrors
 - [x] Resizing
+- [ ] Images
+- [ ] WebP / GIF animated images
 - [ ] Actions
 - [ ] Ninjabrainbot
 
