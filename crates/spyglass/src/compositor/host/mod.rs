@@ -555,7 +555,7 @@ impl Host {
         }
     }
 
-    pub(crate) fn set_bg(&mut self, colour: Rgba<u8>) {
+    pub(crate) const fn set_bg(&mut self, colour: Rgba<u8>) {
         self.bg_colour = colour;
     }
 
@@ -771,7 +771,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 ..
             } => {
                 if let Some(ref shape_device) = state.cursor_shape_device {
-                    shape_device.set_shape(serial, state.cursor_shape.into());
+                    shape_device.set_shape(serial, state.cursor_shape);
                 }
                 state.latest_wl_pointer_enter_serial = Some(serial);
                 state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));

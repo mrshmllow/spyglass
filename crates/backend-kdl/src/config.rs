@@ -7,6 +7,7 @@ use petgraph::{
     Direction,
     algo::toposort,
     graph::{DiGraph, NodeIndex},
+    visit::EdgeRef,
 };
 
 use crate::{
@@ -78,6 +79,7 @@ impl Config {
         );
 
         log(&format!("{action_callbacks:?}"));
+        log(&format!("{profiles:#?}"));
 
         Ok(Self {
             action_callbacks,
@@ -337,7 +339,8 @@ fn resolve_scene_graph(profile: &Profile) -> miette::Result<HashMap<Arc<String>,
         .map(|x| (x.name.clone(), x))
         .collect::<HashMap<_, _>>();
 
-    let mut digraph = DiGraph::<Arc<String>, ()>::new();
+    // edge weight represents the order of scene extension so later extensions have a heigher weight
+    let mut digraph = DiGraph::<Arc<String>, usize>::new();
 
     let node_indexes = scene_name_map
         .clone()
@@ -350,12 +353,12 @@ fn resolve_scene_graph(profile: &Profile) -> miette::Result<HashMap<Arc<String>,
             .get_by_left(name)
             .expect("just-inserted node to exist");
 
-        for extension in scene.extends.clone() {
+        for (weight, extension) in scene.extends.clone().iter().enumerate() {
             let extends_index = node_indexes
-                .get_by_left(&extension)
+                .get_by_left(extension)
                 .expect("just-inserted node to exist");
 
-            digraph.add_edge(*extends_index, *index, ());
+            digraph.add_edge(*extends_index, *index, weight);
         }
     }
 
@@ -369,15 +372,19 @@ fn resolve_scene_graph(profile: &Profile) -> miette::Result<HashMap<Arc<String>,
             node_indexes.get_by_right(&cycle.node_id()).unwrap()
         )
     })? {
-        let incoming = digraph
-            .neighbors_directed(scene_index, Direction::Incoming)
-            .map(|x| flattened.get(&x).unwrap());
+        let mut incoming = digraph
+            .edges_directed(scene_index, Direction::Incoming)
+            .map(|e| (e.source(), e.weight()))
+            .collect::<Vec<_>>();
+
+        // order extensions by weight, later heigher
+        incoming.sort_by_key(|(_, weight)| *weight);
 
         let scene_name = &digraph[scene_index];
 
         flattened.insert(
             scene_index,
-            FlattenedScene::new(incoming, scene_name_map.get(scene_name).unwrap()),
+            FlattenedScene::new(incoming.iter().map(|x| flattened.get(&x.0).unwrap()), scene_name_map.get(scene_name).unwrap()),
         );
     }
 
