@@ -1,4 +1,5 @@
 use std::num::NonZeroU32;
+use std::time::{Duration, Instant};
 use std::{collections::HashMap, ffi::c_void, path::Path, path::PathBuf, sync::Arc};
 
 use backend_kdl::schema::AnchorPosition;
@@ -35,13 +36,39 @@ use crate::compositor::host::egui_state::EguiContext;
 use crate::error::SpyglassError;
 use crate::image_thread::LoadImageResult;
 
-#[derive(Default)]
+/// cadence at which the animation timer re-checks while images are still loading or
+/// streaming frames in, about 30 fps
+pub const ANIMATION_TICK: Duration = Duration::from_millis(33);
+
+/// upper bound on how long the animation timer sleeps once every image has finished
+/// loading
+const IDLE_TICK: Duration = Duration::from_secs(1);
+
+#[derive(Debug)]
+struct ImageFrame {
+    texture: GlesTexture,
+    size: Size<u32, Logical>,
+}
+
 struct CachedImage {
-    /// when a newer generation comes, we should forget the old texture
+    /// when a newer generation comes, we should forget the old textures
     generation: u64,
 
-    /// `None` if loading failed or has not produced a texture yet.
-    texture: Option<(Size<u32, Logical>, GlesTexture)>,
+    /// `None` if loading failed or has not produced a frame yet.
+    textures: Option<Vec<ImageFrame>>,
+
+    /// cumulative end-times of each frame
+    cumulative: Vec<Duration>,
+
+    /// false if the image is animated and the image loader has not sent the final frame. we should
+    /// hold the latest loaded frame until this value is true again.
+    has_end: bool,
+
+    loaded_at: Instant,
+
+    /// index of the frame last returned by [`CachedImage::frame_at`], `None` if nothing
+    /// has been drawn yet.
+    drawn: Option<usize>,
 }
 
 pub struct CursorImage {
@@ -243,6 +270,53 @@ impl HostPresenter {
         self.egl_surface.resize(size.w, size.h, 0, 0);
     }
 
+    /// How long the animation timer should sleep before its next wakeup.
+    ///
+    /// - due frame: immediately
+    ///
+    /// - an image is still loading: capped at [`ANIMATION_TICK`]
+    ///
+    /// - otherwise: exactly until the next frame switch, capped at [`IDLE_TICK`]
+    pub(crate) fn animation_wait(&self, objects: &[SceneObject]) -> Duration {
+        let now = Instant::now();
+        let mut wait = IDLE_TICK;
+
+        for object in objects {
+            let SceneObject::Image { path, .. } = object else {
+                continue;
+            };
+
+            let Some(cached) = self.image_textures.get(path) else {
+                // not loaded yet
+                wait = wait.min(ANIMATION_TICK);
+                continue;
+            };
+
+            if !cached.has_end {
+                wait = wait.min(ANIMATION_TICK);
+            }
+
+            let Some((index, until_switch)) = cached.position(now) else {
+                continue;
+            };
+
+            // covers scheduled switches and frames still arriving
+            if cached.drawn != Some(index) {
+                return Duration::ZERO;
+            }
+
+            if let Some(remaining) = until_switch {
+                wait = wait.min(remaining);
+            }
+        }
+
+        wait
+    }
+
+    pub(crate) const fn is_loading_images(&self) -> bool {
+        self.pending > 0
+    }
+
     #[expect(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
@@ -269,7 +343,7 @@ impl HostPresenter {
                 objects,
                 bg_colour,
                 textures,
-                &self.image_textures,
+                &mut self.image_textures,
             )?;
 
             if !egui_data.is_empty() {
@@ -320,7 +394,7 @@ impl HostPresenter {
                 objects,
                 bg_colour,
                 textures,
-                &self.image_textures,
+                &mut self.image_textures,
             )?;
 
             frame.finish().map(drop).map_err(Into::into)
@@ -377,12 +451,13 @@ impl HostPresenter {
         result: &LoadImageResult,
     ) -> Result<(), SpyglassError> {
         match result {
-            LoadImageResult::Loaded {
+            LoadImageResult::Frame {
                 path,
                 generation,
                 buffer,
+                delay,
             } => {
-                trace!(?path, ?generation, "recv image");
+                trace!(?path, ?generation, ?delay, "recv frame");
 
                 let image = self.image_textures.entry(path.clone()).or_default();
 
@@ -391,8 +466,18 @@ impl HostPresenter {
                     return Ok(());
                 }
 
+                // a newer generation invalidates every frame of the previous one
+                if *generation > image.generation {
+                    image.generation = *generation;
+                    image.textures = None;
+                    image.cumulative.clear();
+                    image.has_end = false;
+                    image.loaded_at = Instant::now();
+                }
+
                 let (w, h) = buffer.dimensions();
 
+                // load the image frame into memory
                 let texture = self.renderer.import_memory(
                     buffer,
                     Fourcc::Abgr8888,
@@ -400,8 +485,31 @@ impl HostPresenter {
                     false,
                 )?;
 
-                image.generation = *generation;
-                image.texture = Some((Size::new(w, h), texture));
+                let frame = ImageFrame {
+                    texture,
+                    size: Size::new(w, h),
+                };
+
+                let previous_end = image.cumulative.last().copied().unwrap_or(Duration::ZERO);
+                image.cumulative.push(previous_end + *delay);
+
+                if let Some(textures) = image.textures.as_mut() {
+                    textures.push(frame);
+                } else {
+                    image.textures = Some(vec![frame]);
+                }
+            }
+            LoadImageResult::EndOfStream { path, generation } => {
+                let Some(stored) = self.image_textures.get_mut(path) else {
+                    return Ok(());
+                };
+
+                // this event is for an older version of the image, discard
+                if *generation < stored.generation {
+                    return Ok(());
+                }
+
+                stored.has_end = true;
             }
             LoadImageResult::Failed { path, generation } => {
                 let image = self.image_textures.entry(path.clone()).or_default();
@@ -412,6 +520,7 @@ impl HostPresenter {
                 }
 
                 image.generation = *generation;
+                image.has_end = true;
             }
             LoadImageResult::Progress { pending } => {
                 self.pending = *pending;
@@ -422,6 +531,51 @@ impl HostPresenter {
     }
 }
 
+impl CachedImage {
+    /// The frame to display at `now`, and how long until it changes.
+    #[expect(clippy::cast_possible_truncation)]
+    fn position(&self, now: Instant) -> Option<(usize, Option<Duration>)> {
+        let last = self.textures.as_ref()?.len().checked_sub(1)?;
+        let total = self.cumulative.last().copied().unwrap_or_default();
+        let elapsed = now.saturating_duration_since(self.loaded_at);
+
+        // if we either have no frames, if the image is still, or we have not received the final
+        // frame. if we haven't received the final frame, and we are being called for some frame
+        // after that, we hold still.
+        if last == 0 || total.is_zero() || (!self.has_end && elapsed >= total) {
+            return Some((last, None));
+        }
+
+        let t = if self.has_end {
+            Duration::from_nanos((elapsed.as_nanos() % total.as_nanos()) as u64)
+        } else {
+            elapsed
+        };
+
+        let index = self.cumulative.partition_point(|&end| end <= t);
+        Some((index, Some(self.cumulative[index].checked_sub(t).unwrap())))
+    }
+
+    fn frame_at(&mut self) -> Option<&ImageFrame> {
+        let (index, _) = self.position(Instant::now())?;
+        self.drawn = Some(index);
+        self.textures.as_ref()?.get(index)
+    }
+}
+
+impl Default for CachedImage {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            textures: None,
+            cumulative: Vec::new(),
+            has_end: false,
+            loaded_at: Instant::now(),
+            drawn: None,
+        }
+    }
+}
+
 // renders the scene to a generic target
 fn render_scene_to_frame(
     frame: &mut GlowFrame,
@@ -429,7 +583,7 @@ fn render_scene_to_frame(
     objects: &[SceneObject],
     bg_colour: Rgb<u8>,
     textures: &OverlayTextures,
-    image_textures: &HashMap<PathBuf, CachedImage>,
+    image_textures: &mut HashMap<PathBuf, CachedImage>,
 ) -> Result<(), SpyglassError> {
     frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
 
@@ -535,7 +689,7 @@ fn draw_scene_object(
     frame: &mut GlowFrame,
     object: &SceneObject,
     guest_texture: Option<&GlesTexture>,
-    image_textures: &HashMap<PathBuf, CachedImage>,
+    image_textures: &mut HashMap<PathBuf, CachedImage>,
     overlays: &HashMap<u32, OverlayQuad>,
     host_size: Size<i32, Physical>,
 ) -> Result<(), SpyglassError> {
@@ -669,33 +823,33 @@ fn draw_image_quad(
     offset: Point<i32, Physical>,
     size: (Option<i32>, Option<i32>),
     host_size: Size<i32, Physical>,
-    image_textures: &HashMap<PathBuf, CachedImage>,
+    image_textures: &mut HashMap<PathBuf, CachedImage>,
 ) -> Result<(), SpyglassError> {
-    let Some(cached) = image_textures.get(path) else {
+    let Some(cached) = image_textures.get_mut(path) else {
         return Ok(());
     };
 
-    let Some((tex_size, texture)) = cached.texture.as_ref() else {
+    let Some(image_frame) = cached.frame_at() else {
         return Ok(());
     };
 
     let w = size
         .0
-        .unwrap_or_else(|| i32::try_from(tex_size.w).unwrap_or(i32::MAX));
+        .unwrap_or_else(|| i32::try_from(image_frame.size.w).unwrap_or(i32::MAX));
     let h = size
         .1
-        .unwrap_or_else(|| i32::try_from(tex_size.h).unwrap_or(i32::MAX));
+        .unwrap_or_else(|| i32::try_from(image_frame.size.h).unwrap_or(i32::MAX));
     if w <= 0 || h <= 0 {
         return Ok(());
     }
 
     let dst = resolve_rect(anchor, offset, Size::new(w, h), host_size);
 
-    let tex_size = tex_size.to_f64();
+    let tex_size = image_frame.size.to_f64();
     let src = Rectangle::<f64, Buffer>::new(Point::new(0.0, 0.0), (tex_size.w, tex_size.h).into());
 
     frame.render_texture_from_to(
-        texture,
+        &image_frame.texture,
         src,
         dst,
         &[Rectangle::from_size(dst.size)],
