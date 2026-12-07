@@ -40,6 +40,7 @@ use crate::{
     xkb_state::{Modifiers, PlainBinding},
 };
 
+/// cadence of the animation redraw timer, about 30 fps
 const ANIMATION_TICK: Duration = Duration::from_millis(33);
 
 /// evdev keycodes used to synthesize destination modifiers as real key events
@@ -226,16 +227,30 @@ impl App {
             }
         })?;
 
+        // animated images need their own event because the guest does not always draw.
         handle.insert_source(Timer::immediate(), |_, (), app: &mut Self| {
-            app.host.dirty = true;
+            let mut wait = app.host.presenter.animation_wait(&app.config.images);
 
-            if let Err(err) = app.redraw() {
-                error!(?err, "failed to redraw in animation timer");
+            // a frame switch is due, force dirty state
+            if wait.is_zero() || app.host.presenter.is_loading_images().is_some() {
+                app.host.dirty = true;
+
+                if let Err(err) = app.redraw() {
+                    error!(?err, "failed to redraw in animation timer");
+                }
+
+                let _ = app.host.connection.flush();
+
+                // refresh the wait timer based on the new playhead position
+                wait = app.host.presenter.animation_wait(&app.config.images);
+
+                // if the window is not mapped yet, re-check at regular cadence instead of spinning.
+                if wait.is_zero() {
+                    wait = ANIMATION_TICK;
+                }
             }
 
-            let _ = app.host.connection.flush();
-
-            TimeoutAction::ToDuration(ANIMATION_TICK)
+            TimeoutAction::ToDuration(wait)
         })?;
 
         Ok(socket_name)

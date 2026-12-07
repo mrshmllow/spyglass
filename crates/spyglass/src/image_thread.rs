@@ -7,19 +7,24 @@ use std::{
         mpsc::{self, Sender},
     },
     thread,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use calloop::LoopHandle;
 use fast_image_resize::MulDiv;
-use image::{RgbaImage, codecs::webp::WebPDecoder};
+use image::{
+    AnimationDecoder, RgbaImage,
+    codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
+};
 use notify::Watcher;
-use tracing::{error, info, trace};
+use tracing::{error, info, instrument, trace};
 
 use crate::{
     compositor::{app::App, colour::premultiply_alpha},
     error::SpyglassError,
 };
+
+const MINIMUM_FRAME_SPEED: Duration = Duration::from_millis(20);
 
 pub enum LoadImagesRequest {
     SetImages(HashSet<PathBuf>),
@@ -28,14 +33,24 @@ pub enum LoadImagesRequest {
 #[derive(Debug)]
 pub enum LoadImageResult {
     /// the worker currently has `pending` images queued for decoding
-    Progress { pending: usize },
-    Loaded {
+    Progress {
+        pending: usize,
+    },
+    Frame {
         path: PathBuf,
         generation: u64,
         buffer: Arc<RgbaImage>,
+        delay: Duration,
     },
-    /// loading failed; the presenter keeps whatever texture it already has
-    Failed { path: PathBuf, generation: u64 },
+    EndOfStream {
+        path: PathBuf,
+        generation: u64,
+    },
+    /// loading failed; the presenter keeps whatever frames it already has
+    Failed {
+        path: PathBuf,
+        generation: u64,
+    },
 }
 
 pub enum ImageLoaderMsg {
@@ -243,7 +258,7 @@ impl ImageLoader {
             .format()
             .ok_or_else(|| SpyglassError::UnsupportedImageFormatError(path.to_path_buf()))?;
 
-        let buffer = match format {
+        match format {
             image::ImageFormat::WebP => {
                 let decoder = reader.into_inner();
                 let dec = WebPDecoder::new(decoder).map_err(|error| SpyglassError::ImageError {
@@ -252,31 +267,122 @@ impl ImageLoader {
                 })?;
 
                 if dec.has_animation() {
-                    return Err(SpyglassError::UnsupportedImageFormatError(
-                        path.to_path_buf(),
-                    ));
+                    self.collect_many(dec.into_frames(), generation, path)
+                } else {
+                    self.import_still_image(
+                        image::DynamicImage::from_decoder(dec)
+                            .map_err(|error| SpyglassError::ImageError {
+                                error,
+                                path: path.into(),
+                            })?
+                            .into_rgba8(),
+                        generation,
+                        path,
+                    )
                 }
+            }
+            image::ImageFormat::Png => {
+                let decoder = reader.into_inner();
+                let dec = PngDecoder::new(decoder).map_err(|error| SpyglassError::ImageError {
+                    error,
+                    path: path.into(),
+                })?;
 
-                image::DynamicImage::from_decoder(dec)
+                if dec.is_apng().map_err(|error| SpyglassError::ImageError {
+                    error,
+                    path: path.into(),
+                })? {
+                    self.collect_many(
+                        dec.apng()
+                            .map_err(|error| SpyglassError::ImageError {
+                                error,
+                                path: path.into(),
+                            })?
+                            .into_frames(),
+                        generation,
+                        path,
+                    )
+                } else {
+                    self.import_still_image(
+                        image::DynamicImage::from_decoder(dec)
+                            .map_err(|error| SpyglassError::ImageError {
+                                error,
+                                path: path.into(),
+                            })?
+                            .into_rgba8(),
+                        generation,
+                        path,
+                    )
+                }
+            }
+            image::ImageFormat::Gif => {
+                let decoder = reader.into_inner();
+
+                self.collect_many(
+                    GifDecoder::new(decoder)
+                        .map_err(|error| SpyglassError::ImageError {
+                            error,
+                            path: path.into(),
+                        })?
+                        .into_frames(),
+                    generation,
+                    path,
+                )
+            }
+            _ => self.import_still_image(
+                reader
+                    .decode()
                     .map_err(|error| SpyglassError::ImageError {
                         error,
                         path: path.into(),
                     })?
-                    .into_rgba8()
-            }
-            _ => reader
-                .decode()
-                .map_err(|error| SpyglassError::ImageError {
-                    error,
-                    path: path.into(),
-                })?
-                .into_rgba8(),
-        };
-
-        self.import_still_image(buffer, generation, path)
+                    .into_rgba8(),
+                generation,
+                path,
+            ),
+        }
     }
 
-    /// Premultiplies and sends a single still image.
+    /// Premultiplies and sends many frames.
+    #[instrument(skip(self, frames))]
+    fn collect_many(
+        &self,
+        frames: image::Frames,
+        generation: u64,
+        path: &Path,
+    ) -> Result<(), SpyglassError> {
+        for f in frames {
+            let frame = f.map_err(|error| SpyglassError::ImageError {
+                error,
+                path: path.to_path_buf(),
+            })?;
+
+            // protect against extremely small durations
+            let delay: Duration = MINIMUM_FRAME_SPEED.max(frame.delay().into());
+
+            let mut buffer = frame.into_buffer();
+
+            premultiply_alpha(&self.mul_div, &mut buffer)?;
+
+            let buffer = Arc::new(buffer);
+
+            self.tx.send(LoadImageResult::Frame {
+                path: path.to_path_buf(),
+                generation,
+                buffer,
+                delay,
+            })?;
+        }
+
+        self.tx.send(LoadImageResult::EndOfStream {
+            generation,
+            path: path.to_path_buf(),
+        })?;
+
+        Ok(())
+    }
+
+    /// Premultiplies and sends a single frame.
     fn import_still_image(
         &self,
         mut buffer: RgbaImage,
@@ -287,10 +393,16 @@ impl ImageLoader {
 
         let buffer = Arc::new(buffer);
 
-        self.tx.send(LoadImageResult::Loaded {
+        self.tx.send(LoadImageResult::Frame {
             path: path.to_path_buf(),
             generation,
             buffer,
+            delay: Duration::from_secs(1),
+        })?;
+
+        self.tx.send(LoadImageResult::EndOfStream {
+            generation,
+            path: path.to_path_buf(),
         })?;
 
         Ok(())

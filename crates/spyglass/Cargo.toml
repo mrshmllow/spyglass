@@ -51,6 +51,7 @@ bitflags = "2.13.2"
 image = { version = "0.25.10", features = [
   "jpeg",
   "png",
+  "gif",
   "rayon",
   "webp",
 ], default-features = false }
