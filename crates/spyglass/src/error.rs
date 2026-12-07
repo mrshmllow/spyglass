@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use miette::Diagnostic;
 use thiserror::Error;
 
@@ -50,6 +52,14 @@ pub enum SpyglassError {
     #[error(transparent)]
     #[diagnostic()]
     IoError(#[from] std::io::Error),
+
+    #[error("failed to load image {path:?}")]
+    #[diagnostic()]
+    ImageError {
+        #[source]
+        error: image::error::ImageError,
+        path: PathBuf,
+    },
 
     /// guest dmabuf feedback could not be built
     #[error("failed to build dmabuf feedback")]

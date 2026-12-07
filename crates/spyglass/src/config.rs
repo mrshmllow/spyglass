@@ -1,10 +1,11 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
 use rgb::Rgba;
-use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
 use tracing::{info, instrument};
 use wasmtime::Precompiled;
 use wasmtime::component::{HasSelf, ResourceAny};
@@ -16,12 +17,13 @@ use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
 use crate::config::spyglass::config::types::{
-    Diagnostic, DiagnosticTree, Disposition, Initial, Severity, Window,
+    Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
 };
 use crate::xkb_state::Binding;
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
 
 static BUILTIN_KDL_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_KDL_CWASM"));
+const WASM_LOCAL_CONFIG_PATH: &str = "/config";
 
 wasmtime::component::bindgen!({
     world: "backend",
@@ -32,11 +34,13 @@ pub struct ConfigEngine {
     store: Store<ConfigEngineState>,
     engine: ResourceAny,
     bindings: Backend,
+    host_config_path: PathBuf,
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
 
     pub(crate) current_remaps: HashMap<Binding, Binding>,
     pub(crate) action_ids: HashMap<Binding, u32>,
     pub(crate) mirrors: Vec<crate::compositor::app::Mirror>,
+    pub(crate) images: Vec<crate::compositor::app::Image>,
 }
 
 struct ConfigEngineState {
@@ -221,10 +225,13 @@ impl ConfigEngine {
 
         let mut builder = WasiCtx::builder();
 
+        let host_config_path =
+            Self::get_ensure_user_config_directory().expect("could not get HOME");
+
         builder
             .preopened_dir(
-                Self::get_ensure_user_config_directory().expect("could not get HOME"),
-                "/config",
+                &host_config_path,
+                WASM_LOCAL_CONFIG_PATH,
                 FsPerms::ReadWrite,
             )
             .map_err(SpyglassError::WasmError)?;
@@ -248,12 +255,14 @@ impl ConfigEngine {
 
         Ok(Self {
             engine,
+            host_config_path,
             bindings,
             store,
             xkb_state: Rc::new(Mutex::new(XkbState::new())),
             current_remaps: HashMap::new(),
             action_ids: HashMap::new(),
             mirrors: Vec::new(),
+            images: Vec::new(),
         })
     }
 
@@ -277,6 +286,7 @@ impl ConfigEngine {
             .map_err(Box::new)?;
 
         self.refresh_mirrors()?;
+        self.refresh_images()?;
 
         Ok(init)
     }
@@ -315,6 +325,7 @@ impl ConfigEngine {
         self.refresh_waited_actions()?;
         self.refresh_remap_table()?;
         self.refresh_mirrors()?;
+        self.refresh_images()?;
 
         Ok(disposition)
     }
@@ -418,6 +429,51 @@ impl ConfigEngine {
             .map_err(Box::new)
             .map(std::convert::Into::into)?)
     }
+
+    /// attempt to "safely" resolve a guest-local path into a host-local path
+    #[instrument(skip(self), ret)]
+    fn guest_to_host(&self, guest_path: &str) -> Option<PathBuf> {
+        let rel = Path::new(guest_path)
+            .strip_prefix(WASM_LOCAL_CONFIG_PATH)
+            .ok()?;
+
+        let mut out = self.host_config_path.clone();
+        for c in rel.components() {
+            match c {
+                std::path::Component::Normal(p) => out.push(p),
+                std::path::Component::CurDir => {}
+                // refuse to resolve ".."-type path components
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
+    pub(crate) fn refresh_images(&mut self) -> miette::Result<(), SpyglassError> {
+        let images = self
+            .bindings
+            .spyglass_config_plugin()
+            .engine()
+            .call_get_images(&mut self.store, self.engine)?
+            .map_err(WitDiagnostic::new)
+            .map_err(Box::new)?
+            .into_iter()
+            // filter_map drops images that failed to resolve
+            .filter_map(|x| {
+                self.guest_to_host(&x.path)
+                    .map(|path| crate::compositor::app::Image {
+                        path,
+                        dst: x.dst.into(),
+                    })
+            })
+            .collect::<Vec<crate::compositor::app::Image>>();
+
+        info!(?images, "images");
+
+        self.images = images;
+
+        Ok(())
+    }
 }
 
 impl From<spyglass::config::types::Rgba> for Rgba<u8> {
@@ -437,5 +493,14 @@ impl From<spyglass::config::types::CursorShape> for Shape {
             spyglass::config::types::CursorShape::Default => Self::Default,
             spyglass::config::types::CursorShape::Crosshair => Self::Crosshair,
         }
+    }
+}
+
+impl From<MirrorDim> for Rectangle<i32, Physical> {
+    fn from(value: MirrorDim) -> Self {
+        Self::new(
+            Point::new(value.x.cast_signed(), value.y.cast_signed()),
+            Size::new(value.w.cast_signed(), value.h.cast_signed()),
+        )
     }
 }

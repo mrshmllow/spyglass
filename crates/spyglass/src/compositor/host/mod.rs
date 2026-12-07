@@ -72,6 +72,7 @@ use wayland_protocols::{
 };
 
 use crate::compositor::app::GuestRequest;
+use crate::compositor::app::Image;
 use crate::compositor::app::Mirror;
 use crate::compositor::fit::Fit;
 use crate::compositor::host::presenter::HostPresenter;
@@ -378,7 +379,7 @@ impl Host {
             self.events.push(HostEvent::Resize(size));
 
             // paint the background so the surface has something to show
-            self.present(&[], |_, _| None, &[]);
+            self.present(&[], &[], |_, _| None, &[]);
         }
 
         self.surface.commit();
@@ -562,6 +563,7 @@ impl Host {
     pub(crate) fn present(
         &mut self,
         mirrors: &[Mirror],
+        images: &[Image],
         draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget) -> Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) {
@@ -569,9 +571,9 @@ impl Host {
             return;
         };
 
-        if let Err(err) = self
-            .presenter
-            .draw(size, mirrors, self.bg_colour, draw, imgui_data)
+        if let Err(err) =
+            self.presenter
+                .draw(size, mirrors, images, self.bg_colour, draw, imgui_data)
         {
             error!(error = ?err, "failed to present frame");
             return;

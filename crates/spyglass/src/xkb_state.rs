@@ -1,5 +1,4 @@
 use bitflags::bitflags;
-use rustix::path::Arg;
 use std::fmt;
 
 use xkbcommon::xkb::{self};

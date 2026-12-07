@@ -1,23 +1,31 @@
-use std::time::{Duration, Instant};
-use std::{ffi::c_void, sync::Arc};
+use std::time::{Duration, Instant, SystemTime};
+use std::{
+    collections::HashMap,
+    ffi::c_void,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use imgui::{Key, MouseButton};
 use imgui_glow_renderer::AutoRenderer;
 use rgb::Rgba;
+use smithay::backend::allocator::Fourcc;
 use smithay::backend::egl::EGLDevice;
 use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
 use smithay::backend::renderer::gles::{GlesTarget, GlesTexture};
 use smithay::backend::renderer::glow::GlowRenderer;
-use smithay::backend::renderer::{Bind, Color32F, Frame, Renderer, TextureFilter};
+use smithay::backend::renderer::{Bind, Color32F, Frame, ImportMem, Renderer, TextureFilter};
 use smithay::egl_platform;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
+use tracing::warn;
 use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
 use wayland_egl::WlEglSurface;
 
-use crate::compositor::app::Mirror;
-use crate::compositor::{APP_ID, colour::premultiply};
+use crate::compositor::app::{Image, Mirror};
+use crate::compositor::{APP_ID, colour::premultiply, colour::premultiply_rgba8};
 use crate::config::spyglass::config::types::Element;
 use crate::error::SpyglassError;
 
@@ -39,6 +47,16 @@ pub struct ImguiInputState {
     pub scroll: (f32, f32),
 }
 
+struct CachedImage {
+    /// modification time of the file the texture was read from
+    ///
+    /// `None` means the file could not be loaded at this point.
+    mtime: Option<SystemTime>,
+
+    /// `None` if loading failed.
+    texture: Option<(Size<u32, Logical>, GlesTexture)>,
+}
+
 pub struct HostPresenter {
     pub egl_surface: EGLSurface,
     pub renderer: GlowRenderer,
@@ -51,6 +69,8 @@ pub struct HostPresenter {
 
     /// used to derive delta time
     last_frame: Instant,
+
+    image_textures: HashMap<PathBuf, CachedImage>,
 
     pub(crate) state: ImguiInputState,
 }
@@ -116,6 +136,7 @@ impl HostPresenter {
             imgui_context,
             imgui_renderer,
             last_frame: Instant::now(),
+            image_textures: HashMap::new(),
             state: ImguiInputState::default(),
         })
     }
@@ -178,6 +199,7 @@ impl HostPresenter {
         &mut self,
         host_size: Size<i32, Logical>,
         mirrors: &[Mirror],
+        images: &[Image],
         bg_colour: Rgba<u8>,
         draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget) -> Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
@@ -201,6 +223,39 @@ impl HostPresenter {
             draw_mirrors(&mut self.renderer, &screen, &mut target, size, mirrors)?;
         }
 
+        Self::ensure_image_textures(&mut self.renderer, &mut self.image_textures, images);
+
+        {
+            let mut frame = self
+                .renderer
+                .render(&mut target, size, Transform::Flipped180)?;
+
+            for image in images {
+                let Some(cached) = self.image_textures.get(&image.path) else {
+                    continue;
+                };
+
+                let Some((size, texture)) = cached.texture.as_ref() else {
+                    continue;
+                };
+
+                let size = size.to_f64();
+
+                let src =
+                    Rectangle::<f64, Buffer>::new(Point::new(0.0, 0.0), (size.w, size.h).into());
+
+                frame.render_texture_from_to(
+                    texture,
+                    src,
+                    image.dst,
+                    &[Rectangle::from_size(image.dst.size)],
+                    &[],
+                    Transform::Normal,
+                    1.0,
+                )?;
+            }
+        }
+
         drop(target);
 
         self.render_config_imgui(imgui_data)?;
@@ -210,6 +265,45 @@ impl HostPresenter {
         Ok(())
     }
 
+    /// Ensures every configured image has an up-to-date imported GL texture.
+    ///
+    /// Textures are cached by file path and re-loaded only when the file's modification
+    /// time changes.
+    fn ensure_image_textures(
+        renderer: &mut GlowRenderer,
+        image_textures: &mut HashMap<PathBuf, CachedImage>,
+        images: &[Image],
+    ) {
+        for image in images {
+            let mtime = fs::metadata(&image.path)
+                .ok()
+                .and_then(|metadata| metadata.modified().ok());
+
+            if image_textures
+                .get(&image.path)
+                .is_some_and(|cached| cached.mtime == mtime)
+            {
+                continue;
+            }
+
+            let texture = if mtime.is_none() {
+                warn!(path = ?image.path, "image overlay file is missing");
+                None
+            } else {
+                match load_image(renderer, &image.path) {
+                    Ok(texture) => Some(texture),
+                    Err(error) => {
+                        warn!(path = ?image.path, ?error, "failed to load image overlay");
+                        None
+                    }
+                }
+            };
+
+            image_textures.insert(image.path.clone(), CachedImage { mtime, texture });
+        }
+    }
+
+    #[expect(clippy::tuple_array_conversions)]
     fn render_config_imgui(
         &mut self,
         windows: &[crate::config::spyglass::config::types::Window],
@@ -241,6 +335,32 @@ impl HostPresenter {
 
         Ok(())
     }
+}
+
+/// Loads an image from disk, premultiplies it in place and imports it into a GL texture.
+#[expect(clippy::cast_possible_wrap)]
+fn load_image(
+    renderer: &mut GlowRenderer,
+    path: &Path,
+) -> Result<(Size<u32, Logical>, GlesTexture), SpyglassError> {
+    let mut image = image::ImageReader::open(path)?
+        .decode()
+        .map_err(|error| SpyglassError::ImageError {
+            error,
+            path: path.to_path_buf(),
+        })?
+        .into_rgba8();
+
+    premultiply_rgba8(&mut image);
+
+    let (w, h) = image.dimensions();
+
+    let size = Size::new(w, h);
+
+    let texture =
+        renderer.import_memory(&image, Fourcc::Abgr8888, (w as i32, h as i32).into(), false)?;
+
+    Ok((size, texture))
 }
 
 #[expect(clippy::cast_possible_wrap)]

@@ -1,11 +1,11 @@
-use std::{ffi::OsString, os::unix::net::UnixStream, sync::Arc};
+use std::{ffi::OsString, os::unix::net::UnixStream, path::PathBuf, sync::Arc};
 
 use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use calloop_wayland_source::WaylandSource;
 use rustix::net::sockopt::socket_peercred;
 use smithay::{
     reexports::wayland_server::Display,
-    utils::{Logical, Point, Rectangle, Size},
+    utils::{Logical, Physical, Point, Rectangle, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
 use tracing::{error, trace};
@@ -29,6 +29,12 @@ use crate::{
 
 /// mirror source and destination
 pub type Mirror = (Rectangle<u32, Logical>, Rectangle<u32, Logical>);
+
+#[derive(Clone, Debug)]
+pub struct Image {
+    pub path: PathBuf,
+    pub dst: Rectangle<i32, Physical>,
+}
 
 /// host -> guest events (outer window -> minecraft)
 pub enum HostEvent {
@@ -219,6 +225,7 @@ impl App {
         Ok(())
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
             if let HostEvent::Resize(size) = ev {
@@ -419,8 +426,12 @@ impl App {
         if self.host.wants_frame() {
             let guest = &mut self.guest;
             let imgui_data = self.config.tick()?;
-            self.host
-                .present(&self.config.mirrors, |r, t| guest.render(r, t), &imgui_data);
+            self.host.present(
+                &self.config.mirrors,
+                &self.config.images,
+                |r, t| guest.render(r, t),
+                &imgui_data,
+            );
             self.guest.send_frames();
         }
 

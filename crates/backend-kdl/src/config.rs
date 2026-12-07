@@ -132,6 +132,24 @@ impl Config {
         scene.resolution.clone()
     }
 
+    pub fn get_images(&self) -> Vec<crate::types::Image> {
+        let (_, scene) = self.get_current_profile_scene();
+
+        scene
+            .images
+            .iter()
+            .map(|x| crate::types::Image {
+                path: x.path.display().to_string(),
+                dst: crate::spyglass::config::types::MirrorDim {
+                    x: x.dst.x,
+                    y: x.dst.y,
+                    w: x.dst.w,
+                    h: x.dst.h,
+                },
+            })
+            .collect()
+    }
+
     pub fn get_actions(&self) -> Vec<Binding> {
         self.action_callbacks
             .iter()
@@ -289,6 +307,7 @@ impl FlattenedScene {
             value.actions.extend(scene.actions.clone());
             value.remaps.extend(scene.remaps.clone());
             value.mirrors.extend(scene.mirrors.clone());
+            value.images.extend(scene.images.clone());
         }
 
         if let Some(ref theme) = s.theme {

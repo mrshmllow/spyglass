@@ -152,6 +152,7 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
                 Element::Text(format!("remaps: {:?}", self.get_remap_table())),
                 Element::Text(format!("mirrors: {:?}", self.get_mirrors())),
                 Element::Text(format!("background: {:?}", self.get_background())),
+                Element::Text(format!("images: {:?}", self.get_images())),
             ],
         }])
     }
@@ -203,6 +204,10 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             b: bg.b,
             a: bg.a,
         })
+    }
+
+    fn get_images(&self) -> ::core::result::Result<Vec<types::Image>, DiagnosticTree> {
+        Ok(self.config.borrow().get_images())
     }
 }
 

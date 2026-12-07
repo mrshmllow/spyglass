@@ -33,6 +33,11 @@ interface types {
         dst: mirror-dim,
     }
 
+    record image {
+        path: string,
+        dst: mirror-dim,
+    }
+
     record rgba {
         r: u8,
         g: u8,
@@ -105,6 +110,7 @@ interface plugin {
     use types.{window};
     use types.{cursor-shape};
     use types.{rgba};
+    use types.{image};
 
     resource engine {
         constructor() -> result<engine, diagnostic-tree>;
@@ -118,6 +124,7 @@ interface plugin {
         get-mirrors: func() -> result<list<mirror>, diagnostic-tree>;
         get-cursor-shape: func() -> result<cursor-shape, diagnostic-tree>;
         get-background: func() -> result<rgba, diagnostic-tree>;
+        get-images: func() -> result<list<image>, diagnostic-tree>;
 
         action-callback: func(id: binding-id, s: keystate) -> result<disposition, diagnostic-tree>;
     }
