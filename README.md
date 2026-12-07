@@ -8,7 +8,7 @@ little experimental minecraft compositor for speedrunning. currently, the plan i
 - [x] Resizing
 - [x] Images
 - [ ] WebP / GIF animated images
-- [ ] Actions
+- [x] Actions
 - [ ] Ninjabrainbot
 
 Right now, the KDL config looks something like this:
