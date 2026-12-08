@@ -55,6 +55,7 @@ image = { version = "0.25.10", features = [
   "webp",
 ], default-features = false }
 nom = "8.0.0"
+mutants = "0.0.4"
 
 [lints]
 workspace = true

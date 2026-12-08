@@ -29,6 +29,8 @@
           cfg.settings.enabledPackages
           cfg.settings.package
 
+          pkgs.cargo-mutants
+
           pkgs.rust-analyzer
           # Native dependencies for the `comp` binary (smithay/winit).
           pkgs.pkg-config

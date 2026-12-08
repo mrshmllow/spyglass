@@ -568,6 +568,7 @@ fn to_color(colour: Rgba<u8>) -> Color32F {
 }
 
 #[expect(clippy::too_many_lines)]
+#[mutants::skip]
 pub const fn evdev_to_imgui(code: u32) -> Option<Key> {
     Some(match code {
         // navigation / editing
