@@ -127,6 +127,18 @@ impl XkbState {
         })
     }
 
+    /// The host's currently held modifier masks and layout group
+    pub fn current_mods(&self) -> Option<(u32, u32, u32, u32)> {
+        let state = self.state.as_ref()?;
+
+        Some((
+            state.serialize_mods(xkb::STATE_MODS_DEPRESSED),
+            state.serialize_mods(xkb::STATE_MODS_LATCHED),
+            state.serialize_mods(xkb::STATE_MODS_LOCKED),
+            state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE),
+        ))
+    }
+
     /// Create a `mods_depressed` from Binding modifiers
     pub fn binding_mods_to_mask(&self, binding: &PlainBinding) -> Option<u32> {
         let keymap = self.keymap.as_ref()?;

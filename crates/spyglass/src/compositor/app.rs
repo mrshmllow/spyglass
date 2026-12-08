@@ -382,47 +382,58 @@ impl App {
 
                 if let Some(binding) = binding
                     && let Some(remap) = self.config.lookup_remap(&binding)
-                    && let Some(mods_depressed) = self
-                        .config
-                        .xkb_state
-                        .lock()
-                        .unwrap()
-                        .binding_mods_to_mask(remap)
                 {
-                    trace!(?binding, ?remap, ?mods_depressed, "applying remap");
+                    let (target_mods, host_mods) = {
+                        let xkb = self.config.xkb_state.lock().unwrap();
+                        (xkb.binding_mods_to_mask(remap), xkb.current_mods())
+                    };
 
-                    if (input_event_codes::BTN_MOUSE!()..=input_event_codes::BTN_TASK!())
-                        .contains(&remap.evdev_key)
-                    {
-                        self.guest.handle(HostEvent::PointerButton {
-                            button: remap.evdev_key,
-                            state: match state {
-                                KeyState::Released => ButtonState::Released,
-                                KeyState::Pressed => ButtonState::Pressed,
-                                _ => {
-                                    continue;
-                                }
-                            },
+                    if let Some(mods_depressed) = target_mods {
+                        trace!(?binding, ?remap, ?mods_depressed, "applying remap");
+
+                        if (input_event_codes::BTN_MOUSE!()..=input_event_codes::BTN_TASK!())
+                            .contains(&remap.evdev_key)
+                        {
+                            self.guest.handle(HostEvent::PointerButton {
+                                button: remap.evdev_key,
+                                state: match state {
+                                    KeyState::Released => ButtonState::Released,
+                                    KeyState::Pressed => ButtonState::Pressed,
+                                    _ => {
+                                        continue;
+                                    }
+                                },
+                                time,
+                            });
+
+                            continue;
+                        }
+
+                        self.guest.handle(HostEvent::KeyboardModifiers {
+                            mods_depressed,
+                            mods_latched: 0,
+                            mods_locked: 0,
+                            group: 0,
+                        });
+
+                        self.guest.handle(HostEvent::KeyboardKey {
+                            key: remap.evdev_key,
+                            state,
                             time,
                         });
 
+                        if let Some((mods_depressed, mods_latched, mods_locked, group)) = host_mods
+                        {
+                            self.guest.handle(HostEvent::KeyboardModifiers {
+                                mods_depressed,
+                                mods_latched,
+                                mods_locked,
+                                group,
+                            });
+                        }
+
                         continue;
                     }
-
-                    self.guest.handle(HostEvent::KeyboardModifiers {
-                        mods_depressed,
-                        mods_latched: 0,
-                        mods_locked: 0,
-                        group: 0,
-                    });
-
-                    self.guest.handle(HostEvent::KeyboardKey {
-                        key: remap.evdev_key,
-                        state,
-                        time,
-                    });
-
-                    continue;
                 }
 
                 self.guest.handle(ev);
