@@ -29,6 +29,7 @@ use crate::{
     },
     config::{ConfigEngine, spyglass::config::types::Disposition},
     error::SpyglassError,
+    xkb_state::PlainBinding,
 };
 
 const ANIMATION_TICK: Duration = Duration::from_millis(33);
@@ -265,6 +266,58 @@ impl App {
         Ok(())
     }
 
+    /// Send a remapped key to the guest.
+    ///
+    /// If the remap has no modifiers specified, we just send a single key event and rely on
+    /// whatever modifiers the user is holding.
+    ///
+    /// If the remap does have modifiers specified, we fabricate modifier events to set and restore
+    /// the users modifiers.
+    fn send_remapped_key(&mut self, remap: &PlainBinding, state: KeyState, time: u32) {
+        let (dst_mask, host_mods) = {
+            let xkb = self.config.xkb_state.lock().unwrap();
+            (xkb.binding_mods_to_mask(remap), xkb.current_mods())
+        };
+
+        if remap.modifiers.is_empty() {
+            self.guest.handle(HostEvent::KeyboardKey {
+                key: remap.evdev_key,
+                state,
+                time,
+            });
+            return;
+        }
+
+        let (Some(dst), Some((dep, latched, locked, group))) = (dst_mask, host_mods) else {
+            self.guest.handle(HostEvent::KeyboardKey {
+                key: remap.evdev_key,
+                state,
+                time,
+            });
+            return;
+        };
+
+        self.guest.handle(HostEvent::KeyboardModifiers {
+            mods_depressed: dep | dst,
+            mods_latched: latched,
+            mods_locked: locked,
+            group,
+        });
+
+        self.guest.handle(HostEvent::KeyboardKey {
+            key: remap.evdev_key,
+            state,
+            time,
+        });
+
+        self.guest.handle(HostEvent::KeyboardModifiers {
+            mods_depressed: dep,
+            mods_latched: latched,
+            mods_locked: locked,
+            group,
+        });
+    }
+
     #[expect(clippy::too_many_lines)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
@@ -315,14 +368,8 @@ impl App {
 
                 if let Some(binding) = binding
                     && let Some(remap) = self.config.lookup_remap(&binding)
-                    && let Some(mods_depressed) = self
-                        .config
-                        .xkb_state
-                        .lock()
-                        .unwrap()
-                        .binding_mods_to_mask(remap)
                 {
-                    trace!(?binding, ?remap, ?mods_depressed, "applying remap");
+                    trace!(?binding, ?remap, "applying remap");
 
                     if (input_event_codes::BTN_MOUSE!()..=input_event_codes::BTN_TASK!())
                         .contains(&remap.evdev_key)
@@ -336,19 +383,7 @@ impl App {
                         continue;
                     }
 
-                    self.guest.handle(HostEvent::KeyboardModifiers {
-                        mods_depressed,
-                        mods_latched: 0,
-                        mods_locked: 0,
-                        group: 0,
-                    });
-
-                    self.guest.handle(HostEvent::KeyboardKey {
-                        key: remap.evdev_key,
-                        state: key_state,
-                        time,
-                    });
-
+                    self.send_remapped_key(&remap.clone(), key_state, time);
                     continue;
                 }
             }
@@ -383,57 +418,28 @@ impl App {
                 if let Some(binding) = binding
                     && let Some(remap) = self.config.lookup_remap(&binding)
                 {
-                    let (target_mods, host_mods) = {
-                        let xkb = self.config.xkb_state.lock().unwrap();
-                        (xkb.binding_mods_to_mask(remap), xkb.current_mods())
-                    };
+                    trace!(?binding, ?remap, "applying remap");
 
-                    if let Some(mods_depressed) = target_mods {
-                        trace!(?binding, ?remap, ?mods_depressed, "applying remap");
-
-                        if (input_event_codes::BTN_MOUSE!()..=input_event_codes::BTN_TASK!())
-                            .contains(&remap.evdev_key)
-                        {
-                            self.guest.handle(HostEvent::PointerButton {
-                                button: remap.evdev_key,
-                                state: match state {
-                                    KeyState::Released => ButtonState::Released,
-                                    KeyState::Pressed => ButtonState::Pressed,
-                                    _ => {
-                                        continue;
-                                    }
-                                },
-                                time,
-                            });
-
-                            continue;
-                        }
-
-                        self.guest.handle(HostEvent::KeyboardModifiers {
-                            mods_depressed,
-                            mods_latched: 0,
-                            mods_locked: 0,
-                            group: 0,
-                        });
-
-                        self.guest.handle(HostEvent::KeyboardKey {
-                            key: remap.evdev_key,
-                            state,
+                    if (input_event_codes::BTN_MOUSE!()..=input_event_codes::BTN_TASK!())
+                        .contains(&remap.evdev_key)
+                    {
+                        self.guest.handle(HostEvent::PointerButton {
+                            button: remap.evdev_key,
+                            state: match state {
+                                KeyState::Released => ButtonState::Released,
+                                KeyState::Pressed => ButtonState::Pressed,
+                                _ => {
+                                    continue;
+                                }
+                            },
                             time,
                         });
 
-                        if let Some((mods_depressed, mods_latched, mods_locked, group)) = host_mods
-                        {
-                            self.guest.handle(HostEvent::KeyboardModifiers {
-                                mods_depressed,
-                                mods_latched,
-                                mods_locked,
-                                group,
-                            });
-                        }
-
                         continue;
                     }
+
+                    self.send_remapped_key(&remap.clone(), state, time);
+                    continue;
                 }
 
                 self.guest.handle(ev);

@@ -548,10 +548,7 @@ impl Guest {
         r: &mut GlowRenderer,
         target: &mut GlesTarget,
     ) -> Option<GlesTexture> {
-        let Some(ref buffer) = self.buffer else {
-            debug!("no buffer");
-            return None;
-        };
+        let buffer = self.buffer.as_ref()?;
 
         let Some(buffer_size) = buffer_dimensions(buffer) else {
             error!("buffer has no size");
