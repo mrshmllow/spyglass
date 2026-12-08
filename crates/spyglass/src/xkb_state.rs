@@ -1,11 +1,13 @@
 use bitflags::bitflags;
 use nom::Parser;
+use nom::bytes::complete::tag;
 use nom::character::complete::char;
-use nom::combinator::{all_consuming, eof, map, rest, verify};
+use nom::combinator::{all_consuming, eof, map, opt, rest, verify};
 use nom::multi::fold_many0;
+use nom::sequence::pair;
 use nom::sequence::terminated;
 use nom::{IResult, branch::alt, bytes::complete::tag_no_case, combinator::value};
-use std::fmt;
+use std::fmt::{self, Debug};
 use tracing::info;
 
 use xkbcommon::xkb::{self};
@@ -36,11 +38,23 @@ const TABLE: [(Modifiers, &str); 4] = [
     (Modifiers::LOGO, xkb::MOD_NAME_LOGO),
 ];
 
-#[derive(PartialEq, Eq, Hash, Debug)]
-pub struct Binding {
+#[derive(PartialEq, Clone, Eq, Hash, Debug)]
+pub struct PlainBinding {
     pub evdev_key: u32,
     /// The required set of modifiers
     pub modifiers: Modifiers,
+}
+
+#[derive(PartialEq, Eq, Hash, Debug)]
+pub struct WildCardBinding {
+    pub inner: PlainBinding,
+    pub wildcard: bool,
+}
+
+#[derive(PartialEq, Eq, Hash, Debug)]
+pub enum Binding {
+    WildCardBinding(WildCardBinding),
+    PlainBinding(PlainBinding),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -87,7 +101,7 @@ impl XkbState {
     }
 
     /// Create a `Binding` from a `evdev_key` and the current xkb state modifiers
-    pub fn event_binding(&self, evdev_key: u32) -> Option<Binding> {
+    pub fn event_binding(&self, evdev_key: u32) -> Option<PlainBinding> {
         let state = self.state.as_ref()?;
 
         let mut modifiers = Modifiers::empty();
@@ -103,14 +117,14 @@ impl XkbState {
             }
         }
 
-        Some(Binding {
+        Some(PlainBinding {
             evdev_key,
             modifiers,
         })
     }
 
     /// Create a `mods_depressed` from Binding modifiers
-    pub fn binding_mods_to_mask(&self, binding: &Binding) -> Option<u32> {
+    pub fn binding_mods_to_mask(&self, binding: &PlainBinding) -> Option<u32> {
         let keymap = self.keymap.as_ref()?;
 
         let mut mask = 0;
@@ -142,7 +156,7 @@ impl XkbState {
             });
         };
 
-        let (_, (modifiers, key)) =
+        let (_, (wildcard, modifiers, key)) =
             all_consuming(binding_spec)
                 .parse(s)
                 .map_err(|_| SpyglassError::BindingParseError {
@@ -155,14 +169,23 @@ impl XkbState {
             KeySpec::Named(name) => evdev_for_key_name(keymap, state, name, s)?,
         };
 
-        Ok(Binding {
+        let inner = PlainBinding {
             evdev_key,
             modifiers,
-        })
+        };
+
+        if wildcard {
+            return Ok(Binding::WildCardBinding(WildCardBinding {
+                inner,
+                wildcard,
+            }));
+        }
+
+        Ok(Binding::PlainBinding(inner))
     }
 }
 
-impl fmt::Display for Binding {
+impl fmt::Display for PlainBinding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut name = match self.evdev_key {
             input_event_codes::BTN_LEFT!() => "lmb".to_string(),
@@ -189,6 +212,48 @@ impl fmt::Display for Binding {
         }
 
         f.write_str(&name)
+    }
+}
+
+impl fmt::Display for WildCardBinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.wildcard {
+            write!(f, "*-{}", self.inner)
+        } else {
+            write!(f, "{}", self.inner)
+        }
+    }
+}
+
+impl fmt::Display for Binding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WildCardBinding(binding) => write!(f, "{binding}"),
+            Self::PlainBinding(plain) => write!(f, "{plain}"),
+        }
+    }
+}
+
+impl From<Binding> for WildCardBinding {
+    fn from(value: Binding) -> Self {
+        match value {
+            Binding::WildCardBinding(v) => v,
+            Binding::PlainBinding(inner) => Self {
+                inner,
+                wildcard: false,
+            },
+        }
+    }
+}
+
+impl TryFrom<Binding> for PlainBinding {
+    type Error = SpyglassError;
+
+    fn try_from(value: Binding) -> Result<Self, Self::Error> {
+        match value {
+            Binding::WildCardBinding(..) => Err(SpyglassError::UnexpectedWildCardError(value)),
+            Binding::PlainBinding(plain_binding) => Ok(plain_binding),
+        }
     }
 }
 
@@ -301,11 +366,14 @@ fn mouse_button(input: &str) -> IResult<&str, u32> {
     .parse(input)
 }
 
-fn binding_spec(input: &str) -> IResult<&str, (Modifiers, KeySpec<'_>)> {
-    let (input, modifiers) = fold_many0(
-        terminated(modifier, char('-')),
-        Modifiers::empty,
-        |acc, m| acc | m,
+fn binding_spec(input: &str) -> IResult<&str, (bool, Modifiers, KeySpec<'_>)> {
+    let (input, (wildcard, modifiers)) = pair(
+        map(opt(tag("*-")), |res| res.is_some()),
+        fold_many0(
+            terminated(modifier, char('-')),
+            Modifiers::empty,
+            |acc, m| acc | m,
+        ),
     )
     .parse(input)?;
 
@@ -317,7 +385,7 @@ fn binding_spec(input: &str) -> IResult<&str, (Modifiers, KeySpec<'_>)> {
 
     info!(?input, ?key, ?modifiers, "got here");
 
-    Ok((input, (modifiers, key)))
+    Ok((input, (wildcard, modifiers, key)))
 }
 
 #[cfg(test)]
@@ -330,11 +398,11 @@ mod tests {
     fn keyboard_binding_parse() {
         assert_matches!(
             binding_spec("Shift-r"),
-            Ok(("", (Modifiers::SHIFT, KeySpec::Named("r"))))
+            Ok(("", (false, Modifiers::SHIFT, KeySpec::Named("r"))))
         );
 
-        assert_matches!(binding_spec("Ctrl-Shift-r"), Ok(("", (mods, KeySpec::Named("r")))) if mods == Modifiers::SHIFT | Modifiers::CTRL);
-        assert_matches!(binding_spec("supeR-shiFt-r"), Ok(("", (mods, KeySpec::Named("r")))) if mods == Modifiers::LOGO | Modifiers::SHIFT);
+        assert_matches!(binding_spec("Ctrl-Shift-r"), Ok(("", (false, mods, KeySpec::Named("r")))) if mods == Modifiers::SHIFT | Modifiers::CTRL);
+        assert_matches!(binding_spec("supeR-shiFt-r"), Ok(("", (false, mods, KeySpec::Named("r")))) if mods == Modifiers::LOGO | Modifiers::SHIFT);
 
         assert_matches!(binding_spec(""), Err(..));
         assert_matches!(binding_spec("Alt-Shift-"), Err(..));
@@ -344,14 +412,35 @@ mod tests {
     }
 
     #[test]
+    fn binding_wildcard_parse() {
+        assert_matches!(
+            binding_spec("*-Shift-r"),
+            Ok(("", (true, Modifiers::SHIFT, KeySpec::Named("r"))))
+        );
+        assert_matches!(
+            binding_spec("*-r"),
+            Ok(("", (true, mods, KeySpec::Named("r")))) if mods == Modifiers::empty()
+        );
+        assert_matches!(
+            binding_spec("*-lmb"),
+            Ok(("", (true, mods, KeySpec::Mouse(input_event_codes::BTN_LEFT!())))) if mods == Modifiers::empty()
+        );
+        assert_matches!(
+            binding_spec("*-Ctrl-Shift-mouse4"),
+            Ok(("", (true, mods, KeySpec::Mouse(input_event_codes::BTN_SIDE!())))) if mods == Modifiers::CTRL | Modifiers::SHIFT
+        );
+        assert_matches!(binding_spec("*-"), Err(..));
+    }
+
+    #[test]
     fn mouse_binding_parse() {
         assert_matches!(
             binding_spec("mmb"),
-            Ok(("", (mods, KeySpec::Mouse(input_event_codes::BTN_MIDDLE!())))) if mods == Modifiers::empty()
+            Ok(("", (false, mods, KeySpec::Mouse(input_event_codes::BTN_MIDDLE!())))) if mods == Modifiers::empty()
         );
         assert_matches!(
             binding_spec("shift-mmb"),
-            Ok(("", (mods, KeySpec::Mouse(input_event_codes::BTN_MIDDLE!())))) if mods == Modifiers::SHIFT
+            Ok(("", (false,mods, KeySpec::Mouse(input_event_codes::BTN_MIDDLE!())))) if mods == Modifiers::SHIFT
         );
         assert_matches!(
             binding_spec("mouse1"),

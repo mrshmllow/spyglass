@@ -297,7 +297,7 @@ impl App {
                 };
 
                 if let Some(ref binding) = binding
-                    && let Some(action_id) = self.config.action_ids.get(binding)
+                    && let Some(action_id) = self.config.lookup_action(binding)
                 {
                     let should_consume = matches!(
                         self.config.action_callback(*action_id, key_state)?,
@@ -314,7 +314,7 @@ impl App {
                 }
 
                 if let Some(binding) = binding
-                    && let Some(remap) = self.config.current_remaps.get(&binding)
+                    && let Some(remap) = self.config.lookup_remap(&binding)
                     && let Some(mods_depressed) = self
                         .config
                         .xkb_state
@@ -364,7 +364,7 @@ impl App {
                 };
 
                 if let Some(ref binding) = binding
-                    && let Some(action_id) = self.config.action_ids.get(binding)
+                    && let Some(action_id) = self.config.lookup_action(binding)
                 {
                     let should_consume = matches!(
                         self.config.action_callback(*action_id, state)?,
@@ -381,7 +381,7 @@ impl App {
                 }
 
                 if let Some(binding) = binding
-                    && let Some(remap) = self.config.current_remaps.get(&binding)
+                    && let Some(remap) = self.config.lookup_remap(&binding)
                     && let Some(mods_depressed) = self
                         .config
                         .xkb_state

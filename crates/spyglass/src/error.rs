@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use miette::Diagnostic;
 use thiserror::Error;
 
+use crate::xkb_state::Binding;
+
 #[derive(Error, Diagnostic, Debug)]
 pub enum SpyglassError {
     #[error(transparent)]
@@ -111,6 +113,10 @@ pub enum SpyglassError {
     #[error("failed to parse {string:?}: {error:?}")]
     #[diagnostic()]
     BindingParseError { string: String, error: String },
+
+    #[error("unexpected wildcard in binding: {0:?}")]
+    #[diagnostic()]
+    UnexpectedWildCardError(Binding),
 }
 
 // calloop's `insert_source` returns an `InsertError<S>` for any source `S`, which we can convert

@@ -11,12 +11,12 @@ clap = { version = "4.6.10", features = ["derive"] }
 rgb = "0.8.53"
 rustix = { version = "1", features = ["fs", "mm", "net"] }
 smithay = { git = "https://github.com/Smithay/smithay", branch = "master", default-features = false, features = [
-  "wayland_frontend",
-  "renderer_gl",
-  "renderer_glow",
-  "xwayland",
-  "backend_drm",
-  "backend_egl",
+	"wayland_frontend",
+	"renderer_gl",
+	"renderer_glow",
+	"xwayland",
+	"backend_drm",
+	"backend_egl",
 ] }
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
@@ -25,9 +25,9 @@ wasmtime-wasi = "51.0.0"
 wayland-client = "0.31.15"
 wayland-egl = "0.32.11"
 wayland-protocols = { version = "0.32", features = [
-  "client",
-  "staging",
-  "unstable",
+	"client",
+	"staging",
+	"unstable",
 ] }
 xdg = "3.0.0"
 xkbcommon = "0.9.0"
@@ -35,24 +35,24 @@ miette = { workspace = true, features = ["fancy"] }
 thiserror = "2.0.21"
 glow = "0.18.0"
 imgui-glow-renderer = { git = "https://github.com/imgui-rs/imgui-glow-renderer.git", branch = "main", default-features = false, features = [
-  "gl_extensions_support",
-  "bind_vertex_array_support",
-  "vertex_offset_support",
-  "clip_origin_support",
-  "bind_sampler_support",
-  "polygon_mode_support",
-  "primitive_restart_support",
-  # debug_message_insert_support was causing gibberish errors
+	"gl_extensions_support",
+	"bind_vertex_array_support",
+	"vertex_offset_support",
+	"clip_origin_support",
+	"bind_sampler_support",
+	"polygon_mode_support",
+	"primitive_restart_support",
+	# debug_message_insert_support was causing gibberish errors
 ] }
 imgui = { version = "0.12.0", git = "https://github.com/imgui-rs/imgui-rs" }
 input-event-codes = "6.2.0"
 wasm-config.path = "../wasm-config"
 bitflags = "2.13.2"
 image = { version = "0.25.10", features = [
-  "jpeg",
-  "png",
-  "rayon",
-  "webp",
+	"jpeg",
+	"png",
+	"rayon",
+	"webp",
 ], default-features = false }
 nom = "8.0.0"
 mutants = "0.0.4"

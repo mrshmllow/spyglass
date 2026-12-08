@@ -23,10 +23,11 @@ profile "hi" default-scene="default" {
 			cursor-shape "default"
 		}
 
-		remap "z" "6"
-		remap "x" "7"
-		remap "c" "8"
-		remap "v" "9"
+        // wildcard remaps
+		remap "*-z" "6"
+		remap "*-x" "7"
+		remap "*-c" "8"
+		remap "*-v" "9"
 
 		action "g" toggle-scene="eye"
 		action "r" toggle-scene="thin"

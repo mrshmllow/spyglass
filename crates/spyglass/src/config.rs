@@ -19,7 +19,7 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 use crate::config::spyglass::config::types::{
     Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
 };
-use crate::xkb_state::Binding;
+use crate::xkb_state::{Modifiers, PlainBinding, WildCardBinding};
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
 
 static BUILTIN_KDL_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_KDL_CWASM"));
@@ -30,6 +30,13 @@ wasmtime::component::bindgen!({
     path: "../../wit",
 });
 
+/// a collection of bindings -> V, internally split into wildcard bindings and non-wildcard bindings
+/// for a faster lookup
+pub struct Bindings<V> {
+    exact: HashMap<PlainBinding, V>,
+    wildcard: HashMap<u32, Vec<(Modifiers, V)>>,
+}
+
 pub struct ConfigEngine {
     store: Store<ConfigEngineState>,
     engine: ResourceAny,
@@ -37,8 +44,8 @@ pub struct ConfigEngine {
     host_config_path: PathBuf,
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
 
-    pub(crate) current_remaps: HashMap<Binding, Binding>,
-    pub(crate) action_ids: HashMap<Binding, u32>,
+    pub(crate) current_remaps: Bindings<PlainBinding>,
+    pub(crate) action_ids: Bindings<u32>,
     pub(crate) mirrors: Vec<crate::compositor::app::Mirror>,
     pub(crate) images: Vec<crate::compositor::app::Image>,
 }
@@ -259,8 +266,8 @@ impl ConfigEngine {
             bindings,
             store,
             xkb_state: Rc::new(Mutex::new(XkbState::new())),
-            current_remaps: HashMap::new(),
-            action_ids: HashMap::new(),
+            current_remaps: HashMap::new().into(),
+            action_ids: HashMap::new().into(),
             mirrors: Vec::new(),
             images: Vec::new(),
         })
@@ -342,8 +349,13 @@ impl ConfigEngine {
             .map_err(WitDiagnostic::new)
             .map_err(Box::new)?
             .into_iter()
-            .map(|x| state.deserialize_binding(&x.combo).map(|b| (b, x.id)))
-            .collect::<Result<HashMap<_, _>, _>>()?;
+            .map(|x| {
+                state
+                    .deserialize_binding(&x.combo)
+                    .map(|b| (b.into(), x.id))
+            })
+            .collect::<Result<HashMap<_, _>, _>>()?
+            .into();
 
         Ok(())
     }
@@ -361,11 +373,14 @@ impl ConfigEngine {
             .map_err(Box::new)?
             .into_iter()
             .map(|(k, v)| {
-                state
-                    .deserialize_binding(&k)
-                    .and_then(|k| state.deserialize_binding(&v).map(|v| (k, v)))
+                state.deserialize_binding(&k).and_then(|k| {
+                    state
+                        .deserialize_binding(&v)
+                        .and_then(|v| PlainBinding::try_from(v).map(|v| (k.into(), v)))
+                })
             })
-            .collect::<Result<HashMap<_, _>, _>>()?;
+            .collect::<Result<HashMap<_, _>, _>>()?
+            .into();
 
         Ok(())
     }
@@ -473,6 +488,46 @@ impl ConfigEngine {
         self.images = images;
 
         Ok(())
+    }
+
+    pub fn lookup_remap(&self, event: &PlainBinding) -> Option<&PlainBinding> {
+        self.current_remaps.lookup(event)
+    }
+
+    pub fn lookup_action(&self, event: &PlainBinding) -> Option<&u32> {
+        self.action_ids.lookup(event)
+    }
+}
+
+impl<V> Bindings<V> {
+    fn lookup(&self, event: &PlainBinding) -> Option<&V> {
+        self.exact.get(event).or_else(|| {
+            self.wildcard
+                .get(&event.evdev_key)?
+                .iter()
+                .find(|(mods, _)| event.modifiers.contains(mods.clone()))
+                .map(|(_, v)| v)
+        })
+    }
+}
+
+impl<V, T: IntoIterator<Item = (WildCardBinding, V)>> From<T> for Bindings<V> {
+    fn from(iter: T) -> Self {
+        let mut exact = HashMap::new();
+        let mut wildcard: HashMap<_, Vec<_>> = HashMap::new();
+
+        for (k, v) in iter {
+            if k.wildcard {
+                wildcard
+                    .entry(k.inner.evdev_key)
+                    .or_default()
+                    .push((k.inner.modifiers, v));
+            } else {
+                exact.entry(k.inner).or_insert(v);
+            }
+        }
+
+        Self { exact, wildcard }
     }
 }
 
