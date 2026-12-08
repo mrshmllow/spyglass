@@ -7,8 +7,8 @@ use std::{
     sync::Arc,
 };
 
-use imgui::{Key, MouseButton};
-use imgui_glow_renderer::AutoRenderer;
+use glow::{HasContext, NativeTexture};
+use imgui::{Condition, Key, MouseButton, StyleVar, TextureId, Textures, WindowFlags};
 use rgb::Rgba;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::egl::EGLDevice;
@@ -28,6 +28,17 @@ use crate::compositor::app::{Image, Mirror};
 use crate::compositor::{APP_ID, colour::premultiply, colour::premultiply_rgba8};
 use crate::config::spyglass::config::types::Element;
 use crate::error::SpyglassError;
+
+const STATUS_WINDOW_FLAGS: WindowFlags = WindowFlags::from_bits(
+    WindowFlags::NO_DECORATION.bits()
+        | WindowFlags::ALWAYS_AUTO_RESIZE.bits()
+        | WindowFlags::NO_SAVED_SETTINGS.bits()
+        | WindowFlags::NO_FOCUS_ON_APPEARING.bits()
+        | WindowFlags::NO_NAV.bits(),
+)
+.unwrap();
+
+const SPYGLASS_ICON: &[u8; 198] = include_bytes!("../../../../../spyglass.webp");
 
 #[derive(Default)]
 pub struct ImguiInputState {
@@ -60,12 +71,13 @@ struct CachedImage {
 pub struct HostPresenter {
     pub egl_surface: EGLSurface,
     pub renderer: GlowRenderer,
-    // glow_context: glow::Context,
+    glow_context: glow::Context,
     /// device the renderer allocates on
     pub(crate) main_device: Option<u64>,
 
     imgui_context: imgui::Context,
-    imgui_renderer: imgui_glow_renderer::AutoRenderer,
+    imgui_renderer: imgui_glow_renderer::Renderer,
+    imgui_texture_map: Textures<NativeTexture>,
 
     /// used to derive delta time
     last_frame: Instant,
@@ -73,6 +85,9 @@ pub struct HostPresenter {
     image_textures: HashMap<PathBuf, CachedImage>,
 
     pub(crate) state: ImguiInputState,
+
+    icon_texture_id: TextureId,
+    icon_texture_size: Size<f64, Logical>,
 }
 
 impl HostPresenter {
@@ -123,21 +138,66 @@ impl HostPresenter {
             })
         };
 
+        let icon = image::load_from_memory(SPYGLASS_ICON)
+            .expect("spyglass logo to load")
+            .into_rgba8();
+
+        let (w, h) = icon.dimensions();
+
+        let icon_texture = unsafe {
+            let tex = glow_context.create_texture().unwrap();
+            glow_context.bind_texture(glow::TEXTURE_2D, Some(tex));
+            glow_context.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::SRGB8_ALPHA8.cast_signed(),
+                w.cast_signed(),
+                h.cast_signed(),
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(&icon)),
+            );
+            glow_context.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::NEAREST.cast_signed(),
+            );
+            glow_context.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MAG_FILTER,
+                glow::NEAREST.cast_signed(),
+            );
+            glow_context.bind_texture(glow::TEXTURE_2D, None);
+            tex
+        };
+
         let mut imgui_context = imgui::Context::create();
         imgui_context.set_ini_filename(None);
+        let mut imgui_texture_map = Textures::<glow::Texture>::new();
 
-        let imgui_renderer = AutoRenderer::new(glow_context, &mut imgui_context)?;
+        let imgui_renderer = imgui_glow_renderer::Renderer::new(
+            &glow_context,
+            &mut imgui_context,
+            &mut imgui_texture_map,
+            true,
+        )?;
+
+        let icon_texture_id = imgui_texture_map.insert(icon_texture);
 
         Ok(Self {
-            // glow_context,
+            glow_context,
             egl_surface,
             renderer,
             main_device,
             imgui_context,
             imgui_renderer,
+            imgui_texture_map,
             last_frame: Instant::now(),
             image_textures: HashMap::new(),
             state: ImguiInputState::default(),
+            icon_texture_id,
+            icon_texture_size: Size::new(w, h).to_f64(),
         })
     }
 
@@ -216,6 +276,7 @@ impl HostPresenter {
         }
 
         let screen = draw(&mut self.renderer, &mut target);
+        let has_guest_buffer = screen.is_some();
 
         if !mirrors.is_empty()
             && let Some(screen) = screen
@@ -258,7 +319,7 @@ impl HostPresenter {
 
         drop(target);
 
-        self.render_config_imgui(imgui_data)?;
+        self.render_config_imgui(imgui_data, has_guest_buffer)?;
 
         self.egl_surface.swap_buffers(None)?;
 
@@ -303,11 +364,14 @@ impl HostPresenter {
         }
     }
 
-    #[expect(clippy::tuple_array_conversions)]
+    #[expect(clippy::tuple_array_conversions, clippy::cast_possible_truncation)]
     fn render_config_imgui(
         &mut self,
         windows: &[crate::config::spyglass::config::types::Window],
+        has_guest_buffer: bool,
     ) -> Result<(), SpyglassError> {
+        let [width, height] = self.imgui_context.io().display_size;
+
         let draw_data = {
             let ui = self.imgui_context.new_frame();
 
@@ -324,13 +388,47 @@ impl HostPresenter {
                             }
                         }
                     });
+
+                if !has_guest_buffer {
+                    let _style_vars = [
+                        ui.push_style_var(StyleVar::WindowRounding(6.0)),
+                        // roomier padding around the status content
+                        ui.push_style_var(StyleVar::WindowPadding([24.0, 16.0])),
+                    ];
+
+                    ui.window("spyglass: image status")
+                        .position([width * 0.5, height * 0.5], Condition::Always)
+                        .position_pivot([0.5, 0.5])
+                        .flags(STATUS_WINDOW_FLAGS)
+                        .build(|| {
+                            const ICON_HEIGHT: f32 = 32.0;
+                            const TEXT_GAP: f32 = 10.0;
+
+                            let icon_width = (f64::from(ICON_HEIGHT) * self.icon_texture_size.w
+                                / self.icon_texture_size.h.max(1.0))
+                                as f32;
+
+                            imgui::Image::new(self.icon_texture_id, [icon_width, ICON_HEIGHT])
+                                .build(ui);
+
+                            ui.same_line();
+
+                            let mut cursor_pos = ui.cursor_pos();
+                            cursor_pos[0] += TEXT_GAP;
+                            cursor_pos[1] =
+                                (ICON_HEIGHT - ui.text_line_height()).mul_add(0.5, cursor_pos[1]);
+                            ui.set_cursor_pos(cursor_pos);
+
+                            ui.text("waiting for guest to display to the screen");
+                        });
+                }
             }
 
             self.imgui_context.render()
         };
 
         self.imgui_renderer
-            .render(draw_data)
+            .render(&self.glow_context, &self.imgui_texture_map, draw_data)
             .map_err(SpyglassError::ImguiRenderError)?;
 
         Ok(())

@@ -1,6 +1,10 @@
-use std::{ffi::OsString, os::unix::net::UnixStream, path::PathBuf, sync::Arc};
+use std::{ffi::OsString, os::unix::net::UnixStream, path::PathBuf, sync::Arc, time::Duration};
 
-use calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
+use calloop::{
+    Interest, LoopHandle, Mode, PostAction,
+    generic::Generic,
+    timer::{TimeoutAction, Timer},
+};
 use calloop_wayland_source::WaylandSource;
 use rustix::net::sockopt::socket_peercred;
 use smithay::{
@@ -26,6 +30,8 @@ use crate::{
     config::{ConfigEngine, spyglass::config::types::Disposition},
     error::SpyglassError,
 };
+
+const ANIMATION_TICK: Duration = Duration::from_millis(33);
 
 /// mirror source and destination
 pub type Mirror = (Rectangle<u32, Logical>, Rectangle<u32, Logical>);
@@ -187,7 +193,41 @@ impl App {
             }
         })?;
 
+        handle.insert_source(Timer::immediate(), |_, (), app: &mut Self| {
+            app.host.dirty = true;
+
+            if let Err(err) = app.redraw() {
+                error!(?err, "failed to present animation frame");
+            }
+
+            TimeoutAction::ToDuration(ANIMATION_TICK)
+        })?;
+
         Ok(socket_name)
+    }
+
+    /// Presents a new host frame if it is needed
+    fn redraw(&mut self) -> Result<(), SpyglassError> {
+        if self.guest.take_dirty() {
+            self.host.dirty = true;
+        }
+
+        if !self.host.wants_frame() {
+            return Ok(());
+        }
+
+        let guest = &mut self.guest;
+        let imgui_data = self.config.tick()?;
+
+        self.host.present(
+            &self.config.mirrors,
+            &self.config.images,
+            |r, t| guest.render(r, t),
+            &imgui_data,
+        );
+        self.guest.send_frames();
+
+        Ok(())
     }
 
     /// Re-apply the configured resolution override to the guest if it changed.
@@ -419,21 +459,7 @@ impl App {
         // answer pending dmabuf imports by draining them into our own renderer
         self.guest.drain_imports(&mut self.host.presenter.renderer);
 
-        if self.guest.take_dirty() {
-            self.host.dirty = true;
-        }
-
-        if self.host.wants_frame() {
-            let guest = &mut self.guest;
-            let imgui_data = self.config.tick()?;
-            self.host.present(
-                &self.config.mirrors,
-                &self.config.images,
-                |r, t| guest.render(r, t),
-                &imgui_data,
-            );
-            self.guest.send_frames();
-        }
+        self.redraw()?;
 
         Ok(())
     }

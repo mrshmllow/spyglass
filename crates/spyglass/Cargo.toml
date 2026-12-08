@@ -48,7 +48,7 @@ imgui = { version = "0.12.0", git = "https://github.com/imgui-rs/imgui-rs" }
 input-event-codes = "6.2.0"
 wasm-config.path = "../wasm-config"
 bitflags = "2.13.2"
-image = { version = "0.25.10", features = ["jpeg", "png", "rayon"], default-features = false }
+image = { version = "0.25.10", features = ["jpeg", "png", "rayon", "webp"], default-features = false }
 
 [lints]
 workspace = true
