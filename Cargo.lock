@@ -2737,6 +2737,7 @@ dependencies = [
  "imgui-glow-renderer",
  "input-event-codes",
  "miette",
+ "nom",
  "rgb",
  "rustix 1.1.6",
  "smithay",
