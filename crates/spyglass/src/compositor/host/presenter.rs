@@ -388,40 +388,40 @@ impl HostPresenter {
                             }
                         }
                     });
+            }
 
-                if !has_guest_buffer {
-                    let _style_vars = [
-                        ui.push_style_var(StyleVar::WindowRounding(6.0)),
-                        // roomier padding around the status content
-                        ui.push_style_var(StyleVar::WindowPadding([24.0, 16.0])),
-                    ];
+            if !has_guest_buffer {
+                let _style_vars = [
+                    ui.push_style_var(StyleVar::WindowRounding(6.0)),
+                    // roomier padding around the status content
+                    ui.push_style_var(StyleVar::WindowPadding([24.0, 16.0])),
+                ];
 
-                    ui.window("spyglass: image status")
-                        .position([width * 0.5, height * 0.5], Condition::Always)
-                        .position_pivot([0.5, 0.5])
-                        .flags(STATUS_WINDOW_FLAGS)
-                        .build(|| {
-                            const ICON_HEIGHT: f32 = 32.0;
-                            const TEXT_GAP: f32 = 10.0;
+                ui.window("##splash")
+                    .position([width * 0.5, height * 0.5], Condition::Always)
+                    .position_pivot([0.5, 0.5])
+                    .flags(STATUS_WINDOW_FLAGS)
+                    .build(|| {
+                        const ICON_HEIGHT: f32 = 32.0;
+                        const TEXT_GAP: f32 = 10.0;
 
-                            let icon_width = (f64::from(ICON_HEIGHT) * self.icon_texture_size.w
-                                / self.icon_texture_size.h.max(1.0))
-                                as f32;
+                        let icon_width = (f64::from(ICON_HEIGHT) * self.icon_texture_size.w
+                            / self.icon_texture_size.h.max(1.0))
+                            as f32;
 
-                            imgui::Image::new(self.icon_texture_id, [icon_width, ICON_HEIGHT])
-                                .build(ui);
+                        imgui::Image::new(self.icon_texture_id, [icon_width, ICON_HEIGHT])
+                            .build(ui);
 
-                            ui.same_line();
+                        ui.same_line();
 
-                            let mut cursor_pos = ui.cursor_pos();
-                            cursor_pos[0] += TEXT_GAP;
-                            cursor_pos[1] =
-                                (ICON_HEIGHT - ui.text_line_height()).mul_add(0.5, cursor_pos[1]);
-                            ui.set_cursor_pos(cursor_pos);
+                        let mut cursor_pos = ui.cursor_pos();
+                        cursor_pos[0] += TEXT_GAP;
+                        cursor_pos[1] =
+                            (ICON_HEIGHT - ui.text_line_height()).mul_add(0.5, cursor_pos[1]);
+                        ui.set_cursor_pos(cursor_pos);
 
-                            ui.text("waiting for guest to display to the screen");
-                        });
-                }
+                        ui.text("waiting for guest to display to the screen");
+                    });
             }
 
             self.imgui_context.render()
