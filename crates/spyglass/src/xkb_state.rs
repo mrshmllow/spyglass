@@ -38,6 +38,10 @@ const TABLE: [(Modifiers, &str); 4] = [
     (Modifiers::LOGO, xkb::MOD_NAME_LOGO),
 ];
 
+#[derive(PartialEq, Eq)]
+/// Modifiers which are ordered by their specificity (number of 1's in the bit flags)
+pub struct ModifiersBySpecificity(pub Modifiers);
+
 #[derive(PartialEq, Clone, Eq, Hash, Debug)]
 pub struct PlainBinding {
     pub evdev_key: u32,
@@ -254,6 +258,26 @@ impl TryFrom<Binding> for PlainBinding {
             Binding::WildCardBinding(..) => Err(SpyglassError::UnexpectedWildCardError(value)),
             Binding::PlainBinding(plain_binding) => Ok(plain_binding),
         }
+    }
+}
+
+impl ModifiersBySpecificity {
+    const fn key(&self) -> (u32, <Modifiers as bitflags::Flags>::Bits) {
+        let b = self.0.bits();
+
+        (b.count_ones(), b)
+    }
+}
+
+impl Ord for ModifiersBySpecificity {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
+impl PartialOrd for ModifiersBySpecificity {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 

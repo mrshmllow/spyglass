@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::rc::Rc;
 use std::{fmt::Display, path::PathBuf, sync::Mutex};
@@ -19,7 +19,7 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 use crate::config::spyglass::config::types::{
     Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
 };
-use crate::xkb_state::{Modifiers, PlainBinding, WildCardBinding};
+use crate::xkb_state::{ModifiersBySpecificity, PlainBinding, WildCardBinding};
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
 
 static BUILTIN_KDL_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_KDL_CWASM"));
@@ -34,7 +34,7 @@ wasmtime::component::bindgen!({
 /// for a faster lookup
 pub struct Bindings<V> {
     exact: HashMap<PlainBinding, V>,
-    wildcard: HashMap<u32, Vec<(Modifiers, V)>>,
+    wildcard: HashMap<u32, BTreeMap<ModifiersBySpecificity, V>>,
 }
 
 pub struct ConfigEngine {
@@ -505,7 +505,7 @@ impl<V> Bindings<V> {
             self.wildcard
                 .get(&event.evdev_key)?
                 .iter()
-                .find(|(mods, _)| event.modifiers.contains(mods.clone()))
+                .find(|(mods, _)| event.modifiers.contains(mods.0.clone()))
                 .map(|(_, v)| v)
         })
     }
@@ -514,14 +514,14 @@ impl<V> Bindings<V> {
 impl<V, T: IntoIterator<Item = (WildCardBinding, V)>> From<T> for Bindings<V> {
     fn from(iter: T) -> Self {
         let mut exact = HashMap::new();
-        let mut wildcard: HashMap<_, Vec<_>> = HashMap::new();
+        let mut wildcard: HashMap<_, BTreeMap<_, _>> = HashMap::new();
 
         for (k, v) in iter {
             if k.wildcard {
                 wildcard
                     .entry(k.inner.evdev_key)
                     .or_default()
-                    .push((k.inner.modifiers, v));
+                    .insert(ModifiersBySpecificity(k.inner.modifiers), v);
             } else {
                 exact.entry(k.inner).or_insert(v);
             }
@@ -557,5 +557,101 @@ impl From<MirrorDim> for Rectangle<i32, Physical> {
             Point::new(value.x.cast_signed(), value.y.cast_signed()),
             Size::new(value.w.cast_signed(), value.h.cast_signed()),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::xkb_state::Modifiers;
+    use std::assert_matches;
+
+    // with a remap list of "*-Shift-T" and "*-T", passing in the event of "Shift-T" should return
+    // the remap of "*-T" because it has a higher precedence.
+    #[test]
+    fn higher_specificity_remap() {
+        let action_ids: Bindings<u32> = Bindings::from(vec![
+            (
+                WildCardBinding {
+                    inner: PlainBinding {
+                        evdev_key: input_event_codes::KEY_T!(),
+                        modifiers: Modifiers::SHIFT,
+                    },
+                    wildcard: true,
+                },
+                0,
+            ),
+            (
+                WildCardBinding {
+                    inner: PlainBinding {
+                        evdev_key: input_event_codes::KEY_T!(),
+                        modifiers: Modifiers::empty(),
+                    },
+                    wildcard: true,
+                },
+                1,
+            ),
+        ]);
+
+        assert_matches!(
+            action_ids.lookup(&PlainBinding {
+                evdev_key: input_event_codes::KEY_T!(),
+                modifiers: Modifiers::SHIFT,
+            }),
+            Some(1)
+        );
+    }
+
+    // with a remap list of "*-T" and "Shift-T", passing in the event of "Shift-T" should return
+    // the remap of "Shift-T" because it is an exact match.
+    #[test]
+    fn exact_remap_over_wildcard() {
+        let action_ids: Bindings<u32> = Bindings::from(vec![
+            (
+                WildCardBinding {
+                    inner: PlainBinding {
+                        evdev_key: input_event_codes::KEY_T!(),
+                        modifiers: Modifiers::empty(),
+                    },
+                    wildcard: true,
+                },
+                0,
+            ),
+            (
+                WildCardBinding {
+                    inner: PlainBinding {
+                        evdev_key: input_event_codes::KEY_T!(),
+                        modifiers: Modifiers::SHIFT,
+                    },
+                    wildcard: false,
+                },
+                1,
+            ),
+        ]);
+
+        assert_matches!(
+            action_ids.lookup(&PlainBinding {
+                evdev_key: input_event_codes::KEY_T!(),
+                modifiers: Modifiers::SHIFT,
+            }),
+            Some(1)
+        );
+
+        assert_matches!(
+            action_ids.lookup(&PlainBinding {
+                evdev_key: input_event_codes::KEY_T!(),
+                modifiers: Modifiers::empty(),
+            }),
+            Some(0)
+        );
+
+        // non-exact match still goes to the next highest wildcard
+        assert_matches!(
+            action_ids.lookup(&PlainBinding {
+                evdev_key: input_event_codes::KEY_T!(),
+                modifiers: Modifiers::SHIFT | Modifiers::CTRL,
+            }),
+            Some(0)
+        );
     }
 }
