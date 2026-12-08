@@ -553,4 +553,23 @@ mod tests {
                 .all(|x| x == binding_spec("mouse5"))
         );
     }
+
+    #[test]
+    fn wildcard_into_plain() {
+        let wild_binding = Binding::WildCardBinding(WildCardBinding {
+            inner: PlainBinding {
+                evdev_key: 0,
+                modifiers: Modifiers::empty(),
+            },
+            wildcard: true,
+        });
+
+        let plain_binding = Binding::PlainBinding(PlainBinding {
+            evdev_key: 0,
+            modifiers: Modifiers::empty(),
+        });
+
+        assert_matches!(PlainBinding::try_from(wild_binding), Err(..));
+        assert_matches!(PlainBinding::try_from(plain_binding), Ok(..));
+    }
 }

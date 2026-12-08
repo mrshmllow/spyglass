@@ -44,7 +44,7 @@ pub struct ConfigEngine {
     host_config_path: PathBuf,
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
 
-    pub(crate) current_remaps: Bindings<PlainBinding>,
+    pub(crate) current_remaps: Vec<(PlainBinding, PlainBinding)>,
     pub(crate) action_ids: Bindings<u32>,
     pub(crate) mirrors: Vec<crate::compositor::app::Mirror>,
     pub(crate) images: Vec<crate::compositor::app::Image>,
@@ -266,7 +266,7 @@ impl ConfigEngine {
             bindings,
             store,
             xkb_state: Rc::new(Mutex::new(XkbState::new())),
-            current_remaps: HashMap::new().into(),
+            current_remaps: Vec::new(),
             action_ids: HashMap::new().into(),
             mirrors: Vec::new(),
             images: Vec::new(),
@@ -364,7 +364,7 @@ impl ConfigEngine {
     pub(crate) fn refresh_remap_table(&mut self) -> miette::Result<(), SpyglassError> {
         let state = self.xkb_state.lock().unwrap();
 
-        self.current_remaps = self
+        let mut remaps = self
             .bindings
             .spyglass_config_plugin()
             .engine()
@@ -373,14 +373,22 @@ impl ConfigEngine {
             .map_err(Box::new)?
             .into_iter()
             .map(|(k, v)| {
-                state.deserialize_binding(&k).and_then(|k| {
-                    state
-                        .deserialize_binding(&v)
-                        .and_then(|v| PlainBinding::try_from(v).map(|v| (k.into(), v)))
-                })
+                state
+                    .deserialize_binding(&k)
+                    .and_then(PlainBinding::try_from)
+                    .and_then(|k| {
+                        state
+                            .deserialize_binding(&v)
+                            .and_then(PlainBinding::try_from)
+                            .map(|v| (k, v))
+                    })
             })
-            .collect::<Result<HashMap<_, _>, _>>()?
-            .into();
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // more specific sources match first, so "Shift-t" beats bare "t"
+        // todo: see if replacing with btreemap is nicer?
+        remaps.sort_by_key(|(source, _)| std::cmp::Reverse(source.modifiers.bits().count_ones()));
+        self.current_remaps = remaps;
 
         Ok(())
     }
@@ -490,8 +498,16 @@ impl ConfigEngine {
         Ok(())
     }
 
+    #[instrument(skip(self), ret)]
     pub fn lookup_remap(&self, event: &PlainBinding) -> Option<&PlainBinding> {
-        self.current_remaps.lookup(event)
+        info!(remaps = ?&self.current_remaps);
+
+        self.current_remaps.iter().find_map(|(source, remap)| {
+            (source.evdev_key == event.evdev_key
+                && (source.modifiers.is_empty()
+                    || event.modifiers.contains(source.modifiers.clone())))
+            .then_some(remap)
+        })
     }
 
     pub fn lookup_action(&self, event: &PlainBinding) -> Option<&u32> {
