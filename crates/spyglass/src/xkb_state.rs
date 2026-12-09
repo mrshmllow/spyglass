@@ -21,7 +21,8 @@ pub struct XkbState {
 }
 
 bitflags! {
-    #[derive(PartialEq, Eq, Hash, Debug, Clone)]
+    /// Modifiers which are ordered by their specificity (number of 1's in the bit flags)
+    #[derive(PartialEq, Eq, Hash, Debug, Clone, Copy)]
     pub struct Modifiers: u32 {
         const CTRL = 1 << 0;
         const ALT = 1 << 1;
@@ -38,15 +39,11 @@ const TABLE: [(Modifiers, &str); 4] = [
     (Modifiers::LOGO, xkb::MOD_NAME_LOGO),
 ];
 
-#[derive(PartialEq, Eq)]
-/// Modifiers which are ordered by their specificity (number of 1's in the bit flags)
-pub struct ModifiersBySpecificity(pub Modifiers);
-
-#[derive(PartialEq, Clone, Eq, Hash, Debug)]
+#[derive(PartialEq, Clone, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct PlainBinding {
-    pub evdev_key: u32,
     /// The required set of modifiers
     pub modifiers: Modifiers,
+    pub evdev_key: u32,
 }
 
 #[derive(PartialEq, Eq, Hash, Debug)]
@@ -273,7 +270,7 @@ impl TryFrom<Binding> for PlainBinding {
     }
 }
 
-impl ModifiersBySpecificity {
+impl Modifiers {
     const fn key(&self) -> (u32, <Modifiers as bitflags::Flags>::Bits) {
         let b = self.0.bits();
 
@@ -281,13 +278,13 @@ impl ModifiersBySpecificity {
     }
 }
 
-impl Ord for ModifiersBySpecificity {
+impl Ord for Modifiers {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.key().cmp(&other.key())
     }
 }
 
-impl PartialOrd for ModifiersBySpecificity {
+impl PartialOrd for Modifiers {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }

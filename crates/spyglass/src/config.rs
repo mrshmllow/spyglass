@@ -19,7 +19,7 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 use crate::config::spyglass::config::types::{
     Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
 };
-use crate::xkb_state::{ModifiersBySpecificity, PlainBinding, WildCardBinding};
+use crate::xkb_state::{Modifiers, PlainBinding, WildCardBinding};
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
 
 static BUILTIN_KDL_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_KDL_CWASM"));
@@ -34,7 +34,7 @@ wasmtime::component::bindgen!({
 /// for a faster lookup
 pub struct Bindings<V> {
     exact: HashMap<PlainBinding, V>,
-    wildcard: HashMap<u32, BTreeMap<ModifiersBySpecificity, V>>,
+    wildcard: HashMap<u32, BTreeMap<Modifiers, V>>,
 }
 
 pub struct ConfigEngine {
@@ -44,7 +44,9 @@ pub struct ConfigEngine {
     host_config_path: PathBuf,
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
 
-    pub(crate) current_remaps: Vec<(PlainBinding, PlainBinding)>,
+    // more specific sources match first, so "Shift-t" beats bare "t"
+    // this is maintained by Modifiers's custom ord impl
+    pub(crate) current_remaps: HashMap<u32, BTreeMap<Modifiers, PlainBinding>>,
     pub(crate) action_ids: Bindings<u32>,
     pub(crate) mirrors: Vec<crate::compositor::app::Mirror>,
     pub(crate) images: Vec<crate::compositor::app::Image>,
@@ -266,7 +268,7 @@ impl ConfigEngine {
             bindings,
             store,
             xkb_state: Rc::new(Mutex::new(XkbState::new())),
-            current_remaps: Vec::new(),
+            current_remaps: HashMap::new(),
             action_ids: HashMap::new().into(),
             mirrors: Vec::new(),
             images: Vec::new(),
@@ -364,31 +366,32 @@ impl ConfigEngine {
     pub(crate) fn refresh_remap_table(&mut self) -> miette::Result<(), SpyglassError> {
         let state = self.xkb_state.lock().unwrap();
 
-        let mut remaps = self
+        self.current_remaps = self
             .bindings
             .spyglass_config_plugin()
             .engine()
             .call_get_remap_table(&mut self.store, self.engine)?
             .map_err(WitDiagnostic::new)
             .map_err(Box::new)?
-            .into_iter()
-            .map(|(k, v)| {
-                state
-                    .deserialize_binding(&k)
-                    .and_then(PlainBinding::try_from)
-                    .and_then(|k| {
-                        state
-                            .deserialize_binding(&v)
-                            .and_then(PlainBinding::try_from)
-                            .map(|v| (k, v))
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+            .iter()
+            .map(|(source, remap)| -> Result<_, SpyglassError> {
+                let k = state
+                    .deserialize_binding(&source)
+                    .and_then(PlainBinding::try_from)?;
+                let v = state
+                    .deserialize_binding(&remap)
+                    .and_then(PlainBinding::try_from)?;
 
-        // more specific sources match first, so "Shift-t" beats bare "t"
-        // todo: see if replacing with btreemap is nicer?
-        remaps.sort_by_key(|(source, _)| std::cmp::Reverse(source.modifiers.bits().count_ones()));
-        self.current_remaps = remaps;
+                Ok((k.evdev_key, (k.modifiers, v)))
+            })
+            .try_fold(
+                HashMap::<u32, BTreeMap<Modifiers, PlainBinding>>::new(),
+                |mut acc, item| {
+                    let (key, (mods, remap)) = item?;
+                    acc.entry(key).or_default().insert(mods, remap);
+                    Ok::<_, SpyglassError>(acc)
+                },
+            )?;
 
         Ok(())
     }
@@ -502,12 +505,12 @@ impl ConfigEngine {
     pub fn lookup_remap(&self, event: &PlainBinding) -> Option<&PlainBinding> {
         info!(remaps = ?&self.current_remaps);
 
-        self.current_remaps.iter().find_map(|(source, remap)| {
-            (source.evdev_key == event.evdev_key
-                && (source.modifiers.is_empty()
-                    || event.modifiers.contains(source.modifiers.clone())))
-            .then_some(remap)
-        })
+        self.current_remaps
+            .get(&event.evdev_key)?
+            .iter()
+            .rev()
+            .find(|(mods, _)| event.modifiers.contains(**mods))
+            .map(|(_, remap)| remap)
     }
 
     pub fn lookup_action(&self, event: &PlainBinding) -> Option<&u32> {
@@ -521,7 +524,7 @@ impl<V> Bindings<V> {
             self.wildcard
                 .get(&event.evdev_key)?
                 .iter()
-                .find(|(mods, _)| event.modifiers.contains(mods.0.clone()))
+                .find(|(mods, _)| event.modifiers.contains(**mods))
                 .map(|(_, v)| v)
         })
     }
@@ -537,7 +540,7 @@ impl<V, T: IntoIterator<Item = (WildCardBinding, V)>> From<T> for Bindings<V> {
                 wildcard
                     .entry(k.inner.evdev_key)
                     .or_default()
-                    .insert(ModifiersBySpecificity(k.inner.modifiers), v);
+                    .insert(k.inner.modifiers, v);
             } else {
                 exact.entry(k.inner).or_insert(v);
             }
