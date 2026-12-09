@@ -8,7 +8,6 @@ use nom::sequence::pair;
 use nom::sequence::terminated;
 use nom::{IResult, branch::alt, bytes::complete::tag_no_case, combinator::value};
 use std::fmt::{self, Debug};
-use tracing::info;
 
 use xkbcommon::xkb::{self};
 
@@ -31,13 +30,6 @@ bitflags! {
         const ALTGR = 1 << 4;
     }
 }
-
-const TABLE: [(Modifiers, &str); 4] = [
-    (Modifiers::SHIFT, xkb::MOD_NAME_SHIFT),
-    (Modifiers::CTRL, xkb::MOD_NAME_CTRL),
-    (Modifiers::ALT, xkb::MOD_NAME_ALT),
-    (Modifiers::LOGO, xkb::MOD_NAME_LOGO),
-];
 
 #[derive(PartialEq, Clone, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct PlainBinding {
@@ -101,8 +93,8 @@ impl XkbState {
         state.update_mask(depressed, latched, locked, 0, 0, group);
     }
 
-    /// Create a `Binding` from a `evdev_key` and the current xkb state modifiers
-    pub fn event_binding(&self, evdev_key: u32) -> Option<PlainBinding> {
+    /// The modifiers currently held by the host
+    pub fn held_modifiers(&self) -> Option<Modifiers> {
         let state = self.state.as_ref()?;
 
         let mut modifiers = Modifiers::empty();
@@ -118,39 +110,15 @@ impl XkbState {
             }
         }
 
+        Some(modifiers)
+    }
+
+    /// Create a `Binding` from a `evdev_key` and the current xkb state modifiers
+    pub fn event_binding(&self, evdev_key: u32) -> Option<PlainBinding> {
         Some(PlainBinding {
             evdev_key,
-            modifiers,
+            modifiers: self.held_modifiers()?,
         })
-    }
-
-    /// The host's currently held modifier masks and layout group
-    pub fn current_mods(&self) -> Option<(u32, u32, u32, u32)> {
-        let state = self.state.as_ref()?;
-
-        Some((
-            state.serialize_mods(xkb::STATE_MODS_DEPRESSED),
-            state.serialize_mods(xkb::STATE_MODS_LATCHED),
-            state.serialize_mods(xkb::STATE_MODS_LOCKED),
-            state.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE),
-        ))
-    }
-
-    /// Create a `mods_depressed` from Binding modifiers
-    pub fn binding_mods_to_mask(&self, binding: &PlainBinding) -> Option<u32> {
-        let keymap = self.keymap.as_ref()?;
-
-        let mut mask = 0;
-        for (flag, name) in TABLE {
-            if binding.modifiers.contains(flag) {
-                let idx = keymap.mod_get_index(name);
-                if idx != xkb::MOD_INVALID {
-                    mask |= 1 << idx;
-                }
-            }
-        }
-
-        Some(mask)
     }
 
     /// Create a keymap-aware `Binding`
@@ -183,8 +151,8 @@ impl XkbState {
         };
 
         let inner = PlainBinding {
-            evdev_key,
             modifiers,
+            evdev_key,
         };
 
         if wildcard {
@@ -271,7 +239,7 @@ impl TryFrom<Binding> for PlainBinding {
 }
 
 impl Modifiers {
-    const fn key(&self) -> (u32, <Modifiers as bitflags::Flags>::Bits) {
+    const fn key(self) -> (u32, <Self as bitflags::Flags>::Bits) {
         let b = self.0.bits();
 
         (b.count_ones(), b)
@@ -415,8 +383,6 @@ fn binding_spec(input: &str) -> IResult<&str, (bool, Modifiers, KeySpec<'_>)> {
         map(verify(rest, |s: &str| !s.is_empty()), KeySpec::Named),
     ))
     .parse(input)?;
-
-    info!(?input, ?key, ?modifiers, "got here");
 
     Ok((input, (wildcard, modifiers, key)))
 }

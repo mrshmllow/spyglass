@@ -4,6 +4,7 @@ mod fit;
 mod guest;
 mod host;
 
+use std::collections::HashMap;
 use std::process::{Command, Stdio};
 
 use calloop::EventLoop;
@@ -51,6 +52,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         ui_active: false,
         host_size: None,
         resolution_override: None,
+        remap_holds: HashMap::new(),
     };
 
     let socket_name = app.init(display, queue, &handle)?;
