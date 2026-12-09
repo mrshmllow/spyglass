@@ -1,21 +1,25 @@
 use std::time::Instant;
 
 use smithay::{
-    backend::renderer::glow::GlowRenderer,
+    backend::renderer::{
+        Renderer,
+        gles::GlesTexture,
+        glow::GlowRenderer,
+        utils::{import_surface_tree, on_commit_buffer_handler, with_renderer_surface_state},
+    },
     input::pointer::RelativeMotionEvent,
     wayland::{
+        compositor::get_role,
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
         pointer_warp::{PointerWarpHandler, PointerWarpManager},
+        shell::xdg::XDG_TOPLEVEL_ROLE,
     },
 };
 
 use smithay::{
     backend::{
         allocator::{dmabuf::Dmabuf, format::FormatSet},
-        input::{
-            Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState, Keycode,
-        },
-        renderer::ImportDma,
+        input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState},
     },
     delegate_dispatch2,
     input::{
@@ -38,22 +42,22 @@ use smithay::{
     wayland::{
         buffer::BufferHandler,
         compositor::{
-            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
-            SurfaceAttributes, get_role, with_states,
+            CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
+            with_states,
         },
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         output::OutputHandler,
         pointer_constraints::PointerConstraintsHandler,
         relative_pointer::RelativePointerManagerState,
         shell::xdg::{
-            PopupSurface, PositionerState, ToplevelSurface, XDG_TOPLEVEL_ROLE, XdgShellHandler,
-            XdgShellState,
+            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
         },
         shm::{ShmHandler, ShmState},
     },
 };
-use tracing::{debug, error, info, instrument, trace, warn};
+use tracing::{debug, error, info, trace, warn};
 use wayland_protocols::xdg::shell::server::xdg_toplevel;
+use xkbcommon::xkb::Keycode;
 
 use crate::compositor::{
     APP_ID,
@@ -98,12 +102,11 @@ pub struct Guest {
     pointer_warp_manager: Option<PointerWarpManager>,
 
     pub buffer: Option<WlBuffer>,
+
     surface: Option<WlSurface>,
     top_level: Option<ToplevelSurface>,
 
     last_configured_size: Option<Size<i32, Logical>>,
-
-    pending_imports: Vec<(Dmabuf, ImportNotifier)>,
 
     dirty: bool,
 
@@ -193,7 +196,6 @@ impl Guest {
             last_configured_size: None,
             dmabuf_state,
             dmabuf_global,
-            pending_imports: Vec::new(),
             dirty: false,
             seat,
             keyboard_handle,
@@ -520,21 +522,22 @@ impl Guest {
         std::mem::take(&mut self.dirty)
     }
 
-    #[instrument(skip(self))]
-    pub(crate) fn drain_imports(&mut self, renderer: &mut GlowRenderer) {
-        for (dmabuf, notifier) in std::mem::take(&mut self.pending_imports) {
-            match renderer.import_dmabuf(&dmabuf, None) {
-                Ok(_) => {
-                    if let Err(err) = notifier.successful::<Self>() {
-                        error!(?err, "client died while importing dmabuf");
-                    }
-                }
-                Err(err) => {
-                    error!(?err, "dmabuf import failed");
-                    notifier.failed();
-                }
-            }
-        }
+    pub fn surface_texture(
+        &self,
+        renderer: &mut GlowRenderer,
+    ) -> Result<Option<GlesTexture>, SpyglassError> {
+        let Some(ref surface) = self.surface else {
+            return Ok(None);
+        };
+
+        import_surface_tree(renderer, surface)?;
+
+        let id = renderer.context_id();
+
+        Ok(
+            with_renderer_surface_state(surface, |s| s.texture::<GlesTexture>(id).cloned())
+                .flatten(),
+        )
     }
 
     pub(crate) fn send_frames(&self) {
@@ -629,10 +632,12 @@ impl DmabufHandler for Guest {
     fn dmabuf_imported(
         &mut self,
         _global: &DmabufGlobal,
-        dmabuf: Dmabuf,
+        _dmabuf: Dmabuf,
         notifier: ImportNotifier,
     ) {
-        self.pending_imports.push((dmabuf, notifier));
+        if let Err(err) = notifier.successful::<Self>() {
+            error!(?err, "failed to mark import as successful");
+        }
     }
 }
 
@@ -716,38 +721,21 @@ impl CompositorHandler for Guest {
     }
 
     fn commit(&mut self, surface: &WlSurface) {
+        on_commit_buffer_handler::<Self>(surface);
+
         if get_role(surface) != Some(XDG_TOPLEVEL_ROLE) {
             return;
         }
 
-        let assignment = with_states(surface, |states| {
-            let mut cached = states.cached_state.get::<SurfaceAttributes>();
-            cached.current().buffer.take()
-        });
-
-        match assignment {
-            Some(BufferAssignment::NewBuffer(buffer)) => {
-                if let Some(old) = self.buffer.replace(buffer) {
-                    old.release();
-                }
-
-                let serial = SERIAL_COUNTER.next_serial();
-                self.keyboard_handle
-                    .clone()
-                    .set_focus(self, Some(surface.clone()), serial);
-
-                self.surface = Some(surface.clone());
-                self.dirty = true;
-            }
-            Some(BufferAssignment::Removed) => {
-                if let Some(old) = self.buffer.take() {
-                    old.release();
-                }
-
-                self.dirty = true;
-            }
-            None => {}
+        if self.surface.as_ref() != Some(surface) {
+            let serial = SERIAL_COUNTER.next_serial();
+            self.keyboard_handle
+                .clone()
+                .set_focus(self, Some(surface.clone()), serial);
         }
+
+        self.surface = Some(surface.clone());
+        self.dirty = true;
     }
 }
 

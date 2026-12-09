@@ -18,13 +18,12 @@ use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, w
 use smithay::backend::renderer::gles::{GlesTarget, GlesTexture};
 use smithay::backend::renderer::glow::GlowRenderer;
 use smithay::backend::renderer::{
-    Bind, Color32F, Frame, ImportAll, ImportMem, Renderer, Texture, TextureFilter,
-    buffer_dimensions,
+    Bind, Color32F, Frame, ImportMem, Renderer, Texture, TextureFilter,
 };
 use smithay::egl_platform;
-use smithay::reexports::wayland_server;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use tracing::{error, warn};
+use wayland_client::QueueHandle;
 use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
 use wayland_egl::WlEglSurface;
 
@@ -135,6 +134,12 @@ impl HostPresenter {
             renderer
                 .egl_context()
                 .make_current_with_surface(&egl_surface)?;
+
+            // prevent swap_buffers from blocking
+            if ffi::egl::SwapInterval(egl_display.get_display_handle().handle, 0) == ffi::egl::FALSE
+            {
+                warn!("eglSwapInterval(0) failed");
+            }
         }
 
         let glow_context = unsafe {
@@ -260,42 +265,19 @@ impl HostPresenter {
         self.state.scroll = (0.0, 0.0);
     }
 
-    pub(crate) fn import_guest_buffer(
-        &mut self,
-        buffer: &wayland_server::protocol::wl_buffer::WlBuffer,
-    ) -> Option<GlesTexture> {
-        let Some(buffer_size) = buffer_dimensions(buffer) else {
-            error!("buffer has no size");
-            return None;
-        };
-
-        let damage = [Rectangle::<i32, Buffer>::from_size(buffer_size)];
-        let texture = match self.renderer.import_buffer(buffer, None, &damage) {
-            Some(Ok(t)) => t,
-            Some(Err(err)) => {
-                error!(?err, ?buffer_size, "failed to import buffer");
-                return None;
-            }
-            None => {
-                error!("unsupported buffer type");
-                return None;
-            }
-        };
-
-        Some(texture)
-    }
-
     pub(crate) fn draw(
         &mut self,
+        surface: &WlSurface,
+        qh: &QueueHandle<super::Host>,
         host_size: Size<i32, Logical>,
         mirrors: &[Mirror],
         images: &[Image],
         bg_colour: Rgba<u8>,
-        guest_buffer: Option<&wayland_server::protocol::wl_buffer::WlBuffer>,
+        guest_texture: Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) -> Result<(), SpyglassError> {
         self.update_imgui_io(host_size.to_f64());
-        let guest_texture = guest_buffer.and_then(|buffer| self.import_guest_buffer(buffer));
+        // let guest_texture = guest_buffer.and_then(|buffer| self.import_guest_buffer(buffer));
 
         let host_size = host_size.to_physical(Scale::from(1));
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
@@ -307,7 +289,7 @@ impl HostPresenter {
             frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size)])?;
             drop(frame.finish()?);
         }
-        let has_guest_buffer = guest_buffer.is_some();
+        let has_guest_texture = guest_texture.is_some();
 
         if let Some(guest_texture) = guest_texture {
             draw_guest(&mut self.renderer, &guest_texture, &mut target);
@@ -358,8 +340,9 @@ impl HostPresenter {
 
         drop(target);
 
-        self.render_config_imgui(imgui_data, has_guest_buffer)?;
+        self.render_config_imgui(imgui_data, has_guest_texture)?;
 
+        surface.frame(&qh, ());
         self.egl_surface.swap_buffers(None)?;
 
         Ok(())

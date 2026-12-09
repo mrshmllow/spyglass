@@ -6,12 +6,14 @@ use std::sync::Mutex;
 use rgb::Rgba;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::renderer::ImportDma;
+use smithay::backend::renderer::gles::GlesTexture;
 use smithay::output::Mode;
-use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::utils::{Logical, Physical, Point, Size};
 use tracing::warn;
 use tracing::{debug, error, info};
 use wayland_client::WEnum;
+use wayland_client::protocol::wl_callback;
+use wayland_client::protocol::wl_callback::WlCallback;
 use wayland_client::protocol::wl_keyboard::KeyState;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
@@ -150,11 +152,13 @@ pub struct HostWindow {
     pub phase: Phase,
 }
 /// the outer window
+#[expect(clippy::struct_excessive_bools)]
 pub struct Host {
     events: Vec<HostEvent>,
     pub window: HostWindow,
 
     pub dirty: bool,
+    pub frame_pending: bool,
     pub connection: Connection,
     pub surface: WlSurface,
 
@@ -257,6 +261,7 @@ impl Host {
         let pointer_warp = bind::<WpPointerWarpV1>(globals, qh).ok();
 
         Ok(Self {
+            frame_pending: false,
             events: Vec::new(),
             window: HostWindow {
                 pending: None,
@@ -375,9 +380,10 @@ impl Host {
 
             // paint the background so the surface has something to show
             self.present(&[], &[], None, &[]);
+        } else {
+            // self.present already commits, so this is in the else branch to prevent double commit
+            self.surface.commit();
         }
-
-        self.surface.commit();
     }
 
     fn output_changed(&mut self, output: &WlOutput) {
@@ -559,7 +565,7 @@ impl Host {
         &mut self,
         mirrors: &[Mirror],
         images: &[Image],
-        guest_frame: Option<&WlBuffer>,
+        guest_texture: Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) {
         let Phase::Mapped { size } = self.window.phase else {
@@ -567,22 +573,25 @@ impl Host {
         };
 
         if let Err(err) = self.presenter.draw(
+            &self.surface,
+            &self.qh,
             size,
             mirrors,
             images,
             self.bg_colour,
-            guest_frame,
+            guest_texture,
             imgui_data,
         ) {
             error!(error = ?err, "failed to present frame");
             return;
         }
 
+        self.frame_pending = true;
         self.dirty = false;
     }
 
     pub(crate) const fn wants_frame(&self) -> bool {
-        matches!(self.window.phase, Phase::Mapped { .. }) && self.dirty
+        matches!(self.window.phase, Phase::Mapped { .. }) && self.dirty && !self.frame_pending
     }
 }
 
@@ -1133,6 +1142,23 @@ impl Dispatch<ZwpLockedPointerV1, ()> for Host {
                 state.pointer_locked = false;
             }
             _ => {}
+        }
+    }
+}
+
+// currently only wl_surface::frame is using this
+// replace () if more things need callbacks
+impl Dispatch<WlCallback, ()> for Host {
+    fn event(
+        state: &mut Self,
+        _proxy: &WlCallback,
+        event: <WlCallback as Proxy>::Event,
+        (): &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.frame_pending = false;
         }
     }
 }

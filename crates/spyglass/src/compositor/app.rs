@@ -188,6 +188,7 @@ impl App {
             |_, display, app: &mut Self| {
                 let display = unsafe { display.get_mut() };
                 display.dispatch_clients(&mut app.guest)?;
+                app.guest.send_frames();
 
                 if let Err(err) = app.pump() {
                     error!(?err, "failed to pump events on display");
@@ -220,8 +221,10 @@ impl App {
             app.host.dirty = true;
 
             if let Err(err) = app.redraw() {
-                error!(?err, "failed to present animation frame");
+                error!(?err, "failed to redraw in animation timer");
             }
+
+            let _ = app.host.connection.flush();
 
             TimeoutAction::ToDuration(ANIMATION_TICK)
         })?;
@@ -241,14 +244,16 @@ impl App {
 
         let imgui_data = self.config.tick()?;
 
+        let guest_texture = self
+            .guest
+            .surface_texture(&mut self.host.presenter.renderer)?;
+
         self.host.present(
             &self.config.mirrors,
             &self.config.images,
-            self.guest.buffer.as_ref(),
+            guest_texture,
             &imgui_data,
         );
-
-        self.guest.send_frames();
 
         Ok(())
     }
@@ -532,19 +537,15 @@ impl App {
         }
 
         for req in self.guest.drain_requests() {
-            if let GuestRequest::PointerLock { is_locked } = req {
-                self.host.apply(GuestRequest::PointerLock { is_locked });
-            }
-
             self.host.apply(req);
         }
 
         self.host.flush_pending_unlock();
 
-        // answer pending dmabuf imports by draining them into our own renderer
-        self.guest.drain_imports(&mut self.host.presenter.renderer);
-
         self.redraw()?;
+        // if the redraw failed any requests will sit queued until the next successful redraw
+        // without this?
+        let _ = self.host.connection.flush();
 
         Ok(())
     }
