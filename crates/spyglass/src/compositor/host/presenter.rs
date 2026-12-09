@@ -17,14 +17,19 @@ use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatf
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
 use smithay::backend::renderer::gles::{GlesTarget, GlesTexture};
 use smithay::backend::renderer::glow::GlowRenderer;
-use smithay::backend::renderer::{Bind, Color32F, Frame, ImportMem, Renderer, TextureFilter};
+use smithay::backend::renderer::{
+    Bind, Color32F, Frame, ImportAll, ImportMem, Renderer, Texture, TextureFilter,
+    buffer_dimensions,
+};
 use smithay::egl_platform;
+use smithay::reexports::wayland_server;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
-use tracing::warn;
+use tracing::{error, warn};
 use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
 use wayland_egl::WlEglSurface;
 
 use crate::compositor::app::{Image, Mirror};
+use crate::compositor::fit::Fit;
 use crate::compositor::{APP_ID, colour::premultiply, colour::premultiply_rgba8};
 use crate::config::spyglass::config::types::Element;
 use crate::error::SpyglassError;
@@ -255,33 +260,67 @@ impl HostPresenter {
         self.state.scroll = (0.0, 0.0);
     }
 
+    pub(crate) fn import_guest_buffer(
+        &mut self,
+        buffer: &wayland_server::protocol::wl_buffer::WlBuffer,
+    ) -> Option<GlesTexture> {
+        let Some(buffer_size) = buffer_dimensions(buffer) else {
+            error!("buffer has no size");
+            return None;
+        };
+
+        let damage = [Rectangle::<i32, Buffer>::from_size(buffer_size)];
+        let texture = match self.renderer.import_buffer(buffer, None, &damage) {
+            Some(Ok(t)) => t,
+            Some(Err(err)) => {
+                error!(?err, ?buffer_size, "failed to import buffer");
+                return None;
+            }
+            None => {
+                error!("unsupported buffer type");
+                return None;
+            }
+        };
+
+        Some(texture)
+    }
+
     pub(crate) fn draw(
         &mut self,
         host_size: Size<i32, Logical>,
         mirrors: &[Mirror],
         images: &[Image],
         bg_colour: Rgba<u8>,
-        draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget) -> Option<GlesTexture>,
+        guest_buffer: Option<&wayland_server::protocol::wl_buffer::WlBuffer>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) -> Result<(), SpyglassError> {
         self.update_imgui_io(host_size.to_f64());
+        let guest_texture = guest_buffer.and_then(|buffer| self.import_guest_buffer(buffer));
 
-        let size = host_size.to_physical(Scale::from(1));
+        let host_size = host_size.to_physical(Scale::from(1));
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
         {
-            let mut frame = self.renderer.render(&mut target, size, Transform::Normal)?;
-            frame.clear(to_color(bg_colour), &[Rectangle::from_size(size)])?;
+            let mut frame = self
+                .renderer
+                .render(&mut target, host_size, Transform::Normal)?;
+            frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size)])?;
             drop(frame.finish()?);
         }
+        let has_guest_buffer = guest_buffer.is_some();
 
-        let screen = draw(&mut self.renderer, &mut target);
-        let has_guest_buffer = screen.is_some();
+        if let Some(guest_texture) = guest_texture {
+            draw_guest(&mut self.renderer, &guest_texture, &mut target);
 
-        if !mirrors.is_empty()
-            && let Some(screen) = screen
-        {
-            draw_mirrors(&mut self.renderer, &screen, &mut target, size, mirrors)?;
+            if !mirrors.is_empty() {
+                draw_mirrors(
+                    &mut self.renderer,
+                    &guest_texture,
+                    &mut target,
+                    host_size,
+                    mirrors,
+                )?;
+            }
         }
 
         Self::ensure_image_textures(&mut self.renderer, &mut self.image_textures, images);
@@ -289,7 +328,7 @@ impl HostPresenter {
         {
             let mut frame = self
                 .renderer
-                .render(&mut target, size, Transform::Flipped180)?;
+                .render(&mut target, host_size, Transform::Flipped180)?;
 
             for image in images {
                 let Some(cached) = self.image_textures.get(&image.path) else {
@@ -459,6 +498,53 @@ fn load_image(
         renderer.import_memory(&image, Fourcc::Abgr8888, (w as i32, h as i32).into(), false)?;
 
     Ok((size, texture))
+}
+
+fn draw_guest(renderer: &mut GlowRenderer, screen: &GlesTexture, target: &mut GlesTarget) {
+    let target_size = target.size();
+    let guest_size = screen.size();
+
+    let output: Size<i32, Physical> = crate::compositor::fit::retag(target_size);
+    let guest: Size<i32, Physical> = crate::compositor::fit::retag(guest_size);
+
+    let src = Rectangle::<i32, Buffer>::from_size(guest_size).to_f64();
+    let fit = Fit::centered(output, guest);
+    let dst = fit.dst;
+
+    let visible = Rectangle::<i32, Physical>::from_size(output)
+        .intersection(dst)
+        .map(|r| Rectangle::new(r.loc - dst.loc, r.size));
+
+    {
+        let mut frame = match renderer.render(target, output, Transform::Flipped180) {
+            Ok(frame) => frame,
+            Err(err) => {
+                error!(?err, "failed to start guest frame");
+                return;
+            }
+        };
+
+        // this render is visible for the host, mirrors are sampled from the GlesTexture so it
+        // does not affect the possible sampling space.
+        if let Some(local) = visible
+            && let Err(err) = Frame::render_texture_from_to(
+                &mut frame,
+                screen,
+                src,
+                dst,
+                &[local],
+                &[],
+                Transform::Normal,
+                1.0,
+            )
+        {
+            error!(?err, "failed to render buffer");
+        }
+
+        if let Err(err) = frame.finish() {
+            error!(?err, "failed to finish frame");
+        }
+    }
 }
 
 #[expect(clippy::cast_possible_wrap)]

@@ -239,15 +239,15 @@ impl App {
             return Ok(());
         }
 
-        let guest = &mut self.guest;
         let imgui_data = self.config.tick()?;
 
         self.host.present(
             &self.config.mirrors,
             &self.config.images,
-            |r, t| guest.render(r, t),
+            self.guest.buffer.as_ref(),
             &imgui_data,
         );
+
         self.guest.send_frames();
 
         Ok(())
@@ -291,7 +291,7 @@ impl App {
     /// Send a remapped key to the guest.
     ///
     /// We store the held key so we can release the hold correctly once the user stops holding the
-    /// source evdev_key.
+    /// source `evdev_key`.
     fn send_remapped_key(
         &mut self,
         source: &PlainBinding,

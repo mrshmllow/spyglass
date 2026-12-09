@@ -6,9 +6,8 @@ use std::sync::Mutex;
 use rgb::Rgba;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::renderer::ImportDma;
-use smithay::backend::renderer::gles::{GlesTarget, GlesTexture};
-use smithay::backend::renderer::glow::GlowRenderer;
 use smithay::output::Mode;
+use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::utils::{Logical, Physical, Point, Size};
 use tracing::warn;
 use tracing::{debug, error, info};
@@ -151,14 +150,11 @@ pub struct HostWindow {
     pub phase: Phase,
 }
 /// the outer window
-#[expect(clippy::struct_excessive_bools)]
 pub struct Host {
     events: Vec<HostEvent>,
     pub window: HostWindow,
 
-    pub frame_pending: bool,
     pub dirty: bool,
-
     pub connection: Connection,
     pub surface: WlSurface,
 
@@ -272,7 +268,6 @@ impl Host {
             connection,
             surface,
             dirty: false,
-            frame_pending: false,
             outputs,
             entered_output: None,
             viewport,
@@ -379,7 +374,7 @@ impl Host {
             self.events.push(HostEvent::Resize(size));
 
             // paint the background so the surface has something to show
-            self.present(&[], &[], |_, _| None, &[]);
+            self.present(&[], &[], None, &[]);
         }
 
         self.surface.commit();
@@ -564,17 +559,21 @@ impl Host {
         &mut self,
         mirrors: &[Mirror],
         images: &[Image],
-        draw: impl FnOnce(&mut GlowRenderer, &mut GlesTarget) -> Option<GlesTexture>,
+        guest_frame: Option<&WlBuffer>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) {
         let Phase::Mapped { size } = self.window.phase else {
             return;
         };
 
-        if let Err(err) =
-            self.presenter
-                .draw(size, mirrors, images, self.bg_colour, draw, imgui_data)
-        {
+        if let Err(err) = self.presenter.draw(
+            size,
+            mirrors,
+            images,
+            self.bg_colour,
+            guest_frame,
+            imgui_data,
+        ) {
             error!(error = ?err, "failed to present frame");
             return;
         }
@@ -583,7 +582,7 @@ impl Host {
     }
 
     pub(crate) const fn wants_frame(&self) -> bool {
-        matches!(self.window.phase, Phase::Mapped { .. }) && !self.frame_pending && self.dirty
+        matches!(self.window.phase, Phase::Mapped { .. }) && self.dirty
     }
 }
 

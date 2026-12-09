@@ -1,10 +1,7 @@
 use std::time::Instant;
 
 use smithay::{
-    backend::renderer::{
-        gles::{GlesTarget, GlesTexture},
-        glow::GlowRenderer,
-    },
+    backend::renderer::glow::GlowRenderer,
     input::pointer::RelativeMotionEvent,
     wayland::{
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
@@ -18,7 +15,7 @@ use smithay::{
         input::{
             Axis, AxisRelativeDirection, AxisSource, ButtonState, InputTime, KeyState, Keycode,
         },
-        renderer::{Frame, ImportAll, ImportDma, Renderer, Texture, buffer_dimensions},
+        renderer::ImportDma,
     },
     delegate_dispatch2,
     input::{
@@ -37,7 +34,7 @@ use smithay::{
             wl_surface::WlSurface,
         },
     },
-    utils::{Buffer, Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Size, Transform},
+    utils::{Logical, Physical, Point, SERIAL_COUNTER, Size, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -100,7 +97,7 @@ pub struct Guest {
     #[expect(dead_code)]
     pointer_warp_manager: Option<PointerWarpManager>,
 
-    buffer: Option<WlBuffer>,
+    pub buffer: Option<WlBuffer>,
     surface: Option<WlSurface>,
     top_level: Option<ToplevelSurface>,
 
@@ -538,80 +535,6 @@ impl Guest {
                 }
             }
         }
-    }
-
-    /// Returns the imported screen texture so mirrors can sample from it.
-    #[instrument(skip_all)]
-    pub(crate) fn render(
-        &self,
-        r: &mut GlowRenderer,
-        target: &mut GlesTarget,
-    ) -> Option<GlesTexture> {
-        let buffer = self.buffer.as_ref()?;
-
-        let Some(buffer_size) = buffer_dimensions(buffer) else {
-            error!("buffer has no size");
-            return None;
-        };
-
-        let target_size = target.size();
-        let damage = [Rectangle::<i32, Buffer>::from_size(buffer_size)];
-
-        let texture = match r.import_buffer(buffer, None, &damage) {
-            Some(Ok(t)) => t,
-            Some(Err(err)) => {
-                error!(?err, ?buffer_size, "failed to import buffer");
-                return None;
-            }
-            None => {
-                error!("unsupported buffer type");
-                return None;
-            }
-        };
-
-        let output: Size<i32, Physical> = super::fit::retag(target_size);
-        let guest: Size<i32, Physical> = super::fit::retag(buffer_size);
-
-        let src = Rectangle::<i32, Buffer>::from_size(buffer_size).to_f64();
-        let fit = Fit::centered(output, guest);
-        let dst = fit.dst;
-
-        let visible = Rectangle::<i32, Physical>::from_size(output)
-            .intersection(dst)
-            .map(|r| Rectangle::new(r.loc - dst.loc, r.size));
-
-        {
-            let mut frame = match r.render(target, output, Transform::Flipped180) {
-                Ok(frame) => frame,
-                Err(err) => {
-                    error!(?err, "failed to start guest frame");
-                    return None;
-                }
-            };
-
-            // this render is visible for the host, mirrors are sampled from the GlesTexture so it
-            // does not affect the possible sampling space.
-            if let Some(local) = visible
-                && let Err(err) = Frame::render_texture_from_to(
-                    &mut frame,
-                    &texture,
-                    src,
-                    dst,
-                    &[local],
-                    &[],
-                    Transform::Normal,
-                    1.0,
-                )
-            {
-                error!(?err, "failed to render buffer");
-            }
-
-            if let Err(err) = frame.finish() {
-                error!(?err, "failed to finish frame");
-            }
-        }
-
-        Some(texture)
     }
 
     pub(crate) fn send_frames(&self) {
