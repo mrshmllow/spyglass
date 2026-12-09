@@ -376,10 +376,10 @@ impl ConfigEngine {
             .iter()
             .map(|(source, remap)| -> Result<_, SpyglassError> {
                 let k = state
-                    .deserialize_binding(&source)
+                    .deserialize_binding(source)
                     .and_then(PlainBinding::try_from)?;
                 let v = state
-                    .deserialize_binding(&remap)
+                    .deserialize_binding(remap)
                     .and_then(PlainBinding::try_from)?;
 
                 Ok((k.evdev_key, (k.modifiers, v)))
@@ -392,6 +392,8 @@ impl ConfigEngine {
                     Ok::<_, SpyglassError>(acc)
                 },
             )?;
+
+        info!(remaps = ?self.current_remaps, "updated remaps");
 
         Ok(())
     }

@@ -262,6 +262,8 @@ impl Guest {
             HostEvent::KeyboardKey { key, state, time } => {
                 let keycode = Keycode::new(key + KEYCODE_OFFSET);
 
+                debug!(key, ?state, "guest receives key");
+
                 let serial = SERIAL_COUNTER.next_serial();
 
                 let keystate = match state {
@@ -302,6 +304,11 @@ impl Guest {
                 mods_locked,
                 group,
             } => {
+                debug!(
+                    mods_depressed,
+                    mods_latched, mods_locked, group, "guest receives modifiers"
+                );
+
                 self.keyboard_handle
                     .clone()
                     .with_xkb_state(self, |mut ctx| {
