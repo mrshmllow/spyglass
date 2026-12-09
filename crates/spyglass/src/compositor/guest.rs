@@ -75,7 +75,6 @@ pub struct Guest {
     requests: Vec<GuestRequest>,
 
     size: Size<i32, Logical>,
-    refresh: i32,
 
     start: Instant,
 
@@ -185,7 +184,6 @@ impl Guest {
             display: display.clone(),
             requests: Vec::new(),
             output,
-            refresh: 0,
             start: Instant::now(),
             size: Size::new(1, 1),
             compositor_state: CompositorState::new::<Self>(display),
@@ -215,7 +213,7 @@ impl Guest {
     fn apply_mode(&self) {
         let mode = Mode {
             size: Size::<i32, Physical>::from((self.size.w, self.size.h)),
-            refresh: self.refresh,
+            refresh: 0,
         };
 
         self.output
@@ -243,12 +241,6 @@ impl Guest {
                 self.configure_top_level();
             }
             HostEvent::Output(info) => {
-                if let Some(mode) = info.mode
-                    && mode.refresh > 0
-                {
-                    self.refresh = mode.refresh;
-                }
-
                 debug!(info = ?info, "got new output info");
 
                 self.apply_mode();
