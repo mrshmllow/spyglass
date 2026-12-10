@@ -19,6 +19,7 @@
           src = craneFileSetForCrate ./.;
 
           env = {
+            PROFILE = "wasm-release";
             CARGO_BUILD_TARGET = "wasm32-wasip2";
             CARGO_TARGET_WASM32_WASIP2_RUNNER = lib.getExe pkgs.wasmtime;
             XDG_CACHE_HOME = "/build/cache";

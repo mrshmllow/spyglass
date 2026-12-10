@@ -1,10 +1,10 @@
 #:schema https://json.schemastore.org/cargo.json
 [workspace]
 members = [
-  "crates/backend-kdl",
-  "crates/precompile-wasm",
-  "crates/spyglass",
-  "crates/wasm-config",
+    "crates/backend-kdl",
+    "crates/precompile-wasm",
+    "crates/spyglass",
+    "crates/wasm-config",
 ]
 default-members = ["crates/spyglass"]
 resolver = "2"
@@ -26,3 +26,16 @@ missing_panics_doc = "allow"
 wit-bindgen = "0.63.0"
 miette = "7.6.0"
 wasmtime = "51.0.0"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
