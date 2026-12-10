@@ -56,6 +56,7 @@ use smithay::{
     },
 };
 use tracing::{debug, error, info, trace, warn};
+use wayland_protocols::xdg::shell::client::xdg_toplevel::State as HostToplevelState;
 use wayland_protocols::xdg::shell::server::xdg_toplevel;
 use xkbcommon::xkb::Keycode;
 
@@ -68,11 +69,19 @@ use crate::error::SpyglassError;
 
 const KEYCODE_OFFSET: u32 = 8;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ConfiguredState {
+    size: Size<i32, Logical>,
+    fullscreen: bool,
+    activated: bool,
+}
+
 /// the inner guest, minecraf
 pub struct Guest {
     pub(crate) display: DisplayHandle,
 
     output: Output,
+    output_mode: Option<Mode>,
     requests: Vec<GuestRequest>,
 
     size: Size<i32, Logical>,
@@ -115,7 +124,7 @@ pub struct Guest {
     fullscreen: bool,
     activated: bool,
 
-    last_configured: Option<(Size<i32, Logical>, bool, bool)>,
+    last_configured: Option<ConfiguredState>,
 }
 
 impl Guest {
@@ -188,6 +197,7 @@ impl Guest {
             display: display.clone(),
             requests: Vec::new(),
             output,
+            output_mode: None,
             refresh: 0,
             start: Instant::now(),
             size: Size::new(1, 1),
@@ -217,10 +227,10 @@ impl Guest {
     }
 
     fn apply_mode(&self) {
-        let mode = Mode {
+        let mode = self.output_mode.unwrap_or_else(|| Mode {
             size: Size::<i32, Physical>::from((self.size.w, self.size.h)),
             refresh: self.refresh,
-        };
+        });
 
         self.output
             .change_current_state(Some(mode), None, None, None);
@@ -244,16 +254,29 @@ impl Guest {
     #[expect(clippy::too_many_lines)]
     pub(crate) fn handle(&mut self, ev: HostEvent) {
         match ev {
-            HostEvent::Resize(size) => {
+            HostEvent::Configure { size, states } => {
+                trace!(?size, ?states, "got configure");
+
                 self.size = retag(size);
-                self.apply_mode();
+
+                if let Some(states) = states {
+                    self.fullscreen = states.contains(&HostToplevelState::Fullscreen);
+                    self.activated = states.contains(&HostToplevelState::Activated);
+                }
+
+                if self.output_mode.is_none() {
+                    self.apply_mode();
+                }
                 self.configure_top_level();
             }
             HostEvent::Output(info) => {
-                if let Some(mode) = info.mode
-                    && mode.refresh > 0
-                {
-                    self.refresh = mode.refresh;
+                if let Some(mode) = info.mode {
+                    if mode.refresh > 0 {
+                        self.refresh = mode.refresh;
+                    }
+                    if mode.size.w > 0 && mode.size.h > 0 {
+                        self.output_mode = Some(mode);
+                    }
                 }
 
                 debug!(info = ?info, "got new output info");
@@ -262,26 +285,6 @@ impl Guest {
             }
             HostEvent::Close => {
                 self.send_xdg_close();
-            }
-            HostEvent::State(states) => {
-                trace!(states = ?states, "got states");
-
-                self.fullscreen = false;
-                self.activated = false;
-
-                for state in states {
-                    match state {
-                        wayland_protocols::xdg::shell::client::xdg_toplevel::State::Fullscreen => {
-                            self.fullscreen = true;
-                        }
-                        wayland_protocols::xdg::shell::client::xdg_toplevel::State::Activated => {
-                            self.activated = true;
-                        }
-                        _ => {}
-                    }
-                }
-
-                self.configure_top_level();
             }
             HostEvent::KeyboardKey { key, state, time } => {
                 let keycode = Keycode::new(key + KEYCODE_OFFSET);
@@ -597,23 +600,29 @@ impl Guest {
             return;
         };
 
+        let current = ConfiguredState {
+            size: self.size,
+            fullscreen: self.fullscreen,
+            activated: self.activated,
+        };
+
         // dont reconfigure over and over
-        if Some((self.size, self.activated, self.fullscreen)) == self.last_configured {
+        if self.last_configured == Some(current) {
             return;
         }
 
-        let size = smithay::utils::Size::<i32, Logical>::from((self.size.w, self.size.h));
-
         top_level.with_pending_state(|state| {
-            state.size = Some(size);
+            state.size = Some(current.size);
 
-            if self.fullscreen {
+            if current.fullscreen {
                 state.states.set(xdg_toplevel::State::Fullscreen);
+                state.states.unset(xdg_toplevel::State::Maximized);
             } else {
                 state.states.unset(xdg_toplevel::State::Fullscreen);
+                state.states.set(xdg_toplevel::State::Maximized);
             }
 
-            if self.activated {
+            if current.activated {
                 state.states.set(xdg_toplevel::State::Activated);
             } else {
                 state.states.unset(xdg_toplevel::State::Activated);
@@ -621,7 +630,7 @@ impl Guest {
         });
         top_level.send_configure();
 
-        self.last_configured = Some((size, self.fullscreen, self.activated));
+        self.last_configured = Some(current);
     }
 
     fn activate_pointer_constraint(&mut self, surface: &WlSurface) {
@@ -707,17 +716,10 @@ impl PointerConstraintsHandler for Guest {
         _pointer: &PointerHandle<Self>,
         constraint_remove: ConstraintRemove,
     ) {
-        let was_active = match &constraint_remove {
-            ConstraintRemove::Destroyed(constraint) => constraint.is_active(),
-            ConstraintRemove::PointerLeave(_) => true,
-        };
-
-        if was_active {
-            self.pointer_locked = false;
-            self.requests
-                .push(GuestRequest::PointerLock { is_locked: false });
-            info!(?constraint_remove, "guest pointer constraint removed");
-        }
+        self.pointer_locked = false;
+        self.requests
+            .push(GuestRequest::PointerLock { is_locked: false });
+        info!(?constraint_remove, "guest pointer constraint removed");
     }
 
     fn cursor_position_hint(
@@ -830,10 +832,16 @@ impl XdgShellHandler for Guest {
         _surface: ToplevelSurface,
         _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
     ) {
+        debug!("guest requested fullscreen");
+        // ensure the guest always gets a configure reply even if the host keeps the same state
+        self.last_configured = None;
         self.requests.push(GuestRequest::Fullscreen);
     }
 
     fn unfullscreen_request(&mut self, _surface: ToplevelSurface) {
+        debug!("guest requested unfullscreen");
+        // ensure the guest always gets a configure reply even if the host keeps the same state
+        self.last_configured = None;
         self.requests.push(GuestRequest::UnFullscreen);
     }
 }

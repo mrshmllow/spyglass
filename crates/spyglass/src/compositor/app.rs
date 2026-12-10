@@ -64,11 +64,13 @@ pub struct Image {
 
 /// host -> guest events (outer window -> minecraft)
 pub enum HostEvent {
-    /// Host window resized
-    Resize(Size<i32, Physical>),
+    /// Host window reconfigure
+    Configure {
+        size: Size<i32, Physical>,
+        states: Option<Vec<State>>,
+    },
     /// Changed output
     Output(OutputInfo),
-    State(Vec<State>),
     /// `XdgToplevel` Close Event
     Close,
 
@@ -268,10 +270,10 @@ impl App {
         self.resolution_override = resolution_override;
 
         match resolution_override {
-            Some(size) => self.guest.handle(HostEvent::Resize(size)),
+            Some(size) => self.guest.handle(HostEvent::Configure { size, states: None }),
             // the configured resolution went away, we fall back to the host's size again.
             None if let Some(size) = self.host_size => {
-                self.guest.handle(HostEvent::Resize(size));
+                self.guest.handle(HostEvent::Configure { size, states: None });
             }
             _ => {}
         }
@@ -376,16 +378,15 @@ impl App {
     #[expect(clippy::too_many_lines)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
-            if let HostEvent::Resize(size) = ev {
+            if let HostEvent::Configure { size, states } = ev {
                 self.host_size = Some(size);
 
                 let resolution_override = self.config.get_resolution()?;
                 self.resolution_override = resolution_override;
 
-                if let Some(size) = resolution_override {
-                    self.guest.handle(HostEvent::Resize(size));
-                    continue;
-                }
+                let size = resolution_override.unwrap_or(size);
+                self.guest.handle(HostEvent::Configure { size, states });
+                continue;
             }
             if let HostEvent::PointerButton {
                 time,

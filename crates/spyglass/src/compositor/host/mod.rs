@@ -154,8 +154,12 @@ pub struct HostWindow {
     pub xdg_toplevel: XdgToplevel,
     // pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
 
-    // last acked size
-    pub pending: Option<Size<i32, Logical>>,
+    // pending values from the latest xdg_toplevel.configure
+    pub pending_size: Option<Size<i32, Logical>>,
+    pub pending_states: Option<Vec<State>>,
+    /// last logical size while not fullscreen
+    pub last_windowed_logical: Option<Size<i32, Logical>>,
+    pub is_fullscreen: bool,
 
     pub phase: Phase,
 }
@@ -167,6 +171,7 @@ pub struct Host {
 
     pub dirty: bool,
     pub frame_pending: bool,
+    pub pending_configure_commit: bool,
     pub connection: Connection,
     pub surface: WlSurface,
 
@@ -281,9 +286,13 @@ impl Host {
         Ok(Self {
             compositor,
             frame_pending: false,
+            pending_configure_commit: false,
             events: Vec::new(),
             window: HostWindow {
-                pending: None,
+                pending_size: None,
+                pending_states: None,
+                last_windowed_logical: None,
+                is_fullscreen: false,
                 phase: Phase::Created,
                 // xdg_surface,
                 xdg_toplevel,
@@ -352,22 +361,50 @@ impl Host {
             })
             .collect();
 
-        let base = self
-            .window
-            .pending
-            .or(if let Phase::Mapped { logical, .. } = self.window.phase {
-                Some(logical)
-            } else {
-                None
-            })
-            .unwrap_or_else(|| Size::new(640, 480));
+        debug!(
+            width,
+            height,
+            ?states,
+            frame_pending = self.frame_pending,
+            "host toplevel configure"
+        );
 
-        self.window.pending = Some(Size::new(
+        let is_fullscreen = states.contains(&State::Fullscreen);
+        let pending_was_fullscreen = self
+            .window
+            .pending_states
+            .as_ref()
+            .map_or(self.window.is_fullscreen, |s| {
+                s.contains(&State::Fullscreen)
+            });
+        let mapped_logical = match self.window.phase {
+            Phase::Mapped { logical, .. } => Some(logical),
+            _ => None,
+        };
+
+        let base = if is_fullscreen {
+            self.window
+                .pending_size
+                .or(mapped_logical)
+                .unwrap_or_else(|| Size::new(640, 480))
+        } else if pending_was_fullscreen {
+            // transitioning out of fullscreen with 0x0: ignore fullscreen sizes
+            self.window
+                .last_windowed_logical
+                .unwrap_or_else(|| Size::new(640, 480))
+        } else {
+            self.window
+                .pending_size
+                .or(self.window.last_windowed_logical)
+                .or(mapped_logical)
+                .unwrap_or_else(|| Size::new(640, 480))
+        };
+
+        self.window.pending_size = Some(Size::new(
             if width > 0 { width } else { base.w },
             if height > 0 { height } else { base.h },
         ));
-
-        self.events.push(HostEvent::State(states));
+        self.window.pending_states = Some(states);
     }
 
     fn update_opaque_region(&self, size: Size<i32, Logical>) {
@@ -402,14 +439,17 @@ impl Host {
             logical,
         };
         self.dirty = true;
-        self.events.push(HostEvent::Resize(new_physical));
+        self.events.push(HostEvent::Configure {
+            size: new_physical,
+            states: None,
+        });
         self.presenter.resize(new_physical);
     }
 
     fn on_xdg_surface_configure(&mut self, xdg_surface: &XdgSurface, serial: u32) {
         let logical = self
             .window
-            .pending
+            .pending_size
             .take()
             .or(if let Phase::Mapped { logical, .. } = self.window.phase {
                 Some(logical)
@@ -417,6 +457,14 @@ impl Host {
                 None
             })
             .unwrap_or_else(|| Size::new(640, 480));
+
+        let states = self.window.pending_states.take();
+        if let Some(ref states) = states {
+            self.window.is_fullscreen = states.contains(&State::Fullscreen);
+        }
+        if !self.window.is_fullscreen {
+            self.window.last_windowed_logical = Some(logical);
+        }
 
         self.update_opaque_region(logical);
 
@@ -436,19 +484,25 @@ impl Host {
         // todo bubble this somehow
         self.presenter.resize(physical);
 
+        if previous_physical != Some(physical) || states.is_some() {
+            self.events.push(HostEvent::Configure {
+                size: physical,
+                states,
+            });
+        }
+
         if previous_physical == Some(physical) {
             // self.present already commits, so this is in the else branch to prevent double commit
             self.surface.commit();
-        } else {
-            self.events.push(HostEvent::Resize(physical));
-
+            self.pending_configure_commit = false;
+        } else if previous_physical.is_none() {
             // paint the background so the surface has something to show
-            if previous_physical.is_none() {
-                self.present(&[], &[], None, &[]);
-            }
+            self.present(&[], &[], None, &[]);
+        } else {
+            self.pending_configure_commit = true;
         }
 
-        if previous_logical != Some(logical) {
+        if previous_physical != Some(physical) || previous_logical != Some(logical) {
             self.dirty = true;
         }
     }
@@ -478,11 +532,13 @@ impl Host {
                 guest_size,
             } => self.warp_pointer(guest_local, guest_size),
             GuestRequest::Fullscreen => {
+                debug!("requesting host fullscreen");
                 self.window
                     .xdg_toplevel
                     .set_fullscreen(self.entered_output.as_ref());
             }
             GuestRequest::UnFullscreen => {
+                debug!("requesting host unfullscreen");
                 self.window.xdg_toplevel.unset_fullscreen();
             }
         }
@@ -655,9 +711,11 @@ impl Host {
             return;
         };
 
+        let request_frame = !self.frame_pending;
         if let Err(err) = self.presenter.draw(
             &self.surface,
             &self.qh,
+            request_frame,
             (physical, logical),
             mirrors,
             images,
@@ -669,12 +727,16 @@ impl Host {
             return;
         }
 
-        self.frame_pending = true;
+        if request_frame {
+            self.frame_pending = true;
+        }
+        self.pending_configure_commit = false;
         self.dirty = false;
     }
 
     pub(crate) const fn wants_frame(&self) -> bool {
-        matches!(self.window.phase, Phase::Mapped { .. }) && self.dirty && !self.frame_pending
+        matches!(self.window.phase, Phase::Mapped { .. })
+            && (self.pending_configure_commit || (self.dirty && !self.frame_pending))
     }
 }
 

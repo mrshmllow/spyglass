@@ -275,6 +275,7 @@ impl HostPresenter {
         &mut self,
         surface: &WlSurface,
         qh: &QueueHandle<super::Host>,
+        request_frame: bool,
         host_size: (Size<i32, Physical>, Size<i32, Logical>),
         mirrors: &[Mirror],
         images: &[Image],
@@ -317,7 +318,9 @@ impl HostPresenter {
             self.render_config_imgui(imgui_data, has_guest_texture)?;
         }
 
-        surface.frame(qh, ());
+        if request_frame {
+            surface.frame(qh, ());
+        }
         self.egl_surface.swap_buffers(None)?;
 
         Ok(())
