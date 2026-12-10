@@ -125,6 +125,7 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         let bg = &config.get_background();
 
         Ok(Initial {
+            tearing: config.get_tearing(),
             cursor: config.get_cursor_config(),
             background: spyglass::config::types::Rgb {
                 r: bg.r,

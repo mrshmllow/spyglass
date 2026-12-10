@@ -46,6 +46,8 @@ pub struct Config {
     current_scene_id: Arc<String>,
 
     action_callbacks: HashMap<BindingId, BindingWithDefinitionSite>,
+
+    tearing: bool,
 }
 
 impl Config {
@@ -84,6 +86,7 @@ impl Config {
         Ok(Self {
             action_callbacks,
             profiles,
+            tearing: kdl_config.tearing,
             current_profile_id: default_profile_id,
             current_scene_id: default_scene_id,
         })
@@ -239,6 +242,10 @@ impl Config {
                 },
             })
             .collect()
+    }
+
+    pub const fn get_tearing(&self) -> bool {
+        self.tearing
     }
 }
 
