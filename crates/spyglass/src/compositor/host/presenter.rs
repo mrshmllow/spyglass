@@ -15,14 +15,12 @@ use smithay::backend::egl::EGLDevice;
 use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
-use smithay::backend::renderer::gles::{GlesTarget, GlesTexture};
-use smithay::backend::renderer::glow::GlowRenderer;
-use smithay::backend::renderer::{
-    Bind, Color32F, Frame, ImportMem, Renderer, Texture, TextureFilter,
-};
+use smithay::backend::renderer::gles::GlesTexture;
+use smithay::backend::renderer::glow::{GlowFrame, GlowRenderer};
+use smithay::backend::renderer::{Bind, Color32F, Frame, ImportMem, Renderer, Texture};
 use smithay::egl_platform;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
-use tracing::{error, warn};
+use tracing::warn;
 use wayland_client::QueueHandle;
 use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
 use wayland_egl::WlEglSurface;
@@ -282,28 +280,7 @@ impl HostPresenter {
         let host_size = host_size.to_physical(Scale::from(1));
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
-        {
-            let mut frame = self
-                .renderer
-                .render(&mut target, host_size, Transform::Normal)?;
-            frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size)])?;
-            drop(frame.finish()?);
-        }
         let has_guest_texture = guest_texture.is_some();
-
-        if let Some(guest_texture) = guest_texture {
-            draw_guest(&mut self.renderer, &guest_texture, &mut target);
-
-            if !mirrors.is_empty() {
-                draw_mirrors(
-                    &mut self.renderer,
-                    &guest_texture,
-                    &mut target,
-                    host_size,
-                    mirrors,
-                )?;
-            }
-        }
 
         Self::ensure_image_textures(&mut self.renderer, &mut self.image_textures, images);
 
@@ -312,37 +289,28 @@ impl HostPresenter {
                 .renderer
                 .render(&mut target, host_size, Transform::Flipped180)?;
 
-            for image in images {
-                let Some(cached) = self.image_textures.get(&image.path) else {
-                    continue;
-                };
+            frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size)])?;
 
-                let Some((size, texture)) = cached.texture.as_ref() else {
-                    continue;
-                };
+            if let Some(guest_texture) = guest_texture {
+                draw_guest_quad(&mut frame, &guest_texture, host_size)?;
 
-                let size = size.to_f64();
-
-                let src =
-                    Rectangle::<f64, Buffer>::new(Point::new(0.0, 0.0), (size.w, size.h).into());
-
-                frame.render_texture_from_to(
-                    texture,
-                    src,
-                    image.dst,
-                    &[Rectangle::from_size(image.dst.size)],
-                    &[],
-                    Transform::Normal,
-                    1.0,
-                )?;
+                if !mirrors.is_empty() {
+                    draw_mirror_quads(&mut frame, &guest_texture, mirrors)?;
+                }
             }
+
+            draw_image_quads(&mut frame, images, &self.image_textures)?;
+
+            drop(frame.finish()?);
         }
 
         drop(target);
 
-        self.render_config_imgui(imgui_data, has_guest_texture)?;
+        if !imgui_data.is_empty() {
+            self.render_config_imgui(imgui_data, has_guest_texture)?;
+        }
 
-        surface.frame(&qh, ());
+        surface.frame(qh, ());
         self.egl_surface.swap_buffers(None)?;
 
         Ok(())
@@ -483,94 +451,95 @@ fn load_image(
     Ok((size, texture))
 }
 
-fn draw_guest(renderer: &mut GlowRenderer, screen: &GlesTexture, target: &mut GlesTarget) {
-    let target_size = target.size();
-    let guest_size = screen.size();
+fn draw_guest_quad(
+    frame: &mut GlowFrame,
+    guest_texture: &GlesTexture,
+    host_size: Size<i32, Physical>,
+) -> Result<(), SpyglassError> {
+    let guest_size = guest_texture.size();
 
-    let output: Size<i32, Physical> = crate::compositor::fit::retag(target_size);
     let guest: Size<i32, Physical> = crate::compositor::fit::retag(guest_size);
-
     let src = Rectangle::<i32, Buffer>::from_size(guest_size).to_f64();
-    let fit = Fit::centered(output, guest);
-    let dst = fit.dst;
+    let dst = Fit::centered(host_size, guest).dst;
 
-    let visible = Rectangle::<i32, Physical>::from_size(output)
+    let Some(local) = Rectangle::<i32, Physical>::from_size(host_size)
         .intersection(dst)
-        .map(|r| Rectangle::new(r.loc - dst.loc, r.size));
+        .map(|r| Rectangle::new(r.loc - dst.loc, r.size))
+    else {
+        return Ok(());
+    };
 
-    {
-        let mut frame = match renderer.render(target, output, Transform::Flipped180) {
-            Ok(frame) => frame,
-            Err(err) => {
-                error!(?err, "failed to start guest frame");
-                return;
-            }
-        };
+    frame.render_texture_from_to(
+        guest_texture,
+        src,
+        dst,
+        &[local],
+        &[],
+        Transform::Normal,
+        1.0,
+    )?;
 
-        // this render is visible for the host, mirrors are sampled from the GlesTexture so it
-        // does not affect the possible sampling space.
-        if let Some(local) = visible
-            && let Err(err) = Frame::render_texture_from_to(
-                &mut frame,
-                screen,
-                src,
-                dst,
-                &[local],
-                &[],
-                Transform::Normal,
-                1.0,
-            )
-        {
-            error!(?err, "failed to render buffer");
-        }
-
-        if let Err(err) = frame.finish() {
-            error!(?err, "failed to finish frame");
-        }
-    }
+    Ok(())
 }
 
-#[expect(clippy::cast_possible_wrap)]
-fn draw_mirrors(
-    renderer: &mut GlowRenderer,
-    screen: &GlesTexture,
-    target: &mut GlesTarget,
-    size: Size<i32, Physical>,
+fn draw_mirror_quads(
+    frame: &mut GlowFrame,
+    guest_texture: &GlesTexture,
     mirrors: &[Mirror],
 ) -> Result<(), SpyglassError> {
-    // looks blurry without setting to nearest and then reseting to linear at the end of the
-    // function
-    renderer.upscale_filter(TextureFilter::Nearest)?;
+    for (src, dst) in mirrors {
+        let src_f = Rectangle::<f64, Buffer>::new(
+            (f64::from(src.loc.x), f64::from(src.loc.y)).into(),
+            (f64::from(src.size.w), f64::from(src.size.h)).into(),
+        );
 
-    {
-        let mut frame = renderer.render(target, size, Transform::Flipped180)?;
+        let dst_p = Rectangle::<i32, Physical>::new(
+            (dst.loc.x.cast_signed(), dst.loc.y.cast_signed()).into(),
+            (dst.size.w.cast_signed(), dst.size.h.cast_signed()).into(),
+        );
 
-        for (src, dst) in mirrors {
-            let src_f = Rectangle::<f64, Buffer>::new(
-                (f64::from(src.loc.x), f64::from(src.loc.y)).into(),
-                (f64::from(src.size.w), f64::from(src.size.h)).into(),
-            );
-
-            let dst_p = Rectangle::<i32, Physical>::new(
-                (dst.loc.x as i32, dst.loc.y as i32).into(),
-                (dst.size.w as i32, dst.size.h as i32).into(),
-            );
-
-            frame.render_texture_from_to(
-                screen,
-                src_f,
-                dst_p,
-                &[Rectangle::from_size(dst_p.size)],
-                &[],
-                Transform::Normal,
-                1.0,
-            )?;
-        }
-
-        drop(frame.finish()?);
+        frame.render_texture_from_to(
+            guest_texture,
+            src_f,
+            dst_p,
+            &[Rectangle::from_size(dst_p.size)],
+            &[],
+            Transform::Normal,
+            1.0,
+        )?;
     }
 
-    renderer.upscale_filter(TextureFilter::Linear)?;
+    Ok(())
+}
+
+fn draw_image_quads(
+    frame: &mut GlowFrame,
+    images: &[Image],
+    image_textures: &HashMap<PathBuf, CachedImage>,
+) -> Result<(), SpyglassError> {
+    for image in images {
+        let Some(cached) = image_textures.get(&image.path) else {
+            continue;
+        };
+
+        let Some((size, texture)) = cached.texture.as_ref() else {
+            continue;
+        };
+
+        let size = size.to_f64();
+
+        let src = Rectangle::<f64, Buffer>::new(Point::new(0.0, 0.0), (size.w, size.h).into());
+
+        frame.render_texture_from_to(
+            texture,
+            src,
+            image.dst,
+            &[Rectangle::from_size(image.dst.size)],
+            &[],
+            Transform::Normal,
+            1.0,
+        )?;
+    }
 
     Ok(())
 }

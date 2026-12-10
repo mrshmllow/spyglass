@@ -375,14 +375,14 @@ impl Host {
         // todo bubble this somehow
         self.presenter.resize(size);
 
-        if previous != Some(size) {
+        if previous == Some(size) {
+            // self.present already commits, so this is in the else branch to prevent double commit
+            self.surface.commit();
+        } else {
             self.events.push(HostEvent::Resize(size));
 
             // paint the background so the surface has something to show
             self.present(&[], &[], None, &[]);
-        } else {
-            // self.present already commits, so this is in the else branch to prevent double commit
-            self.surface.commit();
         }
     }
 
