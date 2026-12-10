@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use rgb::Rgba;
+use rgb::Rgb;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::renderer::ImportDma;
 use smithay::backend::renderer::gles::GlesTexture;
@@ -19,6 +19,7 @@ use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_pointer::ButtonState;
 use wayland_client::protocol::wl_pointer::WlPointer;
+use wayland_client::protocol::wl_region::WlRegion;
 use wayland_client::protocol::{wl_seat, wl_surface};
 use wayland_client::{
     Connection, Dispatch, Proxy, QueueHandle, delegate_noop,
@@ -164,7 +165,7 @@ pub struct Host {
 
     pub viewport: WpViewport,
     // pub tearing_control: Option<WpTearingControlV1>,
-    bg_colour: Rgba<u8>,
+    bg_colour: Rgb<u8>,
     cursor_shape: Shape,
 
     pub outputs: HashMap<WlOutput, Arc<Mutex<OutputInfo>>>,
@@ -194,6 +195,8 @@ pub struct Host {
     qh: QueueHandle<Self>,
 
     xkb_state: Rc<Mutex<XkbState>>,
+
+    compositor: WlCompositor,
 }
 
 impl Host {
@@ -261,6 +264,7 @@ impl Host {
         let pointer_warp = bind::<WpPointerWarpV1>(globals, qh).ok();
 
         Ok(Self {
+            compositor,
             frame_pending: false,
             events: Vec::new(),
             window: HostWindow {
@@ -349,6 +353,13 @@ impl Host {
         self.events.push(HostEvent::State(states));
     }
 
+    fn update_opaque_region(&self, size: Size<i32, Logical>) {
+        let region = self.compositor.create_region(&self.qh, ());
+        region.add(0, 0, size.w, size.h);
+        self.surface.set_opaque_region(Some(&region));
+        region.destroy();
+    }
+
     fn on_xdg_surface_configure(&mut self, xdg_surface: &XdgSurface, serial: u32) {
         let size = self
             .window
@@ -360,6 +371,8 @@ impl Host {
                 None
             })
             .unwrap_or_else(|| Size::new(640, 480));
+
+        self.update_opaque_region(size);
 
         xdg_surface.set_window_geometry(0, 0, size.w, size.h);
         self.viewport.set_destination(size.w, size.h);
@@ -557,8 +570,12 @@ impl Host {
         }
     }
 
-    pub(crate) const fn set_bg(&mut self, colour: Rgba<u8>) {
+    pub(crate) fn set_bg(&mut self, colour: Rgb<u8>) {
         self.bg_colour = colour;
+
+        if let Phase::Mapped { size } = self.window.phase {
+            self.update_opaque_region(size);
+        }
     }
 
     pub(crate) fn present(
@@ -1089,6 +1106,7 @@ delegate_noop!(Host: ZxdgDecorationManagerV1);
 delegate_noop!(Host: ignore ZwpLinuxDmabufV1);
 delegate_noop!(Host: WpCursorShapeDeviceV1);
 delegate_noop!(Host: WpPointerWarpV1);
+delegate_noop!(Host: WlRegion);
 delegate_noop!(Host: ignore ZxdgToplevelDecorationV1);
 
 impl Dispatch<XdgWmBase, ()> for Host {

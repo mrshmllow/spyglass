@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::{fmt::Display, path::PathBuf, sync::Mutex};
 
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
-use rgb::Rgba;
+use rgb::Rgb;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
 use tracing::{info, instrument};
 use wasmtime::Precompiled;
@@ -447,7 +447,7 @@ impl ConfigEngine {
             .map(std::convert::Into::into)?)
     }
 
-    pub(crate) fn get_background(&mut self) -> miette::Result<Rgba<u8>, SpyglassError> {
+    pub(crate) fn get_background(&mut self) -> miette::Result<Rgb<u8>, SpyglassError> {
         Ok(self
             .bindings
             .spyglass_config_plugin()
@@ -552,13 +552,12 @@ impl<V, T: IntoIterator<Item = (WildCardBinding, V)>> From<T> for Bindings<V> {
     }
 }
 
-impl From<spyglass::config::types::Rgba> for Rgba<u8> {
-    fn from(value: spyglass::config::types::Rgba) -> Self {
+impl From<spyglass::config::types::Rgb> for Rgb<u8> {
+    fn from(value: spyglass::config::types::Rgb) -> Self {
         Self {
             r: value.r,
             g: value.g,
             b: value.b,
-            a: value.a,
         }
     }
 }

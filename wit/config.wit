@@ -38,15 +38,14 @@ interface types {
         dst: mirror-dim,
     }
 
-    record rgba {
+    record rgb {
         r: u8,
         g: u8,
         b: u8,
-        a: u8,
     }
 
     record initial {
-        background: rgba,
+        background: rgb,
         cursor-shape: cursor-shape
     }
 
@@ -109,7 +108,7 @@ interface plugin {
     use types.{mirror};
     use types.{window};
     use types.{cursor-shape};
-    use types.{rgba};
+    use types.{rgb};
     use types.{image};
 
     resource engine {
@@ -123,7 +122,7 @@ interface plugin {
         get-actions: func() -> result<list<binding>, diagnostic-tree>;
         get-mirrors: func() -> result<list<mirror>, diagnostic-tree>;
         get-cursor-shape: func() -> result<cursor-shape, diagnostic-tree>;
-        get-background: func() -> result<rgba, diagnostic-tree>;
+        get-background: func() -> result<rgb, diagnostic-tree>;
         get-images: func() -> result<list<image>, diagnostic-tree>;
 
         action-callback: func(id: binding-id, s: keystate) -> result<disposition, diagnostic-tree>;

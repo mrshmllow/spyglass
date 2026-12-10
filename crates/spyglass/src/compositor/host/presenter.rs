@@ -9,9 +9,10 @@ use std::{
 
 use glow::{HasContext, NativeTexture};
 use imgui::{Condition, Key, MouseButton, StyleVar, TextureId, Textures, WindowFlags};
-use rgb::Rgba;
+use rgb::Rgb;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::egl::EGLDevice;
+use smithay::backend::egl::context::PixelFormatRequirements;
 use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
@@ -27,7 +28,7 @@ use wayland_egl::WlEglSurface;
 
 use crate::compositor::app::{Image, Mirror};
 use crate::compositor::fit::Fit;
-use crate::compositor::{APP_ID, colour::premultiply, colour::premultiply_rgba8};
+use crate::compositor::{APP_ID, colour::premultiply_rgba8};
 use crate::config::spyglass::config::types::Element;
 use crate::error::SpyglassError;
 
@@ -107,7 +108,10 @@ impl HostPresenter {
                 debug: false,
                 vsync: false,
             },
-            smithay::backend::egl::context::PixelFormatRequirements::_8_bit(),
+            PixelFormatRequirements {
+                alpha_bits: Some(0),
+                ..PixelFormatRequirements::_8_bit()
+            },
         )?;
         let egl_surface = unsafe {
             EGLSurface::new(
@@ -263,6 +267,7 @@ impl HostPresenter {
         self.state.scroll = (0.0, 0.0);
     }
 
+    #[expect(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
         surface: &WlSurface,
@@ -270,7 +275,7 @@ impl HostPresenter {
         host_size: Size<i32, Logical>,
         mirrors: &[Mirror],
         images: &[Image],
-        bg_colour: Rgba<u8>,
+        bg_colour: Rgb<u8>,
         guest_texture: Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) -> Result<(), SpyglassError> {
@@ -594,14 +599,12 @@ unsafe impl EGLNativeSurface for WlEglWindow {
     }
 }
 
-fn to_color(colour: Rgba<u8>) -> Color32F {
-    let colour = premultiply(colour);
-
+fn to_color(colour: Rgb<u8>) -> Color32F {
     Color32F::new(
         f32::from(colour.r) / 255.0,
         f32::from(colour.g) / 255.0,
         f32::from(colour.b) / 255.0,
-        f32::from(colour.a) / 255.0,
+        1.0,
     )
 }
 

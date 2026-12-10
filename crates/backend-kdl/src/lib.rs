@@ -13,7 +13,7 @@ use miette::{Context, Diagnostic as MietteDiagnostic, IntoDiagnostic};
 use crate::schema::KdlConfig;
 use crate::spyglass::config::types::{
     self, Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Element, Initial, Keystate,
-    Label, Rgba, Severity, Window,
+    Label, Rgb, Severity, Window,
 };
 
 mod config;
@@ -126,11 +126,10 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
 
         Ok(Initial {
             cursor_shape: config.get_cursor_shape(),
-            background: spyglass::config::types::Rgba {
+            background: spyglass::config::types::Rgb {
                 r: bg.r,
                 g: bg.g,
                 b: bg.b,
-                a: bg.a,
             },
         })
     }
@@ -196,13 +195,12 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         Ok(self.config.borrow().get_cursor_shape())
     }
 
-    fn get_background(&self) -> ::core::result::Result<Rgba, DiagnosticTree> {
+    fn get_background(&self) -> ::core::result::Result<Rgb, DiagnosticTree> {
         let bg = self.config.borrow().get_background();
-        Ok(Rgba {
+        Ok(Rgb {
             r: bg.r,
             g: bg.g,
             b: bg.b,
-            a: bg.a,
         })
     }
 
