@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use std::{fmt::Display, str::FromStr};
 
 use clap::{Parser, Subcommand};
 
@@ -15,7 +15,7 @@ pub enum Commands {
     ///
     /// You should pass this as a launcher wrapper command, ie `comp wrap --`.
     Wrap {
-        #[arg(long, value_name = ":kdl | <CONFIG_PLUGIN>")]
+        #[arg(long, value_name = ":kdl | <CONFIG_PLUGIN>", default_value_t = ConfigPlugin::BuiltinKdl)]
         config_plugin: ConfigPlugin,
 
         /// Command to wrap, with its arguments.
@@ -39,6 +39,15 @@ impl FromStr for ConfigPlugin {
             // ":lua" => Ok(Self::BuiltinLua),
             ":kdl" => Ok(Self::BuiltinKdl),
             str => Ok(Self::Custom(str.to_string())),
+        }
+    }
+}
+
+impl Display for ConfigPlugin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BuiltinKdl => write!(f, ":kdl"),
+            Self::Custom(str) => write!(f, "{str}"),
         }
     }
 }
