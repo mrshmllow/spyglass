@@ -48,6 +48,7 @@ use wayland_protocols::wp::pointer_warp::v1::client::wp_pointer_warp_v1::WpPoint
 use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::{
     self, ZwpRelativePointerV1,
 };
+use wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_v1::PresentationHint;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 use wayland_protocols::{

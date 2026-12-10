@@ -1,10 +1,10 @@
 #:schema https://json.schemastore.org/cargo.json
 [workspace]
 members = [
-    "crates/backend-kdl",
-    "crates/precompile-wasm",
-    "crates/spyglass",
-    "crates/wasm-config",
+  "crates/backend-kdl",
+  "crates/precompile-wasm",
+  "crates/spyglass",
+  "crates/wasm-config",
 ]
 default-members = ["crates/spyglass"]
 resolver = "2"

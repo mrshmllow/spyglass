@@ -1,8 +1,6 @@
 {
   perSystem =
     {
-      config,
-      lib,
       craneLib,
       pkgs,
       craneIndividualCrateArgs,

@@ -1,13 +1,9 @@
 {
   perSystem =
     {
-      config,
-      lib,
       craneLib,
-      pkgs,
       craneIndividualCrateArgs,
       craneFileSetForCrate,
-      self',
       ...
     }:
     let
