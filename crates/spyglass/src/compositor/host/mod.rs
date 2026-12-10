@@ -395,7 +395,9 @@ impl Host {
             self.events.push(HostEvent::Resize(size));
 
             // paint the background so the surface has something to show
-            self.present(&[], &[], None, &[]);
+            if previous.is_none() {
+                self.present(&[], &[], None, &[]);
+            }
         }
     }
 
