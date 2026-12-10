@@ -427,7 +427,7 @@ impl ConfigEngine {
     #[expect(clippy::cast_possible_wrap)]
     pub(crate) fn get_resolution(
         &mut self,
-    ) -> miette::Result<Option<Size<i32, Logical>>, SpyglassError> {
+    ) -> miette::Result<Option<Size<i32, Physical>>, SpyglassError> {
         Ok(self
             .bindings
             .spyglass_config_plugin()

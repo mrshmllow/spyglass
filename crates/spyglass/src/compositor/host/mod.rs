@@ -37,6 +37,9 @@ use wayland_client::{
 use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
     Shape, WpCursorShapeDeviceV1,
 };
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1;
+use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
 use wayland_protocols::wp::pointer_constraints::zv1::client::zwp_locked_pointer_v1::{
     self, ZwpLockedPointerV1,
 };
@@ -117,6 +120,7 @@ impl Global for WpLinuxDrmSyncobjManagerV1 {}
 impl Global for WpTearingControlManagerV1 {}
 impl Global for ZxdgDecorationManagerV1 {}
 impl Global for WpPointerWarpV1 {}
+impl Global for WpFractionalScaleManagerV1 {}
 
 #[derive(Debug, Clone, Default)]
 pub struct OutputInfo {
@@ -139,7 +143,10 @@ pub enum Phase {
     /// bufferless commit sent, waiting for the first configure
     Showing,
     /// window is visible
-    Mapped { size: Size<i32, Logical> },
+    Mapped {
+        physical: Size<i32, Physical>,
+        logical: Size<i32, Logical>,
+    },
 }
 
 pub struct HostWindow {
@@ -197,6 +204,9 @@ pub struct Host {
     xkb_state: Rc<Mutex<XkbState>>,
 
     compositor: WlCompositor,
+
+    fractional_scale_120: Option<i32>,
+    scale_120: i32,
 }
 
 impl Host {
@@ -262,6 +272,11 @@ impl Host {
         let pointer_constraints = bind::<ZwpPointerConstraintsV1>(globals, qh).ok();
         let cursor_shape_manager = bind::<WpCursorShapeManagerV1>(globals, qh)?;
         let pointer_warp = bind::<WpPointerWarpV1>(globals, qh).ok();
+        let fractional_scaling_manager = bind::<WpFractionalScaleManagerV1>(globals, qh).ok();
+
+        if let Some(ref fm) = fractional_scaling_manager {
+            fm.get_fractional_scale(&surface, qh, ());
+        }
 
         Ok(Self {
             compositor,
@@ -300,6 +315,8 @@ impl Host {
             latest_pointer_pos: None,
             pointer_pending_unlock: false,
             xkb_state,
+            fractional_scale_120: None,
+            scale_120: 120,
         })
     }
 
@@ -338,8 +355,8 @@ impl Host {
         let base = self
             .window
             .pending
-            .or(if let Phase::Mapped { size } = self.window.phase {
-                Some(size)
+            .or(if let Phase::Mapped { logical, .. } = self.window.phase {
+                Some(logical)
             } else {
                 None
             })
@@ -360,44 +377,79 @@ impl Host {
         region.destroy();
     }
 
+    // gets the correct scale, ignoring integer scale if we have recieved a fractional scale
+    const fn get_scale(&self) -> i32 {
+        if let Some(fractional) = self.fractional_scale_120 {
+            fractional
+        } else {
+            self.scale_120
+        }
+    }
+
+    fn apply_scale(&mut self) {
+        let Phase::Mapped { physical, logical } = self.window.phase else {
+            return;
+        };
+
+        let new_physical = to_physical(logical, self.get_scale());
+
+        if new_physical == physical {
+            return;
+        }
+
+        self.window.phase = Phase::Mapped {
+            physical: new_physical,
+            logical,
+        };
+        self.dirty = true;
+        self.events.push(HostEvent::Resize(new_physical));
+        self.presenter.resize(new_physical);
+    }
+
     fn on_xdg_surface_configure(&mut self, xdg_surface: &XdgSurface, serial: u32) {
-        let size = self
+        let logical = self
             .window
             .pending
             .take()
-            .or(if let Phase::Mapped { size } = self.window.phase {
-                Some(size)
+            .or(if let Phase::Mapped { logical, .. } = self.window.phase {
+                Some(logical)
             } else {
                 None
             })
             .unwrap_or_else(|| Size::new(640, 480));
 
-        self.update_opaque_region(size);
+        self.update_opaque_region(logical);
 
-        xdg_surface.set_window_geometry(0, 0, size.w, size.h);
-        self.viewport.set_destination(size.w, size.h);
+        xdg_surface.set_window_geometry(0, 0, logical.w, logical.h);
+        self.viewport.set_destination(logical.w, logical.h);
         xdg_surface.ack_configure(serial);
 
-        let previous = match self.window.phase {
-            Phase::Mapped { size } => Some(size),
-            _ => None,
+        let (previous_physical, previous_logical) = match self.window.phase {
+            Phase::Mapped { physical, logical } => (Some(physical), Some(logical)),
+            _ => (None, None),
         };
 
-        self.window.phase = Phase::Mapped { size };
+        let physical = to_physical(logical, self.get_scale());
+
+        self.window.phase = Phase::Mapped { physical, logical };
 
         // todo bubble this somehow
-        self.presenter.resize(size);
+        self.presenter.resize(physical);
 
-        if previous == Some(size) {
+        if previous_physical == Some(physical) {
             // self.present already commits, so this is in the else branch to prevent double commit
             self.surface.commit();
         } else {
-            self.events.push(HostEvent::Resize(size));
+            self.events.push(HostEvent::Resize(physical));
 
             // paint the background so the surface has something to show
-            if previous.is_none() {
+            if previous_physical.is_none() {
                 self.present(&[], &[], None, &[]);
             }
+        }
+
+        if previous_logical == Some(logical) {
+            self.dirty = true;
         }
     }
 
@@ -453,27 +505,27 @@ impl Host {
             return;
         };
 
-        let Phase::Mapped { size } = self.window.phase else {
+        let Phase::Mapped { physical, logical } = self.window.phase else {
             error!("could not warp pointer: host window has not gotten a Mapped size yet");
             return;
         };
 
-        let mut pos = Fit::centered(size, guest_size).guest_to_host(pos);
-
-        // the guest may overflow the host window, so this is clamped back to the host size in case
-        // its too big to far offset to fit
-        pos.x = pos.x.clamp(0.0, f64::from(size.w));
-        pos.y = pos.y.clamp(0.0, f64::from(size.h));
+        let guest_phys: Size<i32, Physical> = crate::compositor::fit::retag(guest_size);
+        let pos_phys = Fit::centered(physical, guest_phys).guest_to_host(Point::new(pos.x, pos.y));
+        let x = (pos_phys.x * f64::from(logical.w) / f64::from(physical.w))
+            .clamp(0.0, f64::from(logical.w));
+        let y = (pos_phys.y * f64::from(logical.h) / f64::from(physical.h))
+            .clamp(0.0, f64::from(logical.h));
 
         if let Some(ref warp) = self.pointer_warp {
             debug!("warped via WpPointerWarpV1");
-            warp.warp_pointer(&self.surface, pointer, pos.x, pos.y, serial);
+            warp.warp_pointer(&self.surface, pointer, x, y, serial);
             return;
         }
 
         if let Some(ref lock) = self.locked_pointer {
             debug!("warped via set_cursor_position_hint");
-            lock.set_cursor_position_hint(pos.x, pos.y);
+            lock.set_cursor_position_hint(x, y);
             // the cursor position hint does not send unless surface is committed
             self.surface.commit();
             return;
@@ -575,8 +627,8 @@ impl Host {
     pub(crate) fn set_bg(&mut self, colour: Rgb<u8>) {
         self.bg_colour = colour;
 
-        if let Phase::Mapped { size } = self.window.phase {
-            self.update_opaque_region(size);
+        if let Phase::Mapped { logical, .. } = self.window.phase {
+            self.update_opaque_region(logical);
         }
     }
 
@@ -587,14 +639,17 @@ impl Host {
         guest_texture: Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) {
-        let Phase::Mapped { size } = self.window.phase else {
+        let Phase::Mapped {
+            physical, logical, ..
+        } = self.window.phase
+        else {
             return;
         };
 
         if let Err(err) = self.presenter.draw(
             &self.surface,
             &self.qh,
-            size,
+            (physical, logical),
             mirrors,
             images,
             self.bg_colour,
@@ -805,15 +860,19 @@ impl Dispatch<WlPointer, ()> for Host {
                 state.latest_wl_pointer_enter_serial = Some(serial);
                 state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
                 state.presenter.state.pos = Some(Point::new(surface_x, surface_y));
-                state.events.push(HostEvent::PointerEnter {
-                    surface_x,
-                    surface_y,
-                    host_size: if let Phase::Mapped { size } = state.window.phase {
-                        Some(size)
-                    } else {
-                        None
-                    },
-                });
+
+                let (pos, host_size) = match state.window.phase {
+                    Phase::Mapped { logical, physical } => {
+                        let sx = f64::from(physical.w) / f64::from(logical.w);
+                        let sy = f64::from(physical.h) / f64::from(logical.h);
+                        (Point::new(surface_x * sx, surface_y * sy), Some(physical))
+                    }
+                    _ => (Point::new(surface_x, surface_y), None),
+                };
+
+                state
+                    .events
+                    .push(HostEvent::PointerEnter { pos, host_size });
             }
             wl_pointer::Event::Leave { .. } => {
                 state.events.push(HostEvent::PointerLeave);
@@ -826,15 +885,20 @@ impl Dispatch<WlPointer, ()> for Host {
             } => {
                 state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
                 state.presenter.state.pos = Some(Point::new(surface_x, surface_y));
+
+                let (pos, host_size) = match state.window.phase {
+                    Phase::Mapped { logical, physical } => {
+                        let sx = f64::from(physical.w) / f64::from(logical.w);
+                        let sy = f64::from(physical.h) / f64::from(logical.h);
+                        (Point::new(surface_x * sx, surface_y * sy), Some(physical))
+                    }
+                    _ => (Point::new(surface_x, surface_y), None),
+                };
+
                 state.events.push(HostEvent::PointerMotion {
                     time,
-                    surface_x,
-                    surface_y,
-                    host_size: if let Phase::Mapped { size } = state.window.phase {
-                        Some(size)
-                    } else {
-                        None
-                    },
+                    host_size,
+                    pos,
                 });
             }
             wl_pointer::Event::Button {
@@ -1014,6 +1078,10 @@ impl Dispatch<WlSurface, ()> for Host {
             {
                 state.entered_output = None;
             }
+            wl_surface::Event::PreferredBufferScale { factor } if factor > 0 => {
+                state.scale_120 = factor * 120;
+                state.apply_scale();
+            }
             _ => {}
         }
     }
@@ -1110,6 +1178,7 @@ delegate_noop!(Host: WpCursorShapeDeviceV1);
 delegate_noop!(Host: WpPointerWarpV1);
 delegate_noop!(Host: WlRegion);
 delegate_noop!(Host: ignore ZxdgToplevelDecorationV1);
+delegate_noop!(Host: WpFractionalScaleManagerV1);
 
 impl Dispatch<XdgWmBase, ()> for Host {
     fn event(
@@ -1181,4 +1250,29 @@ impl Dispatch<WlCallback, ()> for Host {
             state.frame_pending = false;
         }
     }
+}
+
+impl Dispatch<WpFractionalScaleV1, ()> for Host {
+    fn event(
+        state: &mut Self,
+        _proxy: &WpFractionalScaleV1,
+        event: <WpFractionalScaleV1 as Proxy>::Event,
+        (): &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
+            && scale > 0
+        {
+            state.fractional_scale_120 = Some(scale.cast_signed());
+            state.apply_scale();
+        }
+    }
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn to_physical(logical: Size<i32, Logical>, scale_120: i32) -> Size<i32, Physical> {
+    let w = (i64::from(logical.w) * i64::from(scale_120) + 60) / 120;
+    let h = (i64::from(logical.h) * i64::from(scale_120) + 60) / 120;
+    Size::new(w as i32, h as i32)
 }

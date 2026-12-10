@@ -65,7 +65,7 @@ pub struct Image {
 /// host -> guest events (outer window -> minecraft)
 pub enum HostEvent {
     /// Host window resized
-    Resize(Size<i32, Logical>),
+    Resize(Size<i32, Physical>),
     /// Changed output
     Output(OutputInfo),
     State(Vec<State>),
@@ -89,16 +89,14 @@ pub enum HostEvent {
     },
 
     PointerEnter {
-        surface_x: f64,
-        surface_y: f64,
-        host_size: Option<Size<i32, Logical>>,
+        pos: Point<f64, Physical>,
+        host_size: Option<Size<i32, Physical>>,
     },
     PointerLeave,
     PointerMotion {
         time: u32,
-        surface_x: f64,
-        surface_y: f64,
-        host_size: Option<Size<i32, Logical>>,
+        pos: Point<f64, Physical>,
+        host_size: Option<Size<i32, Physical>>,
     },
     PointerButton {
         time: u32,
@@ -152,9 +150,9 @@ pub struct App {
     pub(crate) ui_active: bool,
 
     /// last size of the host window, before any config resolution override
-    pub(crate) host_size: Option<Size<i32, Logical>>,
+    pub(crate) host_size: Option<Size<i32, Physical>>,
     /// the config resolution override currently applied to the guest
-    pub(crate) resolution_override: Option<Size<i32, Logical>>,
+    pub(crate) resolution_override: Option<Size<i32, Physical>>,
 
     /// remaps resolved by held keys
     pub(crate) remap_holds: HashMap<u32, RemapHold>,
@@ -545,7 +543,7 @@ impl App {
         self.redraw()?;
         // if the redraw failed any requests will sit queued until the next successful redraw
         // without this?
-        let _ = self.host.connection.flush();
+        let _ = self.guest.display.flush_clients();
 
         Ok(())
     }

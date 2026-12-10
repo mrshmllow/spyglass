@@ -1,4 +1,3 @@
-
 /// Premultiplies a raw RGBA8 buffer in place, rounding each component
 pub fn premultiply_rgba8(buffer: &mut [u8]) {
     let (pixels, ..) = buffer.as_chunks_mut::<4>();

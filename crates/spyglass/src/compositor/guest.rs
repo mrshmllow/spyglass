@@ -62,7 +62,7 @@ use xkbcommon::xkb::Keycode;
 use crate::compositor::{
     APP_ID,
     app::{GuestRequest, HostEvent},
-    fit::Fit,
+    fit::{Fit, retag},
 };
 use crate::error::SpyglassError;
 
@@ -223,19 +223,22 @@ impl Guest {
     /// Maps a host-window-local point into guest coordinates.
     fn host_to_guest_point(
         &self,
-        point: Point<f64, Logical>,
-        host_size: Option<Size<i32, Logical>>,
+        point: Point<f64, Physical>,
+        host_size: Option<Size<i32, Physical>>,
     ) -> Option<Point<f64, Logical>> {
-        host_size.map_or(Some(point), |host_size| {
-            Fit::centered(host_size, self.size).host_to_guest(point)
-        })
+        let p = match host_size {
+            Some(host_size) => Fit::centered(host_size, retag(self.size)).host_to_guest(point)?,
+            None => point,
+        };
+
+        Some(Point::new(p.x, p.y))
     }
 
     #[expect(clippy::too_many_lines)]
     pub(crate) fn handle(&mut self, ev: HostEvent) {
         match ev {
             HostEvent::Resize(size) => {
-                self.size = size;
+                self.size = retag(size);
                 self.apply_mode();
                 self.configure_top_level();
             }
@@ -307,8 +310,7 @@ impl Guest {
                     });
             }
             HostEvent::PointerEnter {
-                surface_x,
-                surface_y,
+                pos,
                 host_size,
             } => {
                 self.is_pointer_over = true;
@@ -318,7 +320,7 @@ impl Guest {
                 };
 
                 if let Some(location) =
-                    self.host_to_guest_point(Point::new(surface_x, surface_y), host_size)
+                    self.host_to_guest_point(pos, host_size)
                 {
                     let serial = SERIAL_COUNTER.next_serial();
 
@@ -353,16 +355,14 @@ impl Guest {
             }
             HostEvent::PointerMotion {
                 time,
-                surface_x,
-                surface_y,
+                pos,
                 host_size
             } => {
                 if self.pointer_locked {
                     return;
                 }
 
-                let Some(location) =
-                    self.host_to_guest_point(Point::new(surface_x, surface_y), host_size)
+                let Some(location) = self.host_to_guest_point(pos, host_size)
                 else {
                     return;
                 };

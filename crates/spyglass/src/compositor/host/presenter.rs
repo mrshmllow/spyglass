@@ -20,7 +20,7 @@ use smithay::backend::renderer::gles::GlesTexture;
 use smithay::backend::renderer::glow::{GlowFrame, GlowRenderer};
 use smithay::backend::renderer::{Bind, Color32F, Frame, ImportMem, Renderer, Texture};
 use smithay::egl_platform;
-use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform};
+use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform};
 use tracing::warn;
 use wayland_client::QueueHandle;
 use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
@@ -213,7 +213,7 @@ impl HostPresenter {
         })
     }
 
-    pub fn resize(&self, size: Size<i32, Logical>) {
+    pub fn resize(&self, size: Size<i32, Physical>) {
         self.egl_surface.resize(size.w, size.h, 0, 0);
     }
 
@@ -227,12 +227,15 @@ impl HostPresenter {
     /// Gets & Sets the restored timestamp and will affect deltatime
     /// Consumes the current input state
     #[expect(clippy::cast_possible_truncation)]
-    fn update_imgui_io(&mut self, size: Size<f64, Logical>) {
+    fn update_imgui_io(&mut self, logical: Size<f64, Logical>, physical: Size<f64, Physical>) {
         let dt = self.get_set_delta_time();
 
         let io = self.imgui_context.io_mut();
-        io.display_size = [size.w as f32, size.h as f32];
-        io.display_framebuffer_scale = [1.0, 1.0];
+        io.display_size = [logical.w as f32, logical.h as f32];
+        io.display_framebuffer_scale = [
+            physical.w as f32 / logical.w as f32,
+            physical.h as f32 / logical.h as f32,
+        ];
         io.delta_time = dt.as_secs_f32();
 
         match self.state.pos {
@@ -272,17 +275,16 @@ impl HostPresenter {
         &mut self,
         surface: &WlSurface,
         qh: &QueueHandle<super::Host>,
-        host_size: Size<i32, Logical>,
+        host_size: (Size<i32, Physical>, Size<i32, Logical>),
         mirrors: &[Mirror],
         images: &[Image],
         bg_colour: Rgb<u8>,
         guest_texture: Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) -> Result<(), SpyglassError> {
-        self.update_imgui_io(host_size.to_f64());
+        self.update_imgui_io(host_size.1.to_f64(), host_size.0.to_f64());
         // let guest_texture = guest_buffer.and_then(|buffer| self.import_guest_buffer(buffer));
 
-        let host_size = host_size.to_physical(Scale::from(1));
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
         let has_guest_texture = guest_texture.is_some();
@@ -290,14 +292,14 @@ impl HostPresenter {
         Self::ensure_image_textures(&mut self.renderer, &mut self.image_textures, images);
 
         {
-            let mut frame = self
-                .renderer
-                .render(&mut target, host_size, Transform::Flipped180)?;
+            let mut frame =
+                self.renderer
+                    .render(&mut target, host_size.0, Transform::Flipped180)?;
 
-            frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size)])?;
+            frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
 
             if let Some(guest_texture) = guest_texture {
-                draw_guest_quad(&mut frame, &guest_texture, host_size)?;
+                draw_guest_quad(&mut frame, &guest_texture, host_size.0)?;
 
                 if !mirrors.is_empty() {
                     draw_mirror_quads(&mut frame, &guest_texture, mirrors)?;
