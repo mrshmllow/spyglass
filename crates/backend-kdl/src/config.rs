@@ -366,7 +366,7 @@ fn resolve_scene_graph(profile: &Profile) -> miette::Result<HashMap<Arc<String>,
         .map(|x| (x.name.clone(), x))
         .collect::<HashMap<_, _>>();
 
-    // edge weight represents the order of scene extension so later extensions have a heigher weight
+    // edge weight represents the order of scene extension so later extensions have a higher weight
     let mut digraph = DiGraph::<Arc<String>, usize>::new();
 
     let node_indexes = scene_name_map
@@ -404,7 +404,7 @@ fn resolve_scene_graph(profile: &Profile) -> miette::Result<HashMap<Arc<String>,
             .map(|e| (e.source(), e.weight()))
             .collect::<Vec<_>>();
 
-        // order extensions by weight, later heigher
+        // order extensions by weight, later higher
         incoming.sort_by_key(|(_, weight)| *weight);
 
         let scene_name = &digraph[scene_index];

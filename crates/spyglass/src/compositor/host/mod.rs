@@ -421,7 +421,7 @@ impl Host {
         region.destroy();
     }
 
-    // gets the correct scale, ignoring integer scale if we have recieved a fractional scale
+    // gets the correct scale, ignoring integer scale if we have received a fractional scale
     const fn get_scale_120(&self) -> i32 {
         if let Some(fractional) = self.fractional_scale_120 {
             fractional
