@@ -94,6 +94,7 @@
                   (craneLib.fileset.commonCargoSources ./crates/precompile-wasm)
                   (craneLib.fileset.commonCargoSources ./crates/wasm-config)
                   (craneLib.fileset.commonCargoSources crate)
+                  ./spyglass.webp
                 ];
               };
           };
