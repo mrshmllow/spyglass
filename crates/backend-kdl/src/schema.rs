@@ -188,4 +188,7 @@ pub struct KdlConfig {
 
     #[knus(child, default = false)]
     pub debug: bool,
+
+    #[knus(child, default = false)]
+    pub tearing: bool,
 }

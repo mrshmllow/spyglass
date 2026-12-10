@@ -44,7 +44,8 @@ interface types {
 
     record initial {
         background: rgb,
-        cursor: cursor-config
+        cursor: cursor-config,
+        tearing: bool
     }
 
     record cursor-config {
