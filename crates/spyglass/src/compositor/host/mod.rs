@@ -48,6 +48,7 @@ use wayland_protocols::wp::pointer_warp::v1::client::wp_pointer_warp_v1::WpPoint
 use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::{
     self, ZwpRelativePointerV1,
 };
+use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 use wayland_protocols::{
     wp::{
@@ -155,7 +156,8 @@ pub enum Phase {
 pub struct HostWindow {
     // pub xdg_surface: XdgSurface,
     pub xdg_toplevel: XdgToplevel,
-    // pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
+    #[expect(dead_code)]
+    pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
 
     // pending values from the latest xdg_toplevel.configure
     pub pending_size: Option<Size<i32, Logical>>,
@@ -248,12 +250,12 @@ impl Host {
         xdg_toplevel.set_title(APP_ID.to_string());
         xdg_toplevel.set_app_id(APP_ID.to_string());
 
-        // let xdg_decoration_manager = bind::<ZxdgDecorationManagerV1>(globals, qh).ok();
-        // let xdg_decoration = xdg_decoration_manager.as_ref().map(|manager| {
-        //     let decoration = manager.get_toplevel_decoration(&xdg_toplevel, qh, ());
-        //     decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
-        //     decoration
-        // });
+        let xdg_decoration_manager = bind::<ZxdgDecorationManagerV1>(globals, qh).ok();
+        let xdg_decoration = xdg_decoration_manager.as_ref().map(|manager| {
+            let decoration = manager.get_toplevel_decoration(&xdg_toplevel, qh, ());
+            decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+            decoration
+        });
 
         let registry = globals.registry();
         let mut outputs = HashMap::new();
@@ -302,7 +304,7 @@ impl Host {
                 phase: Phase::Created,
                 // xdg_surface,
                 xdg_toplevel,
-                // xdg_decoration,
+                xdg_decoration,
             },
             connection,
             surface,
