@@ -270,10 +270,16 @@ impl App {
         self.resolution_override = resolution_override;
 
         match resolution_override {
-            Some(size) => self.guest.handle(HostEvent::Configure { size, states: None }),
+            Some(size) => self.guest.handle(HostEvent::Configure {
+                size,
+                states: self.host.window.pending_states.clone(),
+            }),
             // the configured resolution went away, we fall back to the host's size again.
             None if let Some(size) = self.host_size => {
-                self.guest.handle(HostEvent::Configure { size, states: None });
+                self.guest.handle(HostEvent::Configure {
+                    size,
+                    states: self.host.window.pending_states.clone(),
+                });
             }
             _ => {}
         }
@@ -283,7 +289,7 @@ impl App {
 
     /// Re-apply the configured cursor shape
     fn sync_cursor_shape(&mut self) -> Result<(), SpyglassError> {
-        self.host.set_cursor_shape(self.config.get_cursor_shape()?);
+        self.host.set_cursor_config(self.config.get_cursor()?)?;
 
         Ok(())
     }
@@ -378,15 +384,22 @@ impl App {
     #[expect(clippy::too_many_lines)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
-            if let HostEvent::Configure { size, states } = ev {
+            if let HostEvent::Configure { size, ref states } = ev {
                 self.host_size = Some(size);
+
+                // a scale in the reconfigure change can affect the cursor size selection
+                self.sync_cursor_shape()?;
 
                 let resolution_override = self.config.get_resolution()?;
                 self.resolution_override = resolution_override;
 
-                let size = resolution_override.unwrap_or(size);
-                self.guest.handle(HostEvent::Configure { size, states });
-                continue;
+                if let Some(size) = resolution_override {
+                    self.guest.handle(HostEvent::Configure {
+                        size,
+                        states: states.clone(),
+                    });
+                    continue;
+                }
             }
             if let HostEvent::PointerButton {
                 time,

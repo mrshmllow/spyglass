@@ -1,4 +1,6 @@
+use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::fs;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -34,9 +36,7 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
-use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
-    Shape, WpCursorShapeDeviceV1,
-};
+use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::WpCursorShapeDeviceV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1;
 use wayland_protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
@@ -75,13 +75,16 @@ use wayland_protocols::{
         },
     },
 };
+use xcursor::CursorTheme;
+use xcursor::parser::parse_xcursor;
 
 use crate::compositor::app::GuestRequest;
 use crate::compositor::app::Image;
 use crate::compositor::app::Mirror;
 use crate::compositor::fit::Fit;
-use crate::compositor::host::presenter::HostPresenter;
+use crate::compositor::host::presenter::{CursorImage, HostPresenter};
 use crate::compositor::{APP_ID, app::HostEvent};
+use crate::config::spyglass::config::types::CursorConfig;
 use crate::config::spyglass::config::types::Initial;
 use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
@@ -178,7 +181,6 @@ pub struct Host {
     pub viewport: WpViewport,
     // pub tearing_control: Option<WpTearingControlV1>,
     bg_colour: Rgb<u8>,
-    cursor_shape: Shape,
 
     pub outputs: HashMap<WlOutput, Arc<Mutex<OutputInfo>>>,
     pub entered_output: Option<WlOutput>,
@@ -191,9 +193,6 @@ pub struct Host {
 
     relative_pointer_manager: Option<ZwpRelativePointerManagerV1>,
     relative_pointer: Option<ZwpRelativePointerV1>,
-
-    cursor_shape_manager: WpCursorShapeManagerV1,
-    cursor_shape_device: Option<WpCursorShapeDeviceV1>,
 
     latest_wl_pointer_enter_serial: Option<u32>,
     latest_pointer_pos: Option<Point<f64, Logical>>,
@@ -212,6 +211,10 @@ pub struct Host {
 
     fractional_scale_120: Option<i32>,
     scale_120: i32,
+
+    // the last cursor config & scale the cursor was configured to be. this is so that we dont
+    // endlessly re-load the cursor on reconfigure
+    last_cursor_config: (CursorConfig, i32),
 }
 
 impl Host {
@@ -271,11 +274,14 @@ impl Host {
             }
         }
 
-        let presenter = HostPresenter::new(&surface, &connection)?;
+        let scale_120 = 120;
+
+        let cursor_image = load_cursor(&initial.cursor, scale_120)?;
+
+        let presenter = HostPresenter::new(&surface, &connection, cursor_image)?;
 
         let relative_pointer_manager = bind::<ZwpRelativePointerManagerV1>(globals, qh).ok();
         let pointer_constraints = bind::<ZwpPointerConstraintsV1>(globals, qh).ok();
-        let cursor_shape_manager = bind::<WpCursorShapeManagerV1>(globals, qh)?;
         let pointer_warp = bind::<WpPointerWarpV1>(globals, qh).ok();
         let fractional_scaling_manager = bind::<WpFractionalScaleManagerV1>(globals, qh).ok();
 
@@ -306,7 +312,6 @@ impl Host {
             viewport,
             // tearing_control,
             bg_colour: initial.background.into(),
-            cursor_shape: initial.cursor_shape.into(),
             presenter,
             seat,
             pointer: None,
@@ -316,8 +321,6 @@ impl Host {
             pointer_locked: false,
             locked_pointer: None,
             pointer_constraints,
-            cursor_shape_manager,
-            cursor_shape_device: None,
             qh: qh.clone(),
             latest_wl_pointer_enter_serial: None,
             pointer_warp,
@@ -325,7 +328,8 @@ impl Host {
             pointer_pending_unlock: false,
             xkb_state,
             fractional_scale_120: None,
-            scale_120: 120,
+            scale_120,
+            last_cursor_config: (initial.cursor, scale_120),
         })
     }
 
@@ -415,7 +419,7 @@ impl Host {
     }
 
     // gets the correct scale, ignoring integer scale if we have recieved a fractional scale
-    const fn get_scale(&self) -> i32 {
+    const fn get_scale_120(&self) -> i32 {
         if let Some(fractional) = self.fractional_scale_120 {
             fractional
         } else {
@@ -424,11 +428,15 @@ impl Host {
     }
 
     fn apply_scale(&mut self) {
+        if let Err(err) = self.set_cursor_config(self.last_cursor_config.0.clone()) {
+            warn!(?err, "failed to reload cursor for new scale");
+        }
+
         let Phase::Mapped { physical, logical } = self.window.phase else {
             return;
         };
 
-        let new_physical = to_physical(logical, self.get_scale());
+        let new_physical = to_physical(logical, self.get_scale_120());
 
         if new_physical == physical {
             return;
@@ -477,7 +485,7 @@ impl Host {
             _ => (None, None),
         };
 
-        let physical = to_physical(logical, self.get_scale());
+        let physical = to_physical(logical, self.get_scale_120());
 
         self.window.phase = Phase::Mapped { physical, logical };
 
@@ -558,7 +566,7 @@ impl Host {
         self.unlock_pointer();
     }
 
-    fn warp_pointer(&self, pos: Point<f64, Logical>, guest_size: Size<i32, Logical>) {
+    fn warp_pointer(&mut self, pos: Point<f64, Logical>, guest_size: Size<i32, Logical>) {
         let Some(serial) = self.latest_wl_pointer_enter_serial else {
             error!("could not warp pointer: no serial");
             return;
@@ -580,6 +588,8 @@ impl Host {
             .clamp(0.0, f64::from(logical.w));
         let y = (pos_phys.y * f64::from(logical.h) / f64::from(physical.h))
             .clamp(0.0, f64::from(logical.h));
+
+        self.latest_pointer_pos = Some(Point::new(x, y));
 
         if let Some(ref warp) = self.pointer_warp {
             debug!("warped via WpPointerWarpV1");
@@ -612,18 +622,10 @@ impl Host {
         pointer.set_cursor(serial, None, 0, 0);
     }
 
-    fn show_cursor(&self) {
-        let Some(ref cursor_shape_device) = self.cursor_shape_device else {
-            info!("could not show cursor: no cursor shape device");
-            return;
-        };
-
-        let Some(serial) = self.latest_wl_pointer_enter_serial else {
-            info!("could not show cursor: no previous wl_pointer enter serial");
-            return;
-        };
-
-        cursor_shape_device.set_shape(serial, self.cursor_shape);
+    const fn show_cursor(&mut self) {
+        if !self.pointer_locked {
+            self.dirty = true;
+        }
     }
 
     fn lock_pointer(&mut self) {
@@ -673,20 +675,26 @@ impl Host {
         self.show_cursor();
     }
 
-    pub(crate) fn set_cursor_shape(&mut self, shape: Shape) {
-        self.cursor_shape = shape;
+    pub(crate) fn set_cursor_config(&mut self, config: CursorConfig) -> Result<(), SpyglassError> {
+        let scale = self.get_scale_120();
 
-        // apply immediately if it's legally possible right now
+        if self.last_cursor_config == (config.clone(), scale) {
+            return Ok(());
+        }
+
+        let cursor_image = load_cursor(&config, scale)?;
+
+        self.presenter.load_cursor(cursor_image)?;
+
+        self.last_cursor_config = (config, scale);
+
         if self.pointer_locked {
-            return;
+            return Ok(());
         }
 
-        if let (Some(shape_dev), Some(serial)) = (
-            &self.cursor_shape_device,
-            self.latest_wl_pointer_enter_serial,
-        ) {
-            shape_dev.set_shape(serial, shape);
-        }
+        self.dirty = true;
+
+        Ok(())
     }
 
     pub(crate) fn set_bg(&mut self, colour: Rgb<u8>) {
@@ -722,6 +730,8 @@ impl Host {
             self.bg_colour,
             guest_texture,
             imgui_data,
+            // only display cursor when we have a latest pos and it's not locked.
+            self.latest_pointer_pos.filter(|_| !self.pointer_locked),
         ) {
             error!(error = ?err, "failed to present frame");
             return;
@@ -891,9 +901,6 @@ impl Dispatch<WlSeat, ()> for Host {
                     state.relative_pointer = Some(manager.get_relative_pointer(&pointer, qh, ()));
                 }
 
-                state.cursor_shape_device =
-                    Some(state.cursor_shape_manager.get_pointer(&pointer, qh, ()));
-
                 state.pointer = Some(pointer);
             }
 
@@ -912,7 +919,7 @@ impl Dispatch<WlPointer, ()> for Host {
     #[expect(clippy::too_many_lines)]
     fn event(
         state: &mut Self,
-        _: &WlPointer,
+        pointer: &WlPointer,
         event: wl_pointer::Event,
         (): &(),
         _: &Connection,
@@ -925,9 +932,8 @@ impl Dispatch<WlPointer, ()> for Host {
                 serial,
                 ..
             } => {
-                if let Some(ref shape_device) = state.cursor_shape_device {
-                    shape_device.set_shape(serial, state.cursor_shape);
-                }
+                pointer.set_cursor(serial, None, 0, 0);
+
                 state.latest_wl_pointer_enter_serial = Some(serial);
                 state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
                 state.presenter.state.pos = Some(Point::new(surface_x, surface_y));
@@ -944,10 +950,18 @@ impl Dispatch<WlPointer, ()> for Host {
                 state
                     .events
                     .push(HostEvent::PointerEnter { pos, host_size });
+
+                if !state.pointer_locked {
+                    state.dirty = true;
+                }
             }
             wl_pointer::Event::Leave { .. } => {
                 state.events.push(HostEvent::PointerLeave);
                 state.presenter.state.pos = None;
+                state.latest_pointer_pos = None;
+                if !state.pointer_locked {
+                    state.dirty = true;
+                }
             }
             wl_pointer::Event::Motion {
                 time,
@@ -971,6 +985,10 @@ impl Dispatch<WlPointer, ()> for Host {
                     host_size,
                     pos,
                 });
+
+                if !state.pointer_locked {
+                    state.dirty = true;
+                }
             }
             wl_pointer::Event::Button {
                 time,
@@ -1296,6 +1314,7 @@ impl Dispatch<ZwpLockedPointerV1, ()> for Host {
             zwp_locked_pointer_v1::Event::Locked => {
                 state.events.push(HostEvent::PointerLocked);
                 state.pointer_locked = true;
+                state.dirty = true;
             }
             zwp_locked_pointer_v1::Event::Unlocked => {
                 if state.pointer_locked {
@@ -1303,6 +1322,7 @@ impl Dispatch<ZwpLockedPointerV1, ()> for Host {
                 }
 
                 state.pointer_locked = false;
+                state.dirty = true;
             }
             _ => {}
         }
@@ -1349,4 +1369,49 @@ fn to_physical(logical: Size<i32, Logical>, scale_120: i32) -> Size<i32, Physica
     let w = (i64::from(logical.w) * i64::from(scale_120) + 60) / 120;
     let h = (i64::from(logical.h) * i64::from(scale_120) + 60) / 120;
     Size::new(w as i32, h as i32)
+}
+
+const DEFAULT_CURSOR_SIZE: u32 = 24;
+
+fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, SpyglassError> {
+    let cursor_theme = CursorTheme::load(
+        &config
+            .theme
+            .clone()
+            .unwrap_or_else(|| "default".to_string()),
+    );
+
+    let icon_path = config
+        .icon
+        .clone()
+        .map_or_else(
+            || vec!["default".to_string(), "left_ptr".to_string()],
+            |x| vec![x, "default".to_string(), "left_ptr".to_string()],
+        )
+        .into_iter()
+        .find_map(|x| cursor_theme.load_icon(&x))
+        .ok_or_else(|| SpyglassError::NoCursorIconError(config.clone()))?;
+
+    let cursor_data = fs::read(icon_path)?;
+    let cursor_images = parse_xcursor(&cursor_data)
+        .ok_or_else(|| SpyglassError::FailXcursorParseError(config.clone()))?;
+
+    let base_size = config.size.unwrap_or(DEFAULT_CURSOR_SIZE);
+    let target = base_size.saturating_mul(scale.max(1).cast_unsigned());
+
+    let cursor_image = cursor_images
+        .into_iter()
+        .min_by_key(|x| (x.size.saturating_mul(120).abs_diff(target), Reverse(x.size)))
+        .ok_or_else(|| SpyglassError::NoCursorIconError(config.clone()))?;
+
+    Ok(CursorImage {
+        size: Size::new(
+            cursor_image.width.cast_signed(),
+            cursor_image.height.cast_signed(),
+        ),
+        hotspot: Point::new(cursor_image.xhot, cursor_image.yhot),
+        base_size,
+        loaded_size: cursor_image.size,
+        pixels: cursor_image.pixels_rgba,
+    })
 }

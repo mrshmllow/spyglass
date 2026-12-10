@@ -9,8 +9,6 @@ interface types {
 
     enum keystate { released, pressed }
 
-    enum cursor-shape { default, crosshair }
-
     record binding {
         id: binding-id,
         combo: binding-string
@@ -46,7 +44,13 @@ interface types {
 
     record initial {
         background: rgb,
-        cursor-shape: cursor-shape
+        cursor: cursor-config
+    }
+
+    record cursor-config {
+        theme: option<string>,
+        icon: option<string>,
+        size: option<u32>,
     }
 
     enum severity {
@@ -107,7 +111,7 @@ interface plugin {
     use types.{keystate};
     use types.{mirror};
     use types.{window};
-    use types.{cursor-shape};
+    use types.{cursor-config};
     use types.{rgb};
     use types.{image};
 
@@ -121,7 +125,7 @@ interface plugin {
         get-resolution: func() -> option<tuple<u32, u32>>;
         get-actions: func() -> result<list<binding>, diagnostic-tree>;
         get-mirrors: func() -> result<list<mirror>, diagnostic-tree>;
-        get-cursor-shape: func() -> result<cursor-shape, diagnostic-tree>;
+        get-cursor: func() -> result<cursor-config, diagnostic-tree>;
         get-background: func() -> result<rgb, diagnostic-tree>;
         get-images: func() -> result<list<image>, diagnostic-tree>;
 

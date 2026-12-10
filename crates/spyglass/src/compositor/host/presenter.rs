@@ -71,6 +71,21 @@ struct CachedImage {
     texture: Option<(Size<u32, Logical>, GlesTexture)>,
 }
 
+pub struct CursorImage {
+    pub size: Size<i32, Buffer>,
+    pub hotspot: Point<u32, Logical>,
+    pub base_size: u32,
+    pub loaded_size: u32,
+    pub pixels: Vec<u8>,
+}
+
+struct CursorTexture {
+    hotspot: Point<u32, Logical>,
+    base_size: u32,
+    loaded_size: u32,
+    texture: GlesTexture,
+}
+
 pub struct HostPresenter {
     pub egl_surface: EGLSurface,
     pub renderer: GlowRenderer,
@@ -91,10 +106,17 @@ pub struct HostPresenter {
 
     icon_texture_id: TextureId,
     icon_texture_size: Size<f64, Logical>,
+
+    cursor: CursorTexture,
 }
 
 impl HostPresenter {
-    pub fn new(surface: &WlSurface, connection: &Connection) -> Result<Self, SpyglassError> {
+    #[expect(clippy::too_many_lines)]
+    pub fn new(
+        surface: &WlSurface,
+        connection: &Connection,
+        cursor: CursorImage,
+    ) -> Result<Self, SpyglassError> {
         let egl_window = WlEglSurface::new(surface.id(), 1, 1)?;
 
         let wl_display = connection.backend().display_ptr().cast();
@@ -128,7 +150,7 @@ impl HostPresenter {
             .and_then(|device| device.try_get_render_node().ok().flatten())
             .map(|node| node.dev_id());
 
-        let renderer = unsafe { GlowRenderer::new(context)? };
+        let mut renderer = unsafe { GlowRenderer::new(context)? };
 
         // `GlowRenderer::new` unbinds the EGL context? To construct `glow::Context` we
         // need to re-bind it
@@ -150,11 +172,16 @@ impl HostPresenter {
             })
         };
 
+        let cursor = import_cursor_texture(&mut renderer, cursor)?;
+
         let icon = image::load_from_memory(SPYGLASS_ICON)
             .expect("spyglass logo to load")
             .into_rgba8();
 
-        let (w, h) = icon.dimensions();
+        let icon_texture_size = {
+            let (w, h) = icon.dimensions();
+            Size::<u32, Logical>::new(w, h)
+        };
 
         let icon_texture = unsafe {
             let tex = glow_context.create_texture().unwrap();
@@ -163,8 +190,8 @@ impl HostPresenter {
                 glow::TEXTURE_2D,
                 0,
                 glow::SRGB8_ALPHA8.cast_signed(),
-                w.cast_signed(),
-                h.cast_signed(),
+                icon_texture_size.w.cast_signed(),
+                icon_texture_size.h.cast_signed(),
                 0,
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
@@ -198,6 +225,7 @@ impl HostPresenter {
         let icon_texture_id = imgui_texture_map.insert(icon_texture);
 
         Ok(Self {
+            cursor,
             glow_context,
             egl_surface,
             renderer,
@@ -209,8 +237,14 @@ impl HostPresenter {
             image_textures: HashMap::new(),
             state: ImguiInputState::default(),
             icon_texture_id,
-            icon_texture_size: Size::new(w, h).to_f64(),
+            icon_texture_size: icon_texture_size.to_f64(),
         })
+    }
+
+    pub fn load_cursor(&mut self, cursor: CursorImage) -> Result<(), SpyglassError> {
+        self.cursor = import_cursor_texture(&mut self.renderer, cursor)?;
+
+        Ok(())
     }
 
     pub fn resize(&self, size: Size<i32, Physical>) {
@@ -282,6 +316,7 @@ impl HostPresenter {
         bg_colour: Rgb<u8>,
         guest_texture: Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
+        cursor_position: Option<Point<f64, Logical>>,
     ) -> Result<(), SpyglassError> {
         self.update_imgui_io(host_size.1.to_f64(), host_size.0.to_f64());
         // let guest_texture = guest_buffer.and_then(|buffer| self.import_guest_buffer(buffer));
@@ -309,6 +344,9 @@ impl HostPresenter {
 
             draw_image_quads(&mut frame, images, &self.image_textures)?;
 
+            if let Some(cursor_pos) = cursor_position {
+                draw_cursor_quad(&mut frame, &self.cursor, cursor_pos, host_size)?;
+            }
             drop(frame.finish()?);
         }
 
@@ -321,6 +359,7 @@ impl HostPresenter {
         if request_frame {
             surface.frame(qh, ());
         }
+
         self.egl_surface.swap_buffers(None)?;
 
         Ok(())
@@ -518,6 +557,70 @@ fn draw_mirror_quads(
             1.0,
         )?;
     }
+
+    Ok(())
+}
+
+fn import_cursor_texture(
+    renderer: &mut GlowRenderer,
+    mut cursor: CursorImage,
+) -> Result<CursorTexture, SpyglassError> {
+    premultiply_rgba8(&mut cursor.pixels);
+
+    let texture = renderer.import_memory(
+        &cursor.pixels,
+        Fourcc::Abgr8888,
+        (cursor.size.w, cursor.size.h).into(),
+        false,
+    )?;
+
+    Ok(CursorTexture {
+        hotspot: cursor.hotspot,
+        base_size: cursor.base_size,
+        loaded_size: cursor.loaded_size,
+        texture,
+    })
+}
+
+#[expect(clippy::cast_possible_truncation)]
+fn draw_cursor_quad(
+    frame: &mut GlowFrame,
+    cursor: &CursorTexture,
+    cursor_pos: Point<f64, Logical>,
+    (physical, logical): (Size<i32, Physical>, Size<i32, Logical>),
+) -> Result<(), SpyglassError> {
+    let sx = f64::from(physical.w) / f64::from(logical.w);
+    let sy = f64::from(physical.h) / f64::from(logical.h);
+
+    let tex_size: Size<i32, Buffer> = cursor.texture.size();
+
+    let src = Rectangle::<i32, Buffer>::from_size(tex_size).to_f64();
+
+    // scale from the loaded cursor nominal size to the target physical size
+    let loaded_size = f64::from(cursor.loaded_size.max(1));
+    let base_size = f64::from(cursor.base_size);
+    let tex_size_x = (base_size * sx) / loaded_size;
+    let tex_size_y = (base_size * sy) / loaded_size;
+
+    let dst_loc = Point::<i32, Physical>::new(
+        f64::mul_add(f64::from(cursor.hotspot.x), -tex_size_x, cursor_pos.x * sx).round() as i32,
+        f64::mul_add(f64::from(cursor.hotspot.y), -tex_size_y, cursor_pos.y * sy).round() as i32,
+    );
+    let dst_size = Size::<i32, Physical>::new(
+        (f64::from(tex_size.w) * tex_size_x).round() as i32,
+        (f64::from(tex_size.h) * tex_size_y).round() as i32,
+    );
+    let dst = Rectangle::new(dst_loc, dst_size);
+
+    frame.render_texture_from_to(
+        &cursor.texture,
+        src,
+        dst,
+        &[Rectangle::from_size(dst.size)],
+        &[],
+        Transform::Normal,
+        1.0,
+    )?;
 
     Ok(())
 }

@@ -77,6 +77,7 @@ struct ConfiguredState {
 }
 
 /// the inner guest, minecraf
+#[allow(clippy::struct_excessive_bools)]
 pub struct Guest {
     pub(crate) display: DisplayHandle,
 

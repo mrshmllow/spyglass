@@ -177,20 +177,14 @@ impl Config {
         Ok(())
     }
 
-    pub fn get_cursor_shape(&self) -> crate::exports::spyglass::config::plugin::CursorShape {
+    pub fn get_cursor_config(&self) -> crate::exports::spyglass::config::plugin::CursorConfig {
         let (_, scene) = self.get_current_profile_scene();
 
-        scene.theme.cursor_shape.map_or(
-            crate::exports::spyglass::config::plugin::CursorShape::Default,
-            |x| match x.shape {
-                crate::schema::CursorShapeValue::Default => {
-                    crate::exports::spyglass::config::plugin::CursorShape::Default
-                }
-                crate::schema::CursorShapeValue::Crosshair => {
-                    crate::exports::spyglass::config::plugin::CursorShape::Crosshair
-                }
-            },
-        )
+        crate::spyglass::config::types::CursorConfig {
+            theme: scene.theme.cursor_theme.as_deref().cloned(),
+            icon: scene.theme.cursor_icon.as_deref().cloned(),
+            size: scene.theme.cursor_size,
+        }
     }
 
     pub fn action_callback(&mut self, id: BindingId, s: Keystate) -> Result<Disposition> {
@@ -260,7 +254,9 @@ pub struct FlattenedInput {
 pub struct FlattenedTheme {
     pub background: Option<HexColor>,
     pub ninb_anchor: Option<NinbAnchor>,
-    pub cursor_shape: Option<crate::schema::CursorShape>,
+    pub cursor_theme: Option<Arc<String>>,
+    pub cursor_icon: Option<Arc<String>>,
+    pub cursor_size: Option<u32>,
 }
 
 #[derive(Default, Debug)]
@@ -285,8 +281,14 @@ impl FlattenedScene {
             if let Some(v) = scene.theme.ninb_anchor {
                 value.theme.ninb_anchor = Some(v);
             }
-            if let Some(v) = scene.theme.cursor_shape {
-                value.theme.cursor_shape = Some(v);
+            if let Some(ref v) = scene.theme.cursor_theme {
+                value.theme.cursor_theme = Some(v.clone());
+            }
+            if let Some(ref v) = scene.theme.cursor_icon {
+                value.theme.cursor_icon = Some(v.clone());
+            }
+            if let Some(v) = scene.theme.cursor_size {
+                value.theme.cursor_size = Some(v);
             }
             if let Some(ref v) = scene.input.layout {
                 value.input.layout = Some(v.clone());
@@ -317,8 +319,14 @@ impl FlattenedScene {
             if let Some(v) = theme.ninb_anchor {
                 value.theme.ninb_anchor = Some(v);
             }
-            if let Some(v) = theme.cursor_shape {
-                value.theme.cursor_shape = Some(v);
+            if let Some(ref v) = theme.cursor_theme {
+                value.theme.cursor_theme = Some(v.clone());
+            }
+            if let Some(ref v) = theme.cursor_icon {
+                value.theme.cursor_icon = Some(v.clone());
+            }
+            if let Some(v) = theme.cursor_size {
+                value.theme.cursor_size = Some(v);
             }
         }
 

@@ -14,10 +14,9 @@ use wasmtime::{
     component::{Component, Linker},
 };
 use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
-use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
 
 use crate::config::spyglass::config::types::{
-    Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
+    CursorConfig, Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
 };
 use crate::xkb_state::{Modifiers, PlainBinding, WildCardBinding};
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
@@ -436,15 +435,14 @@ impl ConfigEngine {
             .map(|(w, h)| Size::new(w as i32, h as i32)))
     }
 
-    pub(crate) fn get_cursor_shape(&mut self) -> miette::Result<Shape, SpyglassError> {
+    pub(crate) fn get_cursor(&mut self) -> miette::Result<CursorConfig, SpyglassError> {
         Ok(self
             .bindings
             .spyglass_config_plugin()
             .engine()
-            .call_get_cursor_shape(&mut self.store, self.engine)?
+            .call_get_cursor(&mut self.store, self.engine)?
             .map_err(WitDiagnostic::new)
-            .map_err(Box::new)
-            .map(std::convert::Into::into)?)
+            .map_err(Box::new)?)
     }
 
     pub(crate) fn get_background(&mut self) -> miette::Result<Rgb<u8>, SpyglassError> {
@@ -562,21 +560,18 @@ impl From<spyglass::config::types::Rgb> for Rgb<u8> {
     }
 }
 
-impl From<spyglass::config::types::CursorShape> for Shape {
-    fn from(value: spyglass::config::types::CursorShape) -> Self {
-        match value {
-            spyglass::config::types::CursorShape::Default => Self::Default,
-            spyglass::config::types::CursorShape::Crosshair => Self::Crosshair,
-        }
-    }
-}
-
 impl From<MirrorDim> for Rectangle<i32, Physical> {
     fn from(value: MirrorDim) -> Self {
         Self::new(
             Point::new(value.x.cast_signed(), value.y.cast_signed()),
             Size::new(value.w.cast_signed(), value.h.cast_signed()),
         )
+    }
+}
+
+impl PartialEq for CursorConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.theme == other.theme && self.icon == other.icon && self.size == other.size
     }
 }
 

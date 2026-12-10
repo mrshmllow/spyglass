@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use miette::Diagnostic;
 use thiserror::Error;
 
-use crate::xkb_state::Binding;
+use crate::{config::spyglass::config::types::CursorConfig, xkb_state::Binding};
 
 #[derive(Error, Diagnostic, Debug)]
 pub enum SpyglassError {
@@ -117,6 +117,14 @@ pub enum SpyglassError {
     #[error("unexpected wildcard in binding: {0:?}")]
     #[diagnostic()]
     UnexpectedWildCardError(Binding),
+
+    #[error("could not find load suitable cursor icon with config {0:?}")]
+    #[diagnostic()]
+    NoCursorIconError(CursorConfig),
+
+    #[error("could not parse xcusor theme with config {0:?}")]
+    #[diagnostic()]
+    FailXcursorParseError(CursorConfig),
 }
 
 // calloop's `insert_source` returns an `InsertError<S>` for any source `S`, which we can convert

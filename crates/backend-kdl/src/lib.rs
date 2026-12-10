@@ -125,7 +125,7 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         let bg = &config.get_background();
 
         Ok(Initial {
-            cursor_shape: config.get_cursor_shape(),
+            cursor: config.get_cursor_config(),
             background: spyglass::config::types::Rgb {
                 r: bg.r,
                 g: bg.g,
@@ -188,11 +188,11 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         Ok(self.config.borrow_mut().get_mirrors())
     }
 
-    fn get_cursor_shape(
+    fn get_cursor(
         &self,
-    ) -> ::core::result::Result<exports::spyglass::config::plugin::CursorShape, DiagnosticTree>
+    ) -> ::core::result::Result<exports::spyglass::config::plugin::CursorConfig, DiagnosticTree>
     {
-        Ok(self.config.borrow().get_cursor_shape())
+        Ok(self.config.borrow().get_cursor_config())
     }
 
     fn get_background(&self) -> ::core::result::Result<Rgb, DiagnosticTree> {

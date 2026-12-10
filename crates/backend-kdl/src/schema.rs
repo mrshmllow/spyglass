@@ -70,26 +70,14 @@ pub struct Remap {
     pub remapped: String,
 }
 
-#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::DecodeScalar)]
-pub enum CursorShapeValue {
-    #[default]
-    Default,
-    Crosshair,
-}
-
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::Decode)]
 pub struct NinbAnchor {
     #[knus(argument, default)]
     pub anchor: Anchor,
 }
 
-#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::Decode)]
-pub struct CursorShape {
-    #[knus(argument, default)]
-    pub shape: CursorShapeValue,
-}
-
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
+#[expect(clippy::struct_field_names)]
 pub struct Theme {
     #[knus(property, str)]
     pub background: Option<HexColor>,
@@ -97,8 +85,12 @@ pub struct Theme {
     #[knus(child)]
     pub ninb_anchor: Option<NinbAnchor>,
 
-    #[knus(child)]
-    pub cursor_shape: Option<CursorShape>,
+    #[knus(property)]
+    pub cursor_theme: Option<Arc<String>>,
+    #[knus(property)]
+    pub cursor_icon: Option<Arc<String>>,
+    #[knus(property)]
+    pub cursor_size: Option<u32>,
 }
 
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode, Clone)]
