@@ -50,7 +50,6 @@ use wayland_protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v
 };
 use wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_v1::PresentationHint;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1;
-use wayland_protocols::wp::tearing_control::v1::client::wp_tearing_control_v1::PresentationHint;
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 use wayland_protocols::{
     wp::{
@@ -183,7 +182,7 @@ pub struct Host {
     pub surface: WlSurface,
 
     pub viewport: WpViewport,
-    pub preferred_presentation_hint: PresentationHint,
+    wants_tearing: bool,
     bg_colour: Rgb<u8>,
 
     pub outputs: HashMap<WlOutput, Arc<Mutex<OutputInfo>>>,
@@ -241,7 +240,7 @@ impl Host {
             PresentationHint::Vsync
         };
 
-        let _tearing_control = bind::<WpTearingControlManagerV1>(globals, qh)
+        let tearing_control = bind::<WpTearingControlManagerV1>(globals, qh)
             .ok()
             .map(|manager| {
                 let control = manager.get_tearing_control(&surface, qh, ());
@@ -299,7 +298,8 @@ impl Host {
         }
 
         Ok(Self {
-            preferred_presentation_hint,
+            wants_tearing: matches!(preferred_presentation_hint, PresentationHint::Async)
+                && tearing_control.is_some(),
             compositor,
             frame_pending: false,
             pending_configure_commit: false,
@@ -760,9 +760,7 @@ impl Host {
         }
 
         // when preferring tearing, we do not care for !frame_pending. just present anyway.
-        if matches!(self.preferred_presentation_hint, PresentationHint::Async)
-            && self.window.is_fullscreen
-        {
+        if self.wants_tearing && self.window.is_fullscreen {
             return self.pending_configure_commit || self.dirty;
         }
 
