@@ -106,12 +106,15 @@ pub struct Guest {
     surface: Option<WlSurface>,
     top_level: Option<ToplevelSurface>,
 
-    last_configured_size: Option<Size<i32, Logical>>,
-
     dirty: bool,
 
     is_pointer_over: bool,
     pointer_locked: bool,
+
+    fullscreen: bool,
+    activated: bool,
+
+    last_configured: Option<(Size<i32, Logical>, bool, bool)>,
 }
 
 impl Guest {
@@ -193,7 +196,6 @@ impl Guest {
             buffer: None,
             surface: None,
             top_level: None,
-            last_configured_size: None,
             dmabuf_state,
             dmabuf_global,
             dirty: false,
@@ -206,6 +208,9 @@ impl Guest {
             is_pointer_over: false,
             pointer_locked: false,
             pointer_warp_manager,
+            fullscreen: false,
+            activated: false,
+            last_configured: None,
         })
     }
 
@@ -252,6 +257,23 @@ impl Guest {
             }
             HostEvent::State(states) => {
                 trace!(states = ?states, "got states");
+
+                self.fullscreen = false;
+                self.activated = false;
+
+                for state in states {
+                    match state {
+                        wayland_protocols::xdg::shell::client::xdg_toplevel::State::Fullscreen => {
+                            self.fullscreen = true;
+                        }
+                        wayland_protocols::xdg::shell::client::xdg_toplevel::State::Activated => {
+                            self.activated = true;
+                        }
+                        _ => {}
+                    }
+                }
+
+                self.configure_top_level();
             }
             HostEvent::KeyboardKey { key, state, time } => {
                 let keycode = Keycode::new(key + KEYCODE_OFFSET);
@@ -286,11 +308,12 @@ impl Guest {
                     error!(?err, "failed to set keymap");
                 }
             }
-            HostEvent::KeyboardEnter { .. }
-            |
-            // todo: is this necessary?
             HostEvent::PointerLocked => {
-                // self.keyboard_handle.last_enter
+                let Some(surface) = self.surface.clone() else {
+                    return;
+                };
+
+                self.activate_pointer_constraint(&surface);
             }
             HostEvent::KeyboardModifiers {
                 mods_depressed,
@@ -309,19 +332,14 @@ impl Guest {
                         ctx.set_modifier_mask(mods_depressed, mods_latched, mods_locked, group);
                     });
             }
-            HostEvent::PointerEnter {
-                pos,
-                host_size,
-            } => {
+            HostEvent::PointerEnter { pos, host_size } => {
                 self.is_pointer_over = true;
 
                 let Some(surface) = self.surface.clone() else {
                     return;
                 };
 
-                if let Some(location) =
-                    self.host_to_guest_point(pos, host_size)
-                {
+                if let Some(location) = self.host_to_guest_point(pos, host_size) {
                     let serial = SERIAL_COUNTER.next_serial();
 
                     self.pointer_handle.clone().motion(
@@ -356,14 +374,13 @@ impl Guest {
             HostEvent::PointerMotion {
                 time,
                 pos,
-                host_size
+                host_size,
             } => {
                 if self.pointer_locked {
                     return;
                 }
 
-                let Some(location) = self.host_to_guest_point(pos, host_size)
-                else {
+                let Some(location) = self.host_to_guest_point(pos, host_size) else {
                     return;
                 };
 
@@ -511,6 +528,7 @@ impl Guest {
                     self.deactivate_pointer_constraint(&surface);
                 }
             }
+            HostEvent::KeyboardEnter { .. } => {}
         }
     }
 
@@ -571,20 +589,31 @@ impl Guest {
             return;
         };
 
-        // don't reconfigure over and over again
-        if self.last_configured_size == Some(self.size) {
+        // dont reconfigure over and over
+        if Some((self.size, self.activated, self.fullscreen)) == self.last_configured {
             return;
         }
-
-        self.last_configured_size = Some(self.size);
 
         let size = smithay::utils::Size::<i32, Logical>::from((self.size.w, self.size.h));
 
         top_level.with_pending_state(|state| {
             state.size = Some(size);
-            state.states.set(xdg_toplevel::State::Maximized);
+
+            if self.fullscreen {
+                state.states.set(xdg_toplevel::State::Fullscreen);
+            } else {
+                state.states.unset(xdg_toplevel::State::Fullscreen);
+            }
+
+            if self.activated {
+                state.states.set(xdg_toplevel::State::Activated);
+            } else {
+                state.states.unset(xdg_toplevel::State::Activated);
+            }
         });
         top_level.send_configure();
+
+        self.last_configured = Some((size, self.fullscreen, self.activated));
     }
 
     fn activate_pointer_constraint(&mut self, surface: &WlSurface) {
@@ -785,7 +814,19 @@ impl XdgShellHandler for Guest {
 
     fn toplevel_destroyed(&mut self, _surface: ToplevelSurface) {
         self.top_level = None;
-        self.last_configured_size = None;
+        self.last_configured = None;
+    }
+
+    fn fullscreen_request(
+        &mut self,
+        _surface: ToplevelSurface,
+        _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+    ) {
+        self.requests.push(GuestRequest::Fullscreen);
+    }
+
+    fn unfullscreen_request(&mut self, _surface: ToplevelSurface) {
+        self.requests.push(GuestRequest::UnFullscreen);
     }
 }
 

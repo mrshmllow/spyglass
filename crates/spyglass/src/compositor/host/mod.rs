@@ -151,7 +151,7 @@ pub enum Phase {
 
 pub struct HostWindow {
     // pub xdg_surface: XdgSurface,
-    // pub xdg_toplevel: XdgToplevel,
+    pub xdg_toplevel: XdgToplevel,
     // pub xdg_decoration: Option<ZxdgToplevelDecorationV1>,
 
     // last acked size
@@ -286,7 +286,7 @@ impl Host {
                 pending: None,
                 phase: Phase::Created,
                 // xdg_surface,
-                // xdg_toplevel,
+                xdg_toplevel,
                 // xdg_decoration,
             },
             connection,
@@ -448,7 +448,7 @@ impl Host {
             }
         }
 
-        if previous_logical == Some(logical) {
+        if previous_logical != Some(logical) {
             self.dirty = true;
         }
     }
@@ -477,6 +477,14 @@ impl Host {
                 guest_local,
                 guest_size,
             } => self.warp_pointer(guest_local, guest_size),
+            GuestRequest::Fullscreen => {
+                self.window
+                    .xdg_toplevel
+                    .set_fullscreen(self.entered_output.as_ref());
+            }
+            GuestRequest::UnFullscreen => {
+                self.window.xdg_toplevel.unset_fullscreen();
+            }
         }
     }
 
@@ -566,12 +574,13 @@ impl Host {
         // a re-lock cancels any deferred lock
         self.pointer_pending_unlock = false;
 
-        if self.pointer_locked || self.locked_pointer.is_none() {
-            self.unlock_pointer();
+        if self.pointer_locked && self.locked_pointer.is_some() {
+            self.hide_cursor();
+            return;
         }
 
-        if self.locked_pointer.is_some() {
-            return;
+        if let Some(old) = self.locked_pointer.take() {
+            old.destroy();
         }
 
         let Some(pointer) = self.pointer.clone() else {
@@ -1211,15 +1220,18 @@ impl Dispatch<ZwpPointerConstraintsV1, ()> for Host {
 impl Dispatch<ZwpLockedPointerV1, ()> for Host {
     fn event(
         state: &mut Self,
-        _proxy: &ZwpLockedPointerV1,
+        proxy: &ZwpLockedPointerV1,
         event: <ZwpLockedPointerV1 as Proxy>::Event,
         _data: &(),
         _conn: &Connection,
         _qhandle: &QueueHandle<Self>,
     ) {
+        if state.locked_pointer.as_ref() != Some(proxy) {
+            return;
+        }
+
         match event {
             zwp_locked_pointer_v1::Event::Locked => {
-                // todo: is this necessary?
                 state.events.push(HostEvent::PointerLocked);
                 state.pointer_locked = true;
             }

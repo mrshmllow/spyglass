@@ -140,6 +140,8 @@ pub enum GuestRequest {
         guest_local: Point<f64, Logical>,
         guest_size: Size<i32, Logical>,
     },
+    Fullscreen,
+    UnFullscreen,
 }
 
 pub struct App {
@@ -544,6 +546,7 @@ impl App {
         // if the redraw failed any requests will sit queued until the next successful redraw
         // without this?
         let _ = self.guest.display.flush_clients();
+        let _ = self.host.connection.flush();
 
         Ok(())
     }
