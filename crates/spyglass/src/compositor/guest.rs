@@ -12,7 +12,7 @@ use smithay::{
         compositor::get_role,
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
         pointer_warp::{PointerWarpHandler, PointerWarpManager},
-        shell::xdg::XDG_TOPLEVEL_ROLE,
+        shell::xdg::{XDG_TOPLEVEL_ROLE, decoration::XdgDecorationHandler},
     },
 };
 
@@ -56,8 +56,11 @@ use smithay::{
     },
 };
 use tracing::{debug, error, info, trace, warn};
-use wayland_protocols::xdg::shell::client::xdg_toplevel::State as HostToplevelState;
 use wayland_protocols::xdg::shell::server::xdg_toplevel;
+use wayland_protocols::xdg::{
+    decoration::zv1::server::zxdg_toplevel_decoration_v1,
+    shell::client::xdg_toplevel::State as HostToplevelState,
+};
 use xkbcommon::xkb::Keycode;
 
 use crate::compositor::{
@@ -845,6 +848,36 @@ impl XdgShellHandler for Guest {
         self.last_configured = None;
         self.requests.push(GuestRequest::UnFullscreen);
     }
+}
+
+impl XdgDecorationHandler for Guest {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        });
+
+        self.configure_top_level();
+    }
+
+    fn request_mode(
+        &mut self,
+        toplevel: ToplevelSurface,
+        _mode: wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode,
+    ) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        });
+
+        self.configure_top_level();
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        toplevel.with_pending_state(|state| {
+            state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
+        });
+    }
+
+    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {}
 }
 
 pub struct ServerClient {
