@@ -45,6 +45,16 @@
           pkgs.alsa-lib
 
           pkgs.xwayland-satellite
+
+          pkgs.flatpak
+          pkgs.flatpak-builder
+          (pkgs.python3.withPackages (ps: [
+            ps.aiohttp
+            ps.tomlkit
+            ps.pyyaml
+          ]))
+
+          pkgs.just
         ];
 
         env.SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;

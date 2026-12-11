@@ -1,0 +1,46 @@
+set unstable
+
+set script-interpreter := ["/usr/bin/env", "nix", "shell", "nixpkgs#bash", "nixpkgs#uv", "nixpkgs#python3", "nixpkgs#git", "--command", "bash"]
+
+# rofile fuse was causing problems for me personally
+[group('flatpak')]
+[working-directory('package')]
+flatpak-build-x86: flatpak-add-remote flatpak-refresh-cargo
+    flatpak-builder \
+        --force-clean \
+        --user \
+        --install-deps-from=flathub \
+        --repo=repo \
+        --install builddir \
+        --disable-rofiles-fuse \
+        --arch=x86_64 \
+        org.prismlauncher.PrismLauncher.Extension.spyglass.yml
+
+# rofile fuse was causing problems for me personally
+[group('flatpak')]
+[working-directory('package')]
+flatpak-build-aarch: flatpak-add-remote flatpak-refresh-cargo
+    flatpak-builder \
+        --force-clean \
+        --user \
+        --install-deps-from=flathub \
+        --repo=repo \
+        --install builddir \
+        --disable-rofiles-fuse \
+        --arch=aarch64 \
+        org.prismlauncher.PrismLauncher.Extension.spyglass.yml
+
+[cache(inputs="Cargo.lock", outputs="package/cargo-sources.json")]
+[group('flatpak')]
+[script]
+flatpak-refresh-cargo:
+    uv run \
+        https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py \
+        Cargo.lock -o package/cargo-sources.json
+
+[group('flatpak')]
+flatpak-add-remote:
+    flatpak remote-add \
+        --if-not-exists \
+        --user \
+        flathub https://dl.flathub.org/repo/flathub.flatpakrepo

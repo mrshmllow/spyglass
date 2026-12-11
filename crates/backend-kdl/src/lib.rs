@@ -1,6 +1,3 @@
-#![feature(default_field_values)]
-#![feature(try_blocks)]
-
 use crate::config::Config;
 use exports::spyglass::config::plugin::Guest;
 use std::cell::RefCell;
@@ -105,19 +102,16 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         let config_path = get_config_path();
         let name = config_path.to_string_lossy();
 
-        let kdl_config = try {
-            if config_path.exists() {
-                let string = fs::read_to_string(&config_path)
-                    .into_diagnostic()
-                    .wrap_err("could not read config.kdl")
-                    .map_err(|err| to_wit_tree(err.as_ref(), None))?;
+        let kdl_config = if config_path.exists() {
+            let string = fs::read_to_string(&config_path)
+                .into_diagnostic()
+                .wrap_err("could not read config.kdl")
+                .map_err(|err| to_wit_tree(err.as_ref(), None))?;
 
-                knus::parse(&name, &string)
-                    .map_err(|err| to_wit_tree(&err, Some((&name, &string))))?
-            } else {
-                write_default_kdl().map_err(|err| to_wit_tree(err.as_ref(), None))?
-            }
-        }?;
+            knus::parse(&name, &string).map_err(|err| to_wit_tree(&err, Some((&name, &string))))?
+        } else {
+            write_default_kdl().map_err(|err| to_wit_tree(err.as_ref(), None))?
+        };
 
         let debug_enabled = kdl_config.debug;
 
