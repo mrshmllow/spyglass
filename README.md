@@ -10,6 +10,7 @@ little experimental minecraft compositor for speedrunning. currently, the plan i
 - [x] Resizing
 - [x] Image Overays
 - [x] Direct Scanout
+- [x] Custom Cursors
 - [x] Tearing
 - [ ] WebP / GIF animated images
 - [x] Actions
