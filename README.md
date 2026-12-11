@@ -4,12 +4,19 @@
 little experimental minecraft compositor for speedrunning. currently, the plan is that you will be able to write the configuration in any language via wasm components, but we will vendor 2 builin config backends (KDL and Lua)
 
 - [x] Remaps
+- [x] Actions
 - [x] Mirrors
+    - [ ] Colour Keying
 - [x] Resizing
-- [x] Images
+- [x] Image Overays
+- [x] Direct Scanout
+- [x] Tearing
 - [ ] WebP / GIF animated images
 - [x] Actions
-- [ ] Ninjabrainbot
+- [ ] Lua API
+- [ ] XWayland support
+- [ ] Ninjabrainbot (Multiple top level guests)
+- [ ] Dcoumentation
 
 Right now, the KDL config looks something like this:
 
