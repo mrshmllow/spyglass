@@ -50,6 +50,7 @@
           rustToolchain = inputs'.fenix.packages.combine [
             inputs'.fenix.packages.complete.toolchain
             inputs'.fenix.packages.targets.wasm32-wasip2.latest.rust-std
+            inputs'.fenix.packages.targets.aarch64-unknown-linux-gnu.latest.rust-std
           ];
 
           src = craneLib.cleanCargoSource ./.;
