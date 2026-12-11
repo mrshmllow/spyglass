@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use image::RgbaImage;
 use rgb::Rgb;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::renderer::ImportDma;
@@ -1422,6 +1423,13 @@ fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, Spyglas
         .min_by_key(|x| (x.size.saturating_mul(120).abs_diff(target), Reverse(x.size)))
         .ok_or_else(|| SpyglassError::NoCursorIconError(config.clone()))?;
 
+    let pixels = RgbaImage::from_raw(
+        cursor_image.width,
+        cursor_image.height,
+        cursor_image.pixels_rgba,
+    )
+    .ok_or(SpyglassError::XCursorRgbaImageLoadError)?;
+
     Ok(CursorImage {
         size: Size::new(
             cursor_image.width.cast_signed(),
@@ -1430,6 +1438,6 @@ fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, Spyglas
         hotspot: Point::new(cursor_image.xhot, cursor_image.yhot),
         base_size,
         loaded_size: cursor_image.size,
-        pixels: cursor_image.pixels_rgba,
+        pixels,
     })
 }

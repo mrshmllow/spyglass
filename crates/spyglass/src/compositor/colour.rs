@@ -1,38 +1,43 @@
-/// Premultiplies a raw RGBA8 buffer in place, rounding each component
-pub fn premultiply_rgba8(buffer: &mut [u8]) {
-    let (pixels, ..) = buffer.as_chunks_mut::<4>();
+use fast_image_resize::{MulDiv, PixelType, images::Image};
+use image::RgbaImage;
 
-    for px in pixels {
-        let a = u16::from(px[3]);
+use crate::error::SpyglassError;
 
-        for c in &mut px[..3] {
-            *c = u8::try_from((u16::from(*c) * a + 127) / 255)
-                .expect("premultiplied component is at most u8::MAX");
-        }
-    }
+pub fn premultiply_alpha(mul_div: &MulDiv, img: &mut RgbaImage) -> Result<(), SpyglassError> {
+    let (w, h) = img.dimensions();
+
+    let mut view = Image::from_slice_u8(w, h, img, PixelType::U8x4)?;
+    mul_div.multiply_alpha_inplace(&mut view)?;
+
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::premultiply_rgba8;
+    use fast_image_resize::MulDiv;
+    use image::RgbaImage;
+
+    use super::premultiply_alpha;
 
     #[test]
     fn premultiplies_rgb_by_alpha_in_place() {
-        let mut buffer = [255, 128, 0, 255, 255, 128, 0, 128];
-        premultiply_rgba8(&mut buffer);
+        let mul_div = MulDiv::default();
+        let mut img = RgbaImage::from_raw(2, 1, vec![255, 128, 0, 255, 255, 128, 0, 128]).unwrap();
+        premultiply_alpha(&mul_div, &mut img).unwrap();
 
         // fully opaque pixel is unchanged
-        assert_eq!(&buffer[..4], &[255, 128, 0, 255]);
+        assert_eq!(&img.as_raw()[..4], &[255, 128, 0, 255]);
 
         // half alpha: (255*128+127)/255 = 128, (128*128+127)/255 = 64, 0 stays 0
-        assert_eq!(&buffer[4..], &[128, 64, 0, 128]);
+        assert_eq!(&img.as_raw()[4..], &[128, 64, 0, 128]);
     }
 
     #[test]
     fn transparent_pixels_become_black() {
-        let mut buffer = [255, 255, 255, 0];
-        premultiply_rgba8(&mut buffer);
+        let mul_div = MulDiv::default();
+        let mut img = RgbaImage::from_raw(1, 1, vec![255, 255, 255, 0]).unwrap();
+        premultiply_alpha(&mul_div, &mut img).unwrap();
 
-        assert_eq!(buffer, [0, 0, 0, 0]);
+        assert_eq!(img.as_raw(), &[0, 0, 0, 0]);
     }
 }

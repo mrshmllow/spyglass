@@ -1,5 +1,9 @@
 use std::{
-    collections::HashMap, ffi::OsString, os::unix::net::UnixStream, path::PathBuf, sync::Arc,
+    collections::HashMap,
+    ffi::OsString,
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    sync::{Arc, mpsc},
     time::Duration,
 };
 
@@ -32,6 +36,7 @@ use crate::{
     },
     config::{ConfigEngine, spyglass::config::types::Disposition},
     error::SpyglassError,
+    image_thread::{ImageLoaderMsg, LoadImagesRequest},
     xkb_state::{Modifiers, PlainBinding},
 };
 
@@ -160,6 +165,8 @@ pub struct App {
 
     /// remaps resolved by held keys
     pub(crate) remap_holds: HashMap<u32, RemapHold>,
+
+    pub(crate) image_loader_sender: mpsc::Sender<ImageLoaderMsg>,
 }
 
 impl App {
@@ -235,7 +242,7 @@ impl App {
     }
 
     /// Presents a new host frame if it is needed
-    fn redraw(&mut self) -> Result<(), SpyglassError> {
+    pub(crate) fn redraw(&mut self) -> Result<(), SpyglassError> {
         if self.guest.take_dirty() {
             self.host.dirty = true;
         }
@@ -429,6 +436,11 @@ impl App {
                     self.sync_resolution()?;
                     self.sync_background()?;
                     self.sync_cursor_shape()?;
+                    self.image_loader_sender.send(ImageLoaderMsg::Cmd(
+                        LoadImagesRequest::SetImages(
+                            self.config.images.iter().map(|x| x.path.clone()).collect(),
+                        ),
+                    ))?;
 
                     if should_consume {
                         continue;
@@ -478,6 +490,11 @@ impl App {
                     self.sync_resolution()?;
                     self.sync_background()?;
                     self.sync_cursor_shape()?;
+                    self.image_loader_sender.send(ImageLoaderMsg::Cmd(
+                        LoadImagesRequest::SetImages(
+                            self.config.images.iter().map(|x| x.path.clone()).collect(),
+                        ),
+                    ))?;
 
                     if should_consume {
                         continue;

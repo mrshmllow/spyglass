@@ -3,7 +3,11 @@ use std::path::PathBuf;
 use miette::Diagnostic;
 use thiserror::Error;
 
-use crate::{config::spyglass::config::types::CursorConfig, xkb_state::Binding};
+use crate::{
+    config::spyglass::config::types::CursorConfig,
+    image_thread::{ImageLoaderMsg, LoadImageResult},
+    xkb_state::Binding,
+};
 
 #[derive(Error, Diagnostic, Debug)]
 pub enum SpyglassError {
@@ -125,6 +129,34 @@ pub enum SpyglassError {
     #[error("could not parse xcusor theme with config {0:?}")]
     #[diagnostic()]
     FailXcursorParseError(CursorConfig),
+
+    #[error("{0:?} had unsupported format")]
+    #[diagnostic()]
+    UnsupportedImageFormatError(PathBuf),
+
+    #[error("failed to load xcursor rgba pixels into an image")]
+    #[diagnostic()]
+    XCursorRgbaImageLoadError,
+
+    #[error(transparent)]
+    #[diagnostic()]
+    ImageBufferError(#[from] fast_image_resize::ImageBufferError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    ImageResizeError(#[from] fast_image_resize::ImageError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    ImageLoadRequestError(#[from] std::sync::mpsc::SendError<ImageLoaderMsg>),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    ImageLoadResultError(#[from] std::sync::mpsc::SendError<LoadImageResult>),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    NotifyError(#[from] notify::Error),
 }
 
 // calloop's `insert_source` returns an `InsertError<S>` for any source `S`, which we can convert

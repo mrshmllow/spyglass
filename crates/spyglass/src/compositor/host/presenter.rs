@@ -1,13 +1,9 @@
-use std::time::{Duration, Instant, SystemTime};
-use std::{
-    collections::HashMap,
-    ffi::c_void,
-    fs,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::time::{Duration, Instant};
+use std::{collections::HashMap, ffi::c_void, path::PathBuf, sync::Arc};
 
+use fast_image_resize::MulDiv;
 use glow::{HasContext, NativeTexture};
+use image::RgbaImage;
 use imgui::{Condition, Key, MouseButton, StyleVar, TextureId, Textures, WindowFlags};
 use rgb::Rgb;
 use smithay::backend::allocator::Fourcc;
@@ -21,16 +17,20 @@ use smithay::backend::renderer::glow::{GlowFrame, GlowRenderer};
 use smithay::backend::renderer::{Bind, Color32F, Frame, ImportMem, Renderer, Texture};
 use smithay::egl_platform;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform};
-use tracing::warn;
+use tracing::{trace, warn};
 use wayland_client::QueueHandle;
 use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
 use wayland_egl::WlEglSurface;
 
+use crate::compositor::APP_ID;
 use crate::compositor::app::{Image, Mirror};
+use crate::compositor::colour::premultiply_alpha;
 use crate::compositor::fit::Fit;
-use crate::compositor::{APP_ID, colour::premultiply_rgba8};
 use crate::config::spyglass::config::types::Element;
 use crate::error::SpyglassError;
+use crate::image_thread::LoadImageResult;
+
+const STATUS_TEXT_PADDING: f32 = 20.0;
 
 const STATUS_WINDOW_FLAGS: WindowFlags = WindowFlags::from_bits(
     WindowFlags::NO_DECORATION.bits()
@@ -61,13 +61,12 @@ pub struct ImguiInputState {
     pub scroll: (f32, f32),
 }
 
+#[derive(Default)]
 struct CachedImage {
-    /// modification time of the file the texture was read from
-    ///
-    /// `None` means the file could not be loaded at this point.
-    mtime: Option<SystemTime>,
+    /// when a newer generation comes, we should forget the old texture
+    generation: u64,
 
-    /// `None` if loading failed.
+    /// `None` if loading failed or has not produced a texture yet.
     texture: Option<(Size<u32, Logical>, GlesTexture)>,
 }
 
@@ -76,7 +75,7 @@ pub struct CursorImage {
     pub hotspot: Point<u32, Logical>,
     pub base_size: u32,
     pub loaded_size: u32,
-    pub pixels: Vec<u8>,
+    pub pixels: RgbaImage,
 }
 
 struct CursorTexture {
@@ -101,6 +100,9 @@ pub struct HostPresenter {
     last_frame: Instant,
 
     image_textures: HashMap<PathBuf, CachedImage>,
+
+    /// number of images the loader has queued for decoding
+    pending: usize,
 
     pub(crate) state: ImguiInputState,
 
@@ -235,6 +237,7 @@ impl HostPresenter {
             imgui_texture_map,
             last_frame: Instant::now(),
             image_textures: HashMap::new(),
+            pending: 0,
             state: ImguiInputState::default(),
             icon_texture_id,
             icon_texture_size: icon_texture_size.to_f64(),
@@ -325,8 +328,6 @@ impl HostPresenter {
 
         let has_guest_texture = guest_texture.is_some();
 
-        Self::ensure_image_textures(&mut self.renderer, &mut self.image_textures, images);
-
         {
             let mut frame =
                 self.renderer
@@ -352,7 +353,7 @@ impl HostPresenter {
 
         drop(target);
 
-        if !imgui_data.is_empty() {
+        if !imgui_data.is_empty() || self.is_loading_images().is_some() {
             self.render_config_imgui(imgui_data, has_guest_texture)?;
         }
 
@@ -365,42 +366,8 @@ impl HostPresenter {
         Ok(())
     }
 
-    /// Ensures every configured image has an up-to-date imported GL texture.
-    ///
-    /// Textures are cached by file path and re-loaded only when the file's modification
-    /// time changes.
-    fn ensure_image_textures(
-        renderer: &mut GlowRenderer,
-        image_textures: &mut HashMap<PathBuf, CachedImage>,
-        images: &[Image],
-    ) {
-        for image in images {
-            let mtime = fs::metadata(&image.path)
-                .ok()
-                .and_then(|metadata| metadata.modified().ok());
-
-            if image_textures
-                .get(&image.path)
-                .is_some_and(|cached| cached.mtime == mtime)
-            {
-                continue;
-            }
-
-            let texture = if mtime.is_none() {
-                warn!(path = ?image.path, "image overlay file is missing");
-                None
-            } else {
-                match load_image(renderer, &image.path) {
-                    Ok(texture) => Some(texture),
-                    Err(error) => {
-                        warn!(path = ?image.path, ?error, "failed to load image overlay");
-                        None
-                    }
-                }
-            };
-
-            image_textures.insert(image.path.clone(), CachedImage { mtime, texture });
-        }
+    pub fn is_loading_images(&self) -> Option<usize> {
+        (self.pending > 0).then_some(self.pending)
     }
 
     #[expect(clippy::tuple_array_conversions, clippy::cast_possible_truncation)]
@@ -410,9 +377,26 @@ impl HostPresenter {
         has_guest_buffer: bool,
     ) -> Result<(), SpyglassError> {
         let [width, height] = self.imgui_context.io().display_size;
+        let images_loading = self.is_loading_images();
 
         let draw_data = {
             let ui = self.imgui_context.new_frame();
+
+            if let Some(count) = images_loading {
+                let _rounding = ui.push_style_var(StyleVar::WindowRounding(6.0));
+
+                ui.window("##image-status")
+                    .position(
+                        [STATUS_TEXT_PADDING, STATUS_TEXT_PADDING],
+                        Condition::Always,
+                    )
+                    .position_pivot([0.0, 0.0])
+                    .bg_alpha(0.6)
+                    .flags(STATUS_WINDOW_FLAGS)
+                    .build(|| {
+                        ui.text(format!("{APP_ID}: loading {count} images..."));
+                    });
+            }
 
             for window in windows {
                 ui.window(&window.title)
@@ -472,32 +456,55 @@ impl HostPresenter {
 
         Ok(())
     }
-}
 
-/// Loads an image from disk, premultiplies it in place and imports it into a GL texture.
-#[expect(clippy::cast_possible_wrap)]
-fn load_image(
-    renderer: &mut GlowRenderer,
-    path: &Path,
-) -> Result<(Size<u32, Logical>, GlesTexture), SpyglassError> {
-    let mut image = image::ImageReader::open(path)?
-        .decode()
-        .map_err(|error| SpyglassError::ImageError {
-            error,
-            path: path.to_path_buf(),
-        })?
-        .into_rgba8();
+    pub fn handle_image_load_event(
+        &mut self,
+        result: &LoadImageResult,
+    ) -> Result<(), SpyglassError> {
+        match result {
+            LoadImageResult::Loaded {
+                path,
+                generation,
+                buffer,
+            } => {
+                trace!(?path, ?generation, "recv image");
 
-    premultiply_rgba8(&mut image);
+                let image = self.image_textures.entry(path.clone()).or_default();
 
-    let (w, h) = image.dimensions();
+                // this event is for an older version of the image, discard
+                if *generation < image.generation {
+                    return Ok(());
+                }
 
-    let size = Size::new(w, h);
+                let (w, h) = buffer.dimensions();
 
-    let texture =
-        renderer.import_memory(&image, Fourcc::Abgr8888, (w as i32, h as i32).into(), false)?;
+                let texture = self.renderer.import_memory(
+                    buffer,
+                    Fourcc::Abgr8888,
+                    (w.cast_signed(), h.cast_signed()).into(),
+                    false,
+                )?;
 
-    Ok((size, texture))
+                image.generation = *generation;
+                image.texture = Some((Size::new(w, h), texture));
+            }
+            LoadImageResult::Failed { path, generation } => {
+                let image = self.image_textures.entry(path.clone()).or_default();
+
+                // this event is for an older version of the image, discard
+                if *generation < image.generation {
+                    return Ok(());
+                }
+
+                image.generation = *generation;
+            }
+            LoadImageResult::Progress { pending } => {
+                self.pending = *pending;
+            }
+        }
+
+        Ok(())
+    }
 }
 
 fn draw_guest_quad(
@@ -565,7 +572,7 @@ fn import_cursor_texture(
     renderer: &mut GlowRenderer,
     mut cursor: CursorImage,
 ) -> Result<CursorTexture, SpyglassError> {
-    premultiply_rgba8(&mut cursor.pixels);
+    premultiply_alpha(&MulDiv::default(), &mut cursor.pixels)?;
 
     let texture = renderer.import_memory(
         &cursor.pixels,

@@ -40,7 +40,7 @@ pub struct ConfigEngine {
     store: Store<ConfigEngineState>,
     engine: ResourceAny,
     bindings: Backend,
-    host_config_path: PathBuf,
+    pub host_config_path: PathBuf,
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
 
     // more specific sources match first, so "Shift-t" beats bare "t"

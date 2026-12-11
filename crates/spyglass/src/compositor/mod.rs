@@ -1,5 +1,5 @@
 pub mod app;
-mod colour;
+pub mod colour;
 mod fit;
 mod guest;
 mod host;
@@ -15,6 +15,7 @@ use wayland_client::{Connection, globals::registry_queue_init};
 use crate::compositor::{app::App, guest::Guest, host::Host};
 use crate::config::ConfigEngine;
 use crate::error::SpyglassError;
+use crate::image_thread::{ImageLoader, ImageLoaderMsg, LoadImagesRequest};
 
 pub const APP_ID: &str = "spyglass";
 
@@ -45,6 +46,11 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         return Err(SpyglassError::MissingCommand);
     };
 
+    let image_loader_sender = ImageLoader::create_loader_thread(&handle, &config.host_config_path)?;
+    image_loader_sender.send(ImageLoaderMsg::Cmd(LoadImagesRequest::SetImages(
+        config.images.iter().map(|x| x.path.clone()).collect(),
+    )))?;
+
     let mut app = App {
         host,
         guest,
@@ -53,6 +59,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         host_size: None,
         resolution_override: None,
         remap_holds: HashMap::new(),
+        image_loader_sender,
     };
 
     let socket_name = app.init(display, queue, &handle)?;
