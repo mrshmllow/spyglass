@@ -59,6 +59,7 @@ mutants = "0.0.4"
 xcursor = "0.3.12"
 fast_image_resize = { version = "6.2.0", features = ["image"] }
 notify = { version = "9.0.0", default-features = false }
+send_wrapper = "0.6.0"
 
 [lints]
 workspace = true

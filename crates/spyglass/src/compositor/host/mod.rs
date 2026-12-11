@@ -516,7 +516,7 @@ impl Host {
             self.pending_configure_commit = false;
         } else if previous_physical.is_none() {
             // paint the background so the surface has something to show
-            self.present(&[], &[], None, &[]);
+            self.present(&HashMap::new(), &HashMap::new(), None, &[]);
         } else {
             self.pending_configure_commit = true;
         }
@@ -718,8 +718,8 @@ impl Host {
 
     pub(crate) fn present(
         &mut self,
-        mirrors: &[Mirror],
-        images: &[Image],
+        mirrors: &HashMap<u32, Mirror>,
+        images: &HashMap<u32, Image>,
         guest_texture: Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) {

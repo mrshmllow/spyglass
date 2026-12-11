@@ -96,25 +96,121 @@ interface types {
 }
 
 interface host {
+    use types.{
+        binding,
+        mirror,
+        cursor-config,
+        rgb,
+        image,
+        mirror-dim,
+        binding-id,
+    };
+
+    type resolution = tuple<u32, u32>;
+    type remap-id = u32;
+    type mirror-id = u32;
+    type image-id = u32;
+    record remap-entry {
+        id: remap-id,
+        src: string,
+        dst: string,
+    }
+    record mirror-entry {
+        id: mirror-id,
+        mirror: mirror,
+    }
+    record mirror-patch {
+        id: mirror-id,
+        src: option<mirror-dim>,
+        dst: option<mirror-dim>,
+    }
+    record image-entry {
+        id: image-id,
+        image: image,
+    }
+    record image-patch {
+        id: image-id,
+        path: option<string>,
+        dst: option<mirror-dim>,
+    }
+    variant action-event {
+        added(binding),
+        removed(binding-id),
+        // this is an optional escape hatch for simple plugins
+        // if they don't want to keep action ids
+        replaced(list<binding>),
+    }
+    variant remap-event {
+        added(remap-entry),
+        removed(remap-id),
+        replaced(list<remap-entry>),
+    }
+    variant mirror-event {
+        added(mirror-entry),
+        updated(mirror-patch),
+        removed(mirror-id),
+        replaced(list<mirror-entry>),
+    }
+    variant image-event {
+        added(image-entry),
+        updated(image-patch),
+        removed(image-id),
+        replaced(list<image-entry>),
+    }
+    variant config-event {
+        // send None to set no resolution override which will reset to full host size
+        resolution(option<resolution>),
+        background(rgb),
+        cursor(cursor-config),
+        tearing(bool),
+        action(action-event),
+        remap(remap-event),
+        mirror(mirror-event),
+        image(image-event),
+    }
+
+    record emit-error {
+        /// Index into the `events` list passed to `emit`
+        index: u32,
+        kind: emit-error-kind,
+    }
+
+    variant emit-error-kind {
+        invalid-binding(string),
+        unexpected-wildcard(string),
+        invalid-path(string),
+        unknown-id(u32),
+        duplicate-id(u32),
+        invalid-resolution,
+    }
+
     log: func(msg: string);
+    emit: func(event: list<config-event>) -> result<_, list<emit-error>>;
 }
 
 interface plugin {
-    use types.{initial};
+    use types.{
+        initial,
+        diagnostic-tree,
+        diagnostic,
+        label,
+        severity,
+        binding,
+        binding-id,
+        disposition,
+        keystate,
+        mirror,
+        window,
+        cursor-config,
+        rgb,
+        image
+    };
 
-    use types.{diagnostic-tree};
-    use types.{diagnostic};
-    use types.{label};
-    use types.{severity};
-    use types.{binding};
-    use types.{binding-id};
-    use types.{disposition};
-    use types.{keystate};
-    use types.{mirror};
-    use types.{window};
-    use types.{cursor-config};
-    use types.{rgb};
-    use types.{image};
+    use host.{
+        resolution,
+        image-entry,
+        remap-entry
+    };
 
     resource engine {
         constructor() -> result<engine, diagnostic-tree>;
@@ -122,8 +218,8 @@ interface plugin {
         init: func() -> result<initial, diagnostic-tree>;
         tick: func() -> result<list<window>, diagnostic-tree>;
 
-        get-remap-table: func() -> result<list<tuple<string, string>>, diagnostic-tree>;
-        get-resolution: func() -> option<tuple<u32, u32>>;
+        get-remap-table: func() -> result<list<remap-entry>, diagnostic-tree>;
+        get-resolution: func() -> option<resolution>;
         get-actions: func() -> result<list<binding>, diagnostic-tree>;
         get-mirrors: func() -> result<list<mirror>, diagnostic-tree>;
         get-cursor: func() -> result<cursor-config, diagnostic-tree>;

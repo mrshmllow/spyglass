@@ -65,6 +65,35 @@ impl XkbState {
         }
     }
 
+    pub const fn has_keymap(&self) -> bool {
+        self.keymap.is_some() && self.state.is_some()
+    }
+
+    /// Validate a binding string's syntax and key name without requiring a loaded keymap.
+    /// Returns `Ok(is_wildcard)` on success.
+    pub fn validate_binding_syntax(s: &str) -> Result<bool, SpyglassError> {
+        let (_, (wildcard, _modifiers, key)) =
+            all_consuming(binding_spec)
+                .parse(s)
+                .map_err(|_| SpyglassError::BindingParseError {
+                    error: format!("unknown binding {s:?}"),
+                    string: s.to_string(),
+                })?;
+
+        if let KeySpec::Named(name) = key {
+            let keysym =
+                xkb::keysym_from_name(&name.replace('-', "_"), xkb::KEYSYM_CASE_INSENSITIVE);
+            if keysym.raw() == smithay::reexports::x11rb::NO_SYMBOL {
+                return Err(SpyglassError::BindingParseError {
+                    error: format!("unknown key {name:?}"),
+                    string: s.to_string(),
+                });
+            }
+        }
+
+        Ok(wildcard)
+    }
+
     pub fn set_keymap(&mut self, fd: std::os::fd::OwnedFd, size: u32) -> String {
         let keymap = unsafe {
             xkb::Keymap::new_from_fd(

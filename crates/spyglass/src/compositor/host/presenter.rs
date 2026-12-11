@@ -314,8 +314,8 @@ impl HostPresenter {
         qh: &QueueHandle<super::Host>,
         request_frame: bool,
         host_size: (Size<i32, Physical>, Size<i32, Logical>),
-        mirrors: &[Mirror],
-        images: &[Image],
+        mirrors: &HashMap<u32, Mirror>,
+        images: &HashMap<u32, Image>,
         bg_colour: Rgb<u8>,
         guest_texture: Option<GlesTexture>,
         imgui_data: &[crate::config::spyglass::config::types::Window],
@@ -541,9 +541,9 @@ fn draw_guest_quad(
 fn draw_mirror_quads(
     frame: &mut GlowFrame,
     guest_texture: &GlesTexture,
-    mirrors: &[Mirror],
+    mirrors: &HashMap<u32, Mirror>,
 ) -> Result<(), SpyglassError> {
-    for (src, dst) in mirrors {
+    for (src, dst) in mirrors.values() {
         let src_f = Rectangle::<f64, Buffer>::new(
             (f64::from(src.loc.x), f64::from(src.loc.y)).into(),
             (f64::from(src.size.w), f64::from(src.size.h)).into(),
@@ -634,10 +634,10 @@ fn draw_cursor_quad(
 
 fn draw_image_quads(
     frame: &mut GlowFrame,
-    images: &[Image],
+    images: &HashMap<u32, Image>,
     image_textures: &HashMap<PathBuf, CachedImage>,
 ) -> Result<(), SpyglassError> {
-    for image in images {
+    for image in images.values() {
         let Some(cached) = image_textures.get(&image.path) else {
             continue;
         };

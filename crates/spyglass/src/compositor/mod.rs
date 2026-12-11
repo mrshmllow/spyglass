@@ -48,7 +48,11 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
 
     let image_loader_sender = ImageLoader::create_loader_thread(&handle, &config.host_config_path)?;
     image_loader_sender.send(ImageLoaderMsg::Cmd(LoadImagesRequest::SetImages(
-        config.images.iter().map(|x| x.path.clone()).collect(),
+        config
+            .get_images()
+            .values()
+            .map(|x| x.path.clone())
+            .collect(),
     )))?;
 
     let mut app = App {

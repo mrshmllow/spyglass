@@ -258,8 +258,8 @@ impl App {
             .surface_texture(&mut self.host.presenter.renderer)?;
 
         self.host.present(
-            &self.config.mirrors,
-            &self.config.images,
+            self.config.get_mirrors(),
+            self.config.get_images(),
             guest_texture,
             &imgui_data,
         );
@@ -268,10 +268,10 @@ impl App {
     }
 
     /// Re-apply the configured resolution override to the guest if it changed.
-    fn sync_resolution(&mut self) -> Result<(), SpyglassError> {
-        let resolution_override = self.config.get_resolution()?;
+    fn sync_resolution(&mut self) {
+        let resolution_override = self.config.get_resolution();
         if resolution_override == self.resolution_override {
-            return Ok(());
+            return;
         }
 
         self.resolution_override = resolution_override;
@@ -290,22 +290,18 @@ impl App {
             }
             _ => {}
         }
-
-        Ok(())
     }
 
     /// Re-apply the configured cursor shape
     fn sync_cursor_shape(&mut self) -> Result<(), SpyglassError> {
-        self.host.set_cursor_config(self.config.get_cursor()?)?;
+        self.host.set_cursor_config(self.config.get_cursor())?;
 
         Ok(())
     }
 
     /// Re-apply the configured cursor shape
-    fn sync_background(&mut self) -> Result<(), SpyglassError> {
-        self.host.set_bg(self.config.get_background()?);
-
-        Ok(())
+    fn sync_background(&mut self) {
+        self.host.set_bg(self.config.get_background());
     }
 
     /// Send a remapped key to the guest.
@@ -397,7 +393,7 @@ impl App {
                 // a scale in the reconfigure change can affect the cursor size selection
                 self.sync_cursor_shape()?;
 
-                let resolution_override = self.config.get_resolution()?;
+                let resolution_override = self.config.get_resolution();
                 self.resolution_override = resolution_override;
 
                 if let Some(size) = resolution_override {
@@ -433,12 +429,16 @@ impl App {
                         Disposition::Consume
                     );
 
-                    self.sync_resolution()?;
-                    self.sync_background()?;
+                    self.sync_resolution();
+                    self.sync_background();
                     self.sync_cursor_shape()?;
                     self.image_loader_sender.send(ImageLoaderMsg::Cmd(
                         LoadImagesRequest::SetImages(
-                            self.config.images.iter().map(|x| x.path.clone()).collect(),
+                            self.config
+                                .get_images()
+                                .values()
+                                .map(|x| x.path.clone())
+                                .collect(),
                         ),
                     ))?;
 
@@ -487,12 +487,16 @@ impl App {
                         Disposition::Consume
                     );
 
-                    self.sync_resolution()?;
-                    self.sync_background()?;
+                    self.sync_resolution();
+                    self.sync_background();
                     self.sync_cursor_shape()?;
                     self.image_loader_sender.send(ImageLoaderMsg::Cmd(
                         LoadImagesRequest::SetImages(
-                            self.config.images.iter().map(|x| x.path.clone()).collect(),
+                            self.config
+                                .get_images()
+                                .values()
+                                .map(|x| x.path.clone())
+                                .collect(),
                         ),
                     ))?;
 
@@ -558,8 +562,7 @@ impl App {
                     self.ui_active = false;
                 }
                 HostEvent::KeyboardKeymap(_) => {
-                    self.config.refresh_waited_actions()?;
-                    self.config.refresh_remap_table()?;
+                    self.config.rebuild_bindings()?;
                 }
                 _ => {}
             }
