@@ -353,7 +353,7 @@ impl HostPresenter {
 
         drop(target);
 
-        if !imgui_data.is_empty() || self.is_loading_images().is_some() {
+        if !imgui_data.is_empty() || self.is_loading_images().is_some() || !has_guest_texture {
             self.render_config_imgui(imgui_data, has_guest_texture)?;
         }
 
@@ -374,7 +374,7 @@ impl HostPresenter {
     fn render_config_imgui(
         &mut self,
         windows: &[crate::config::spyglass::config::types::Window],
-        has_guest_buffer: bool,
+        has_guest_texture: bool,
     ) -> Result<(), SpyglassError> {
         let [width, height] = self.imgui_context.io().display_size;
         let images_loading = self.is_loading_images();
@@ -413,7 +413,7 @@ impl HostPresenter {
                     });
             }
 
-            if !has_guest_buffer {
+            if !has_guest_texture {
                 let _style_vars = [
                     ui.push_style_var(StyleVar::WindowRounding(6.0)),
                     // roomier padding around the status content
