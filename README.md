@@ -9,6 +9,7 @@ little experimental minecraft compositor for speedrunning. currently, the plan i
 - [x] Remaps
 - [x] Actions
 - [x] Mirrors
+    - [ ] Shaders
     - [ ] Colour Keying
 - [x] Resizing
 - [x] Image Overays
