@@ -803,7 +803,7 @@ impl ConfigEngine {
         Ok(())
     }
 
-    #[instrument(skip(self), ret)]
+    #[instrument(skip(self), ret(level = "TRACE"))]
     pub fn lookup_remap(&self, event: &PlainBinding) -> Option<&PlainBinding> {
         info!(remaps = ?&self.store.data().current.current_remaps);
 
