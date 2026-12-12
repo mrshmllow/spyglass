@@ -61,7 +61,6 @@ use smithay::{
     },
 };
 use tracing::{debug, error, info, trace, warn};
-use wayland_protocols::xdg::shell::server::xdg_toplevel;
 use wayland_protocols::xdg::{
     decoration::zv1::server::zxdg_toplevel_decoration_v1,
     shell::client::xdg_toplevel::State as HostToplevelState,
@@ -72,15 +71,19 @@ use crate::compositor::{
     APP_ID,
     app::{GuestRequest, HostEvent},
     fit::{Fit, retag},
+    guest::window::{GuestRole, GuestWindow},
 };
 use crate::error::SpyglassError;
+
+mod window;
 
 const KEYCODE_OFFSET: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ConfiguredState {
-    size: Size<i32, Logical>,
+    size: Option<Size<i32, Logical>>,
     fullscreen: bool,
+    maximized: bool,
     activated: bool,
 }
 
@@ -126,9 +129,6 @@ pub struct Guest {
 
     pub buffer: Option<WlBuffer>,
 
-    surface: Option<WlSurface>,
-    top_level: Option<ToplevelSurface>,
-
     dirty: bool,
 
     is_pointer_over: bool,
@@ -137,7 +137,10 @@ pub struct Guest {
     fullscreen: bool,
     activated: bool,
 
-    last_configured: Option<ConfiguredState>,
+    /// Minecraft
+    main: Option<GuestWindow>,
+    /// z-ordered back to front
+    windows: Vec<GuestWindow>,
 }
 
 impl Guest {
@@ -221,8 +224,6 @@ impl Guest {
             seat_state,
             shm_state,
             buffer: None,
-            surface: None,
-            top_level: None,
             dmabuf_state,
             dmabuf_global,
             dirty: false,
@@ -237,7 +238,8 @@ impl Guest {
             pointer_warp_manager,
             fullscreen: false,
             activated: false,
-            last_configured: None,
+            windows: Vec::new(),
+            main: None,
         })
     }
 
@@ -285,7 +287,17 @@ impl Guest {
                 }
 
                 self.apply_mode();
-                self.configure_top_level();
+
+                let main_state = self.desired_state_for(GuestRole::Minecraft);
+                let overlay_state = self.desired_state_for(GuestRole::Overlay);
+
+                if let Some(ref mut main) = self.main {
+                    main.configure_top_level(main_state);
+                }
+
+                for window in &mut self.windows {
+                    window.configure_top_level(overlay_state);
+                }
             }
             HostEvent::Output(info) => {
                 if let Some(mode) = info.mode {
@@ -302,7 +314,13 @@ impl Guest {
                 self.apply_mode();
             }
             HostEvent::Close => {
-                self.send_xdg_close();
+                if let Some(ref main) = self.main {
+                    main.send_xdg_close();
+                }
+
+                for window in &self.windows {
+                    window.send_xdg_close();
+                }
             }
             HostEvent::KeyboardKey { key, state, time } => {
                 let keycode = Keycode::new(key + KEYCODE_OFFSET);
@@ -338,7 +356,7 @@ impl Guest {
                 }
             }
             HostEvent::PointerLocked => {
-                let Some(surface) = self.surface.clone() else {
+                let Some(surface) = self.main.as_ref().map(|w| w.surface().clone()) else {
                     return;
                 };
 
@@ -364,7 +382,7 @@ impl Guest {
             HostEvent::PointerEnter { pos, host_size } => {
                 self.is_pointer_over = true;
 
-                let Some(surface) = self.surface.clone() else {
+                let Some(surface) = self.main.as_ref().map(|w| w.surface().clone()) else {
                     return;
                 };
 
@@ -417,8 +435,10 @@ impl Guest {
 
                 self.pointer_handle.clone().motion(
                     self,
-                    self.surface
-                        .clone()
+                    self.main
+                        .as_ref()
+                        .map(GuestWindow::surface)
+                        .cloned()
                         .map(|x| (x, Point::<f64, Logical>::from((0.0, 0.0)))),
                     &MotionEvent {
                         location,
@@ -536,9 +556,11 @@ impl Guest {
                 let pointer_handle = self.pointer_handle.clone();
 
                 let focus = self
-                    .surface
-                    .clone()
-                    .map(|s| (s, Point::<f64, Logical>::new(0.0, 0.0)));
+                    .main
+                    .as_ref()
+                    .map(GuestWindow::surface)
+                    .cloned()
+                    .map(|x| (x, Point::<f64, Logical>::from((0.0, 0.0))));
 
                 pointer_handle.relative_motion(
                     self,
@@ -553,8 +575,8 @@ impl Guest {
             HostEvent::PointerUnlocked => {
                 self.pointer_locked = false;
 
-                if let Some(surface) = self.surface.clone() {
-                    self.deactivate_pointer_constraint(&surface);
+                if let Some(surface) = self.main.as_ref().map(GuestWindow::surface) {
+                    self.deactivate_pointer_constraint(surface);
                 }
             }
             HostEvent::KeyboardEnter { .. } => {}
@@ -573,7 +595,7 @@ impl Guest {
         &self,
         renderer: &mut GlowRenderer,
     ) -> Result<Option<GlesTexture>, SpyglassError> {
-        let Some(ref surface) = self.surface else {
+        let Some(surface) = self.main.as_ref().map(GuestWindow::surface) else {
             return Ok(None);
         };
 
@@ -589,66 +611,19 @@ impl Guest {
 
     pub(crate) fn send_frames(&self) {
         let time = u32::try_from(self.start.elapsed().as_millis()).unwrap_or(u32::MAX);
-        let Some(surface) = self.surface.as_ref() else {
-            return;
-        };
 
-        // drain frame callbacks
-        let callbacks = with_states(surface, |states| {
-            let mut cached = states.cached_state.get::<SurfaceAttributes>();
-            std::mem::take(&mut cached.current().frame_callbacks)
-        });
+        for window in self.main.iter().chain(self.windows.iter()) {
+            // drain frame callbacks
+            let callbacks = with_states(window.surface(), |states| {
+                let mut cached = states.cached_state.get::<SurfaceAttributes>();
+                std::mem::take(&mut cached.current().frame_callbacks)
+            });
 
-        for callback in callbacks {
-            // mark callback as completed
-            callback.done(time);
-        }
-    }
-
-    fn send_xdg_close(&self) {
-        let Some(ref top_level) = self.top_level else {
-            return;
-        };
-
-        top_level.send_close();
-    }
-
-    fn configure_top_level(&mut self) {
-        let Some(ref top_level) = self.top_level else {
-            return;
-        };
-
-        let current = ConfiguredState {
-            size: self.size,
-            fullscreen: self.fullscreen,
-            activated: self.activated,
-        };
-
-        // dont reconfigure over and over
-        if self.last_configured == Some(current) {
-            return;
-        }
-
-        top_level.with_pending_state(|state| {
-            state.size = Some(current.size);
-
-            if current.fullscreen {
-                state.states.set(xdg_toplevel::State::Fullscreen);
-                state.states.unset(xdg_toplevel::State::Maximized);
-            } else {
-                state.states.unset(xdg_toplevel::State::Fullscreen);
-                state.states.set(xdg_toplevel::State::Maximized);
+            for callback in callbacks {
+                // mark callback as completed
+                callback.done(time);
             }
-
-            if current.activated {
-                state.states.set(xdg_toplevel::State::Activated);
-            } else {
-                state.states.unset(xdg_toplevel::State::Activated);
-            }
-        });
-        top_level.send_configure();
-
-        self.last_configured = Some(current);
+        }
     }
 
     fn activate_pointer_constraint(&mut self, surface: &WlSurface) {
@@ -685,6 +660,38 @@ impl Guest {
                 constraint.deactivate();
             }
         });
+    }
+
+    // check if we own the root top level surface
+    fn has_window(&self, root: &WlSurface) -> bool {
+        self.main
+            .iter()
+            .chain(self.windows.iter())
+            .any(|x| x.is_surface(root))
+    }
+
+    fn find_window_mut(&mut self, root: &WlSurface) -> Option<&mut GuestWindow> {
+        self.main
+            .iter_mut()
+            .chain(self.windows.iter_mut())
+            .find(|x| x.is_surface(root))
+    }
+
+    const fn desired_state_for(&self, placement_role: GuestRole) -> ConfiguredState {
+        match placement_role {
+            GuestRole::Minecraft => ConfiguredState {
+                size: Some(self.size),
+                fullscreen: self.fullscreen,
+                maximized: !self.fullscreen,
+                activated: self.activated,
+            },
+            GuestRole::Overlay => ConfiguredState {
+                size: None,
+                fullscreen: false,
+                maximized: false,
+                activated: false,
+            },
+        }
     }
 }
 
@@ -780,25 +787,45 @@ impl CompositorHandler for Guest {
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
 
-        if get_role(surface) != Some(XDG_TOPLEVEL_ROLE) {
+        let mut root = surface.clone();
+        while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
+            root = parent;
+        }
+
+        if get_role(&root) != Some(XDG_TOPLEVEL_ROLE) {
             return;
         }
 
-        if self.surface.as_ref() != Some(surface) {
-            if let Some(prev) = self.surface.take() {
-                self.output.leave(&prev);
+        if &root == surface {
+            let main_state = self.desired_state_for(GuestRole::Minecraft);
+            let overlay_state = self.desired_state_for(GuestRole::Overlay);
+
+            if let Some(window) = self.find_window_mut(&root) {
+                window.sync_xdg_metadata();
+
+                if !window.initial_configure_sent() {
+                    let desired = match window.placement_role {
+                        GuestRole::Minecraft => main_state,
+                        GuestRole::Overlay => overlay_state,
+                    };
+                    window.configure_top_level(desired);
+                }
             }
-
-            self.output.enter(surface);
-            let serial = SERIAL_COUNTER.next_serial();
-
-            self.keyboard_handle
-                .clone()
-                .set_focus(self, Some(surface.clone()), serial);
-            self.surface = Some(surface.clone());
         }
 
-        self.dirty = true;
+        // give main aka minecraft keyboard focus if it's not focused on anything else
+        if self.main.as_ref().is_some_and(|w| w.is_surface(&root))
+            && self.keyboard_handle.current_focus().is_none()
+        {
+            let serial = SERIAL_COUNTER.next_serial();
+            self.keyboard_handle
+                .clone()
+                .set_focus(self, Some(root.clone()), serial);
+        }
+
+        if self.has_window(&root) {
+            self.dirty = true;
+        }
     }
 }
 
@@ -834,9 +861,13 @@ impl XdgShellHandler for Guest {
         info!(top_level = ?surface, ?is_xwayland, "new toplevel");
 
         self.output.enter(surface.wl_surface());
-        self.top_level = Some(surface);
-        self.last_configured = None;
-        self.configure_top_level();
+
+        if self.main.is_none() {
+            self.main = Some(GuestWindow::new(surface, GuestRole::Minecraft));
+        } else {
+            self.windows
+                .push(GuestWindow::new(surface, GuestRole::Overlay));
+        }
     }
 
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
@@ -863,32 +894,45 @@ impl XdgShellHandler for Guest {
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        self.output.leave(surface.wl_surface());
-        if self.surface.as_ref() == Some(surface.wl_surface()) {
-            self.surface = None;
+        let wl_surface = surface.wl_surface();
+        self.output.leave(wl_surface);
+
+        if self.keyboard_handle.current_focus().as_ref() == Some(wl_surface) {
+            let serial = SERIAL_COUNTER.next_serial();
+            self.keyboard_handle.clone().set_focus(self, None, serial);
         }
-        if self.top_level.as_ref() == Some(&surface) {
-            self.top_level = None;
+
+        if self.main.as_ref().is_some_and(|w| w.is_surface(wl_surface)) {
+            self.main = None;
         }
-        self.last_configured = None;
+
+        self.windows.retain(|w| !w.is_surface(wl_surface));
     }
 
     fn fullscreen_request(
         &mut self,
-        _surface: ToplevelSurface,
+        surface: ToplevelSurface,
         _output: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
     ) {
-        debug!("guest requested fullscreen");
-        // ensure the guest always gets a configure reply even if the host keeps the same state
-        self.last_configured = None;
-        self.requests.push(GuestRequest::Fullscreen);
+        if let Some(ref mut main) = self.main
+            && main.is_surface(surface.wl_surface())
+        {
+            debug!("guest requested fullscreen");
+            // ensure the guest always gets a configure reply even if the host keeps the same state
+            main.invalidate_configure();
+            self.requests.push(GuestRequest::Fullscreen);
+        }
     }
 
-    fn unfullscreen_request(&mut self, _surface: ToplevelSurface) {
-        debug!("guest requested unfullscreen");
-        // ensure the guest always gets a configure reply even if the host keeps the same state
-        self.last_configured = None;
-        self.requests.push(GuestRequest::UnFullscreen);
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        if let Some(ref mut main) = self.main
+            && main.is_surface(surface.wl_surface())
+        {
+            debug!("guest requested unfullscreen");
+            // ensure the guest always gets a configure reply even if the host keeps the same state
+            main.invalidate_configure();
+            self.requests.push(GuestRequest::UnFullscreen);
+        }
     }
 }
 
