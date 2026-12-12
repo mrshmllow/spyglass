@@ -826,8 +826,14 @@ impl XdgShellHandler for Guest {
         self.configure_top_level();
     }
 
-    fn new_popup(&mut self, _surface: PopupSurface, _positioner: PositionerState) {
-        // pass
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        surface.with_pending_state(|state| {
+            state.geometry = positioner.get_geometry();
+        });
+
+        if let Err(err) = surface.send_configure() {
+            warn!(?err, "failed to configure guest popup");
+        }
     }
 
     fn grab(&mut self, surface: PopupSurface, _seat: WlSeat, _serial: smithay::utils::Serial) {
