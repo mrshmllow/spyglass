@@ -12,7 +12,10 @@ use smithay::{
         compositor::get_role,
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
         pointer_warp::{PointerWarpHandler, PointerWarpManager},
-        shell::xdg::{XDG_TOPLEVEL_ROLE, decoration::XdgDecorationHandler},
+        shell::xdg::{
+            XDG_TOPLEVEL_ROLE,
+            decoration::{XdgDecorationHandler, XdgDecorationState},
+        },
     },
 };
 
@@ -114,6 +117,8 @@ pub struct Guest {
     relative_pointer_state: RelativePointerManagerState,
     #[expect(dead_code)]
     pointer_warp_manager: Option<PointerWarpManager>,
+    #[expect(dead_code)]
+    xdg_decoration_state: XdgDecorationState,
 
     pub buffer: Option<WlBuffer>,
 
@@ -197,7 +202,10 @@ impl Guest {
             None
         };
 
+        let xdg_decoration_state = XdgDecorationState::new::<Self>(display);
+
         Ok(Self {
+            xdg_decoration_state,
             display: display.clone(),
             requests: Vec::new(),
             output,
