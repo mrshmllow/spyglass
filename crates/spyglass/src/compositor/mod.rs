@@ -88,7 +88,6 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         .args(rest)
         .stdin(Stdio::inherit())
         .env_remove("WAYLAND_DISPLAY")
-        // .env("WAYLAND_DISPLAY", socket_name)
         .env("DISPLAY", display_name)
         .spawn()?;
 
