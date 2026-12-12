@@ -2,13 +2,14 @@ set unstable
 
 set script-interpreter := ["/usr/bin/env", "nix", "shell", "nixpkgs#bash", "nixpkgs#uv", "nixpkgs#python3", "nixpkgs#git", "--command", "bash"]
 alias kdl := cargo-kdl
+alias docs := docs-serve
 
 default: flatpak-build-x86
 
-# rofile fuse was causing problems for me personally
 [group('flatpak')]
 [working-directory('package')]
 flatpak-build-x86: flatpak-add-remote flatpak-refresh-cargo
+    # rofile fuse was causing problems for me personally
     flatpak-builder \
         --force-clean \
         --user \
@@ -19,10 +20,10 @@ flatpak-build-x86: flatpak-add-remote flatpak-refresh-cargo
         --arch=x86_64 \
         org.prismlauncher.PrismLauncher.Extension.spyglass.yml
 
-# rofile fuse was causing problems for me personally
 [group('flatpak')]
 [working-directory('package')]
 flatpak-build-aarch: flatpak-add-remote flatpak-refresh-cargo
+    # rofile fuse was causing problems for me personally
     flatpak-builder \
         --force-clean \
         --user \
@@ -55,3 +56,11 @@ spyglass: cargo-kdl
 [group('cargo')]
 cargo-kdl:
     cargo build --release --package backend-kdl --target wasm32-wasip2
+
+[group('docs')]
+docs-serve:
+    zensical serve
+
+[group('docs')]
+docs-build:
+    zensical build
