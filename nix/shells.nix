@@ -43,6 +43,8 @@
           pkgs.libgbm
           pkgs.libdisplay-info
           pkgs.alsa-lib
+
+          pkgs.xwayland-satellite
         ];
 
         env.SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;

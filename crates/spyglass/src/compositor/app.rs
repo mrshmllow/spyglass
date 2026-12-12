@@ -219,9 +219,11 @@ impl App {
             let pid = socket_peercred(&client)
                 .ok()
                 .map(|cred| cred.pid.as_raw_pid());
+
             let data = Arc::new(ServerClient {
                 pid,
                 compositor_state: CompositorClientState::default(),
+                is_xwayland: false,
             });
 
             if let Err(err) = state.guest.display.insert_client(client, data) {

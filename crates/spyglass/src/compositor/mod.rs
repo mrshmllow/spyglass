@@ -4,6 +4,7 @@ mod fit;
 mod guest;
 mod host;
 mod pointer;
+mod satellite;
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
@@ -14,6 +15,7 @@ use tracing::info;
 use wayland_client::{Connection, globals::registry_queue_init};
 
 use crate::compositor::pointer::RelativeMotionScaler;
+use crate::compositor::satellite::Satellite;
 use crate::compositor::{app::App, guest::Guest, host::Host};
 use crate::config::ConfigEngine;
 use crate::error::SpyglassError;
@@ -32,8 +34,8 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
     let qh = queue.handle();
 
     let display: Display<Guest> = Display::new()?;
-
     let initial = config.init()?;
+    let xwayland_satellite = initial.xwayland_satellite.clone();
 
     let mut host = Host::new(&globals, &qh, conn, initial, config.xkb_state.clone())?;
     let guest = Guest::new(
@@ -42,6 +44,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         host.main_device(),
         host.pointer_warp.is_some(),
     )?;
+
     host.show();
 
     let Some((first, rest)) = arguments.split_first() else {
@@ -56,6 +59,9 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
             .map(|x| x.path.clone())
             .collect(),
     )))?;
+
+    let satellite = Satellite::spawn(xwayland_satellite, &mut display.handle())
+        .map_err(SpyglassError::XWaylandSatelliteError)?;
 
     let mut app = App {
         host,
@@ -78,6 +84,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         .args(rest)
         .stdin(Stdio::inherit())
         .env("WAYLAND_DISPLAY", socket_name)
+        .env("DISPLAY", satellite.display_name())
         .spawn()?;
 
     let (ping, ping_source) = calloop::ping::make_ping()?;
@@ -91,6 +98,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
     });
 
     event_loop.run(None, &mut app, app::App::after_dispatch)?;
+    drop(satellite);
 
     Ok(())
 }

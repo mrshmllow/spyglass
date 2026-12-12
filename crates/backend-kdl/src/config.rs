@@ -171,6 +171,7 @@ struct CompiledConfig {
     arenas: EntityArenas,
     profiles: Vec<CompiledProfile>,
     tearing: bool,
+    xwayland_satellite: Option<String>,
 }
 
 impl CompiledConfig {
@@ -197,6 +198,7 @@ impl CompiledConfig {
             arenas,
             profiles,
             tearing: kdl_config.tearing,
+            xwayland_satellite: kdl_config.xwayland_satellite,
         };
         let initial_state = RuntimeState {
             profile: default_profile,
@@ -489,6 +491,7 @@ impl Config {
             tearing: self.get_tearing(),
             cursor: self.get_cursor_config(),
             background: to_wit_rgb(bg),
+            xwayland_satellite: self.compiled.xwayland_satellite.clone(),
         })
     }
 

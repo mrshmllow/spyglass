@@ -157,6 +157,21 @@ pub enum SpyglassError {
     #[error(transparent)]
     #[diagnostic()]
     NotifyError(#[from] notify::Error),
+
+    #[error("failed to run xwayland-satellite")]
+    #[diagnostic()]
+    XWaylandSatelliteError(#[from] XWaylandError),
+}
+
+#[derive(Error, Diagnostic, Debug)]
+pub enum XWaylandError {
+    #[error(transparent)]
+    #[diagnostic()]
+    IoError(#[from] std::io::Error),
+
+    #[error("no free X11 display found after 50 attempts")]
+    #[diagnostic()]
+    X11NoDisplayError,
 }
 
 // calloop's `insert_source` returns an `InsertError<S>` for any source `S`, which we can convert

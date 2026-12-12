@@ -8,6 +8,7 @@ use smithay::{
         utils::{import_surface_tree, on_commit_buffer_handler, with_renderer_surface_state},
     },
     input::pointer::RelativeMotionEvent,
+    reexports::wayland_server::Resource,
     wayland::{
         compositor::get_role,
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
@@ -241,10 +242,15 @@ impl Guest {
     }
 
     fn apply_mode(&self) {
-        let mode = self.output_mode.unwrap_or_else(|| Mode {
+        let base = self.output_mode.unwrap_or_else(|| Mode {
             size: Size::<i32, Physical>::from((self.size.w, self.size.h)),
             refresh: self.refresh,
         });
+
+        let mode = Mode {
+            size: Size::from((base.size.w.max(self.size.w), base.size.h.max(self.size.h))),
+            refresh: base.refresh,
+        };
 
         self.output
             .change_current_state(Some(mode), None, None, None);
@@ -278,9 +284,7 @@ impl Guest {
                     self.activated = states.contains(&HostToplevelState::Activated);
                 }
 
-                if self.output_mode.is_none() {
-                    self.apply_mode();
-                }
+                self.apply_mode();
                 self.configure_top_level();
             }
             HostEvent::Output(info) => {
@@ -779,6 +783,7 @@ impl CompositorHandler for Guest {
         if get_role(surface) != Some(XDG_TOPLEVEL_ROLE) {
             return;
         }
+
         if self.surface.as_ref() != Some(surface) {
             if let Some(prev) = self.surface.take() {
                 self.output.leave(&prev);
@@ -819,7 +824,15 @@ impl XdgShellHandler for Guest {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        info!(top_level = ?surface, "new toplevel");
+        let is_xwayland = self
+            .display
+            .get_client(surface.wl_surface().id())
+            .ok()
+            .and_then(|c| c.get_data::<ServerClient>().map(|d| d.is_xwayland))
+            .unwrap_or(false);
+
+        info!(top_level = ?surface, ?is_xwayland, "new toplevel");
+
         self.output.enter(surface.wl_surface());
         self.top_level = Some(surface);
         self.last_configured = None;
@@ -854,7 +867,9 @@ impl XdgShellHandler for Guest {
         if self.surface.as_ref() == Some(surface.wl_surface()) {
             self.surface = None;
         }
-        self.top_level = None;
+        if self.top_level.as_ref() == Some(&surface) {
+            self.top_level = None;
+        }
         self.last_configured = None;
     }
 
@@ -909,6 +924,9 @@ impl XdgDecorationHandler for Guest {
 pub struct ServerClient {
     pub(crate) pid: Option<i32>,
     pub(crate) compositor_state: CompositorClientState,
+
+    /// set as true if from satellite.rs, and false otherwise
+    pub(crate) is_xwayland: bool,
 }
 
 impl ClientData for ServerClient {

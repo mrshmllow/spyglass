@@ -208,6 +208,9 @@ pub struct KdlConfig {
 
     #[knus(child, default = false)]
     pub tearing: bool,
+
+    #[knus(child, unwrap(argument))]
+    pub xwayland_satellite: Option<String>,
 }
 
 impl<S: ErrorSpan> DecodeScalar<S> for NotNanFloat {

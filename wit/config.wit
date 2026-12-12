@@ -45,7 +45,8 @@ interface types {
     record initial {
         background: rgb,
         cursor: cursor-config,
-        tearing: bool
+        tearing: bool,
+        xwayland-satellite: option<string>,
     }
 
     record cursor-config {
