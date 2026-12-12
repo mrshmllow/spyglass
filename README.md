@@ -1,6 +1,5 @@
 <p align="center">
     <a href="https://github.com/mrshmllow/spyglass"><img alt="github" height="56" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/github_vector.svg"></a>
-    <picture><img alt="rust" height="56" src="./docs/assets/rust_vector.svg"></picture>
     <picture><img alt="webassembly" height="56" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/built-with/webassembly_vector.svg"></picture>
     <picture><img alt="wont support xserver" height="56" src="./docs/assets/xserver_vector.svg"></picture>
     <a href="https://github.com/sponsors/mrshmllow"><img alt="ghsponsors-singular" height="56" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/donate/ghsponsors-singular_vector.svg"></a>
