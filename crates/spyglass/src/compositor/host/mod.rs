@@ -9,7 +9,6 @@ use image::RgbaImage;
 use rgb::Rgb;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::renderer::ImportDma;
-use smithay::backend::renderer::gles::GlesTexture;
 use smithay::output::Mode;
 use smithay::utils::{Logical, Physical, Point, Size};
 use tracing::warn;
@@ -85,6 +84,7 @@ use crate::compositor::app::GuestRequest;
 use crate::compositor::app::Image;
 use crate::compositor::app::Mirror;
 use crate::compositor::fit::Fit;
+use crate::compositor::guest::OverlayTextures;
 use crate::compositor::host::presenter::{CursorImage, HostPresenter};
 use crate::compositor::{APP_ID, app::HostEvent};
 use crate::config::spyglass::config::types::CursorConfig;
@@ -516,7 +516,12 @@ impl Host {
             self.pending_configure_commit = false;
         } else if previous_physical.is_none() {
             // paint the background so the surface has something to show
-            self.present(&HashMap::new(), &HashMap::new(), None, &[]);
+            self.present(
+                &HashMap::new(),
+                &HashMap::new(),
+                OverlayTextures::default(),
+                &[],
+            );
         } else {
             self.pending_configure_commit = true;
         }
@@ -720,7 +725,7 @@ impl Host {
         &mut self,
         mirrors: &HashMap<u32, Mirror>,
         images: &HashMap<u32, Image>,
-        guest_texture: Option<GlesTexture>,
+        textures: OverlayTextures,
         imgui_data: &[crate::config::spyglass::config::types::Window],
     ) {
         let Phase::Mapped {
@@ -739,7 +744,7 @@ impl Host {
             mirrors,
             images,
             self.bg_colour,
-            guest_texture,
+            textures,
             imgui_data,
             // only display cursor when we have a latest pos and it's not locked.
             self.latest_pointer_pos.filter(|_| !self.pointer_locked),

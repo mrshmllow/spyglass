@@ -67,8 +67,7 @@ impl Satellite {
             .stderr(Stdio::inherit())
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY")
-            .env("WAYLAND_DISPLAY", wayland_display)
-            .env("RUST_LOG", "debug");
+            .env("WAYLAND_DISPLAY", wayland_display);
 
         unsafe {
             process.pre_exec(move || {

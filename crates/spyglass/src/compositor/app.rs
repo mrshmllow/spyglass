@@ -225,8 +225,8 @@ impl App {
             let pid = socket_peercred(&client)
                 .ok()
                 .map(|cred| cred.pid.as_raw_pid());
-            let is_xwayland = pid.is_some()
-                && pid == state.satellite.as_ref().and_then(Satellite::pid);
+            let is_xwayland =
+                pid.is_some() && pid == state.satellite.as_ref().and_then(Satellite::pid);
 
             let data = Arc::new(ServerClient {
                 pid,

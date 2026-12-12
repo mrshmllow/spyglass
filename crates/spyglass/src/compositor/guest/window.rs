@@ -1,5 +1,6 @@
 use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::Point,
     wayland::{
         compositor::with_states,
         shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
@@ -25,6 +26,8 @@ pub struct GuestWindow {
     last_configured: Option<ConfiguredState>,
 
     app_id: String,
+
+    pub(crate) position: Point<i32, smithay::utils::Physical>,
 }
 
 impl GuestWindow {
@@ -34,6 +37,7 @@ impl GuestWindow {
             top_level,
             last_configured: None,
             app_id: String::new(),
+            position: Point::new(0, 0),
         }
     }
 

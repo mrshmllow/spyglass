@@ -2,13 +2,14 @@ use std::time::Instant;
 
 use smithay::{
     backend::renderer::{
-        Renderer,
+        Renderer, Texture,
         gles::GlesTexture,
         glow::GlowRenderer,
         utils::{import_surface_tree, on_commit_buffer_handler, with_renderer_surface_state},
     },
     input::pointer::RelativeMotionEvent,
     reexports::wayland_server::Resource,
+    utils::Rectangle,
     wayland::{
         compositor::get_role,
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
@@ -85,6 +86,18 @@ struct ConfiguredState {
     fullscreen: bool,
     maximized: bool,
     activated: bool,
+}
+
+pub struct OverlayQuad {
+    pub texture: GlesTexture,
+    pub dest: Rectangle<i32, Physical>,
+    // opacity?
+}
+
+#[derive(Default)]
+pub struct OverlayTextures {
+    pub main: Option<GlesTexture>,
+    pub overlays: Vec<OverlayQuad>,
 }
 
 /// the inner guest, minecraf
@@ -594,19 +607,41 @@ impl Guest {
     pub fn surface_texture(
         &self,
         renderer: &mut GlowRenderer,
-    ) -> Result<Option<GlesTexture>, SpyglassError> {
-        let Some(surface) = self.main.as_ref().map(GuestWindow::surface) else {
-            return Ok(None);
-        };
-
-        import_surface_tree(renderer, surface)?;
-
+    ) -> Result<OverlayTextures, SpyglassError> {
         let id = renderer.context_id();
 
-        Ok(
+        let main = if let Some(surface) = self.main.as_ref().map(GuestWindow::surface) {
+            let id = renderer.context_id();
+
+            import_surface_tree(renderer, surface)?;
+
             with_renderer_surface_state(surface, |s| s.texture::<GlesTexture>(id).cloned())
-                .flatten(),
-        )
+                .flatten()
+        } else {
+            None
+        };
+
+        let overlays = self
+            .windows
+            .iter()
+            .map(|window| -> Result<Option<_>, SpyglassError> {
+                let surface = window.surface();
+
+                import_surface_tree(renderer, surface)?;
+
+                Ok(with_renderer_surface_state(surface, |s| {
+                    s.texture::<GlesTexture>(id.clone()).cloned()
+                })
+                .flatten()
+                .map(|texture| OverlayQuad {
+                    dest: Rectangle::new(window.position, retag(texture.size())),
+                    texture,
+                }))
+            })
+            .filter_map(Result::transpose)
+            .collect::<Result<Vec<_>, SpyglassError>>()?;
+
+        Ok(OverlayTextures { main, overlays })
     }
 
     pub(crate) fn send_frames(&self) {

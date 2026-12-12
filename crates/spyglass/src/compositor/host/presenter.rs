@@ -26,6 +26,7 @@ use crate::compositor::APP_ID;
 use crate::compositor::app::{Image, Mirror};
 use crate::compositor::colour::premultiply_alpha;
 use crate::compositor::fit::Fit;
+use crate::compositor::guest::{OverlayQuad, OverlayTextures};
 use crate::config::spyglass::config::types::Element;
 use crate::error::SpyglassError;
 use crate::image_thread::LoadImageResult;
@@ -317,16 +318,15 @@ impl HostPresenter {
         mirrors: &HashMap<u32, Mirror>,
         images: &HashMap<u32, Image>,
         bg_colour: Rgb<u8>,
-        guest_texture: Option<GlesTexture>,
+        textures: OverlayTextures,
         imgui_data: &[crate::config::spyglass::config::types::Window],
         cursor_position: Option<Point<f64, Logical>>,
     ) -> Result<(), SpyglassError> {
         self.update_imgui_io(host_size.1.to_f64(), host_size.0.to_f64());
-        // let guest_texture = guest_buffer.and_then(|buffer| self.import_guest_buffer(buffer));
 
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
-        let has_guest_texture = guest_texture.is_some();
+        let has_guest_texture = textures.main.is_some();
 
         {
             let mut frame =
@@ -335,8 +335,8 @@ impl HostPresenter {
 
             frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
 
-            if let Some(guest_texture) = guest_texture {
-                draw_guest_quad(&mut frame, &guest_texture, host_size.0)?;
+            if let Some(guest_texture) = textures.main {
+                draw_main_guest_quad(&mut frame, &guest_texture, host_size.0)?;
 
                 if !mirrors.is_empty() {
                     draw_mirror_quads(&mut frame, &guest_texture, mirrors)?;
@@ -348,6 +348,11 @@ impl HostPresenter {
             if let Some(cursor_pos) = cursor_position {
                 draw_cursor_quad(&mut frame, &self.cursor, cursor_pos, host_size)?;
             }
+
+            for overlay in &textures.overlays {
+                draw_overlay_guest_quad(&mut frame, overlay, host_size.0)?;
+            }
+
             drop(frame.finish()?);
         }
 
@@ -507,7 +512,38 @@ impl HostPresenter {
     }
 }
 
-fn draw_guest_quad(
+/// draws an overlay texture (aka, ninb)
+fn draw_overlay_guest_quad(
+    frame: &mut GlowFrame,
+    overlay: &OverlayQuad,
+    host_size: Size<i32, Physical>,
+) -> Result<(), SpyglassError> {
+    let tex_size = overlay.texture.size();
+    let src = Rectangle::<i32, Buffer>::from_size(tex_size).to_f64();
+    let dst = overlay.dest;
+
+    let Some(local) = Rectangle::<i32, Physical>::from_size(host_size)
+        .intersection(dst)
+        .map(|r| Rectangle::new(r.loc - dst.loc, r.size))
+    else {
+        return Ok(());
+    };
+
+    frame.render_texture_from_to(
+        &overlay.texture,
+        src,
+        dst,
+        &[local],
+        &[],
+        Transform::Normal,
+        1.0,
+    )?;
+
+    Ok(())
+}
+
+/// draws the main guest texture (aka, minecraft)
+fn draw_main_guest_quad(
     frame: &mut GlowFrame,
     guest_texture: &GlesTexture,
     host_size: Size<i32, Physical>,
