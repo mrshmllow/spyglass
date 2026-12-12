@@ -1,7 +1,7 @@
+use std::ffi::OsStr;
 use std::io::Write;
 use std::os::linux::net::SocketAddrExt;
-use std::os::unix::net::{SocketAddr, UnixStream};
-use std::sync::Arc;
+use std::os::unix::net::SocketAddr;
 use std::{
     fs,
     os::{
@@ -16,11 +16,8 @@ use rustix::{
     fs::OFlags,
     io::{FdFlags, fcntl_setfd},
 };
-use smithay::reexports::wayland_server::DisplayHandle;
-use smithay::wayland::compositor::CompositorClientState;
 use tracing::warn;
 
-use crate::compositor::guest::ServerClient;
 use crate::error::XWaylandError;
 
 static DEFAULT_PROGRAM_NAME: &str = "xwayland-satellite";
@@ -31,6 +28,7 @@ pub struct Satellite {
     unix_path: PathBuf,
     _lock_fd: OwnedFd,
     child: Child,
+    exited: bool,
 }
 struct X11Sockets {
     display: u32,
@@ -42,14 +40,10 @@ struct X11Sockets {
 }
 
 impl Satellite {
-    /// Spawns and inserts the client manually into the display, marking xwayland as true.
     pub fn spawn(
+        wayland_display: &OsStr,
         provided_path: Option<String>,
-        display: &mut DisplayHandle,
     ) -> Result<Self, XWaylandError> {
-        let (server_end, client_end) = UnixStream::pair()?;
-        server_end.set_nonblocking(true)?;
-
         let sockets = bind_x11_sockets(0)?;
         let display_arg = format!(":{}", sockets.display);
 
@@ -60,8 +54,6 @@ impl Satellite {
             provided_path.map_or_else(|| PathBuf::from(DEFAULT_PROGRAM_NAME), PathBuf::from),
         );
 
-        let wayland_fd = client_end.as_raw_fd();
-
         process
             .args([
                 display_arg.as_str(),
@@ -71,17 +63,17 @@ impl Satellite {
                 &abstract_fd.to_string(),
             ])
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            // keep stderr visible while bringing this up (or Stdio::null() later)
+            .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
-            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY")
-            .env("WAYLAND_SOCKET", wayland_fd.to_string());
+            .env("WAYLAND_DISPLAY", wayland_display)
+            .env("RUST_LOG", "debug");
 
         unsafe {
             process.pre_exec(move || {
                 // https://github.com/niri-wm/niri/pull/1728/changes#diff-fd6f71804e1257ced6a57164a46beb83b1ed7e6435127854cc25b8cfd2f134ccR275
-                for raw in [unix_fd, abstract_fd, wayland_fd] {
+                for raw in [unix_fd, abstract_fd] {
                     let fd = BorrowedFd::borrow_raw(raw);
                     fcntl_setfd(fd, FdFlags::empty()).map_err(std::io::Error::from)?;
                 }
@@ -92,18 +84,8 @@ impl Satellite {
 
         let child = process.spawn()?;
 
-        display.insert_client(
-            server_end,
-            Arc::new(ServerClient {
-                is_xwayland: true,
-                pid: i32::try_from(child.id()).ok(),
-                compositor_state: CompositorClientState::default(),
-            }),
-        )?;
-
         drop(sockets.unix_listener);
         drop(sockets.abstract_listener);
-        drop(client_end);
 
         Ok(Self {
             display: sockets.display,
@@ -111,20 +93,45 @@ impl Satellite {
             unix_path: sockets.unix_path,
             _lock_fd: sockets.lock_fd,
             child,
+            exited: false,
         })
     }
 
     pub(crate) fn display_name(&self) -> String {
         format!(":{}", self.display)
     }
+
+    pub(crate) fn pid(&self) -> Option<i32> {
+        i32::try_from(self.child.id()).ok()
+    }
+
+    pub(crate) fn poll_exit(&mut self) {
+        if self.exited {
+            return;
+        }
+
+        match self.child.try_wait() {
+            Ok(Some(status)) => {
+                self.exited = true;
+                warn!(?status, pid = self.child.id(), "xwayland-satellite exited");
+            }
+            Ok(None) => {}
+            Err(err) => {
+                self.exited = true;
+                warn!(?err, "failed to poll xwayland-satellite status");
+            }
+        }
+    }
 }
 
 impl Drop for Satellite {
     fn drop(&mut self) {
-        if let Err(err) = self.child.kill() {
-            warn!(?err, "failed to kill xwayland-satellite");
+        if !self.exited {
+            if let Err(err) = self.child.kill() {
+                warn!(?err, "failed to kill xwayland-satellite");
+            }
+            let _ = self.child.wait();
         }
-        let _ = self.child.wait();
         let _ = fs::remove_file(&self.unix_path);
         let _ = fs::remove_file(&self.lock_path);
     }

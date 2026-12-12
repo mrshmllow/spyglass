@@ -60,9 +60,6 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
             .collect(),
     )))?;
 
-    let satellite = Satellite::spawn(xwayland_satellite, &mut display.handle())
-        .map_err(SpyglassError::XWaylandSatelliteError)?;
-
     let mut app = App {
         host,
         guest,
@@ -73,18 +70,26 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         remap_holds: HashMap::new(),
         image_loader_sender,
         motion_scaler: RelativeMotionScaler::default(),
+        satellite: None,
     };
 
     let socket_name = app.init(display, queue, &handle)?;
     info!(socket = ?socket_name, "started server");
+
+    let satellite = Satellite::spawn(&socket_name, xwayland_satellite)
+        .map_err(SpyglassError::XWaylandSatelliteError)?;
+    let display_name = satellite.display_name();
+    info!(display_name = ?&display_name, pid = ?satellite.pid(), "satellite spawn");
+    app.satellite = Some(satellite);
 
     info!(?arguments);
 
     let mut child = Command::new(first)
         .args(rest)
         .stdin(Stdio::inherit())
-        .env("WAYLAND_DISPLAY", socket_name)
-        .env("DISPLAY", satellite.display_name())
+        .env_remove("WAYLAND_DISPLAY")
+        // .env("WAYLAND_DISPLAY", socket_name)
+        .env("DISPLAY", display_name)
         .spawn()?;
 
     let (ping, ping_source) = calloop::ping::make_ping()?;
@@ -98,7 +103,6 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
     });
 
     event_loop.run(None, &mut app, app::App::after_dispatch)?;
-    drop(satellite);
 
     Ok(())
 }

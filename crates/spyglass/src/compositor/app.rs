@@ -34,6 +34,7 @@ use crate::{
         guest::{Guest, ServerClient},
         host::{Host, OutputInfo},
         pointer::RelativeMotionScaler,
+        satellite::Satellite,
     },
     config::{ConfigEngine, spyglass::config::types::Disposition},
     error::SpyglassError,
@@ -170,11 +171,16 @@ pub struct App {
     pub(crate) image_loader_sender: mpsc::Sender<ImageLoaderMsg>,
 
     pub(crate) motion_scaler: RelativeMotionScaler,
+
+    pub(crate) satellite: Option<Satellite>,
 }
 
 impl App {
-    #[expect(clippy::unused_self)]
-    pub(crate) const fn after_dispatch(&mut self) {}
+    pub(crate) fn after_dispatch(&mut self) {
+        if let Some(satellite) = self.satellite.as_mut() {
+            satellite.poll_exit();
+        }
+    }
 
     pub(crate) fn init(
         &self,
@@ -219,11 +225,13 @@ impl App {
             let pid = socket_peercred(&client)
                 .ok()
                 .map(|cred| cred.pid.as_raw_pid());
+            let is_xwayland = pid.is_some()
+                && pid == state.satellite.as_ref().and_then(Satellite::pid);
 
             let data = Arc::new(ServerClient {
                 pid,
                 compositor_state: CompositorClientState::default(),
-                is_xwayland: false,
+                is_xwayland,
             });
 
             if let Err(err) = state.guest.display.insert_client(client, data) {

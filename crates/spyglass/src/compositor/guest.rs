@@ -931,11 +931,11 @@ pub struct ServerClient {
 
 impl ClientData for ServerClient {
     fn initialized(&self, id: ClientId) {
-        info!(?id, pid = self.pid, "new connection");
+        info!(?id, pid = self.pid, is_xwayland = self.is_xwayland, "new connection");
     }
 
     fn disconnected(&self, id: ClientId, _reason: DisconnectReason) {
-        info!(?id, pid = self.pid, "connection ended");
+        info!(?id, pid = self.pid, is_xwayland = self.is_xwayland, "connection ended");
     }
 }
 

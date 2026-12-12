@@ -720,8 +720,9 @@ impl FlattenedScene {
         if let Some(v) = s.input.repeat_delay {
             value.input.repeat_delay = Some(v);
         }
-
-        value.input.sensitivity = s.input.sensitivity.clone().unwrap_or_default();
+        if let Some(ref v) = s.input.sensitivity {
+            value.input.sensitivity = v.clone();
+        }
 
         if let Some(ref v) = s.resolution {
             value.resolution = Some(v.clone());
