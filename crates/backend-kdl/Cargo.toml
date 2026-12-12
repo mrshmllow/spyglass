@@ -7,7 +7,6 @@ version.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-bimap = "0.6.3"
 hex_color = "3.0.0"
 knus = "3.4.1"
 miette.workspace = true

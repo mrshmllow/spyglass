@@ -19,10 +19,19 @@ use crate::spyglass::config::types::{
 mod config;
 mod schema;
 
-wit_bindgen::generate!({
-    world: "backend",
-    path: "../../wit",
-});
+#[allow(clippy::collection_is_never_read, clippy::same_length_and_capacity)]
+mod bindings {
+    use crate::Component;
+
+    wit_bindgen::generate!({
+        world: "backend",
+        path: "../../wit",
+    });
+
+    export!(Component);
+}
+
+use bindings::{exports, spyglass};
 
 fn to_wit(d: &dyn MietteDiagnostic, src: Option<(&str, &str)>, vec: &mut Vec<Diagnostic>) -> u32 {
     let mut related_indexes = Vec::new();
@@ -121,18 +130,10 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
     }
 
     fn init(&self) -> ::core::result::Result<Initial, DiagnosticTree> {
-        let config = self.config.borrow();
-        let bg = &config.get_background();
-
-        Ok(Initial {
-            tearing: config.get_tearing(),
-            cursor: config.get_cursor_config(),
-            background: spyglass::config::types::Rgb {
-                r: bg.r,
-                g: bg.g,
-                b: bg.b,
-            },
-        })
+        self.config
+            .borrow_mut()
+            .init()
+            .map_err(|err| to_wit_tree(err.as_ref(), None))
     }
 
     fn tick(&self) -> ::core::result::Result<Vec<Window>, DiagnosticTree> {
@@ -159,7 +160,8 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
 
     fn get_remap_table(
         &self,
-    ) -> ::core::result::Result<_rt::Vec<(String, String)>, DiagnosticTree> {
+    ) -> ::core::result::Result<Vec<exports::spyglass::config::plugin::RemapEntry>, DiagnosticTree>
+    {
         Ok(self.config.borrow().get_remap_table())
     }
 
@@ -170,7 +172,7 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             .map(|res| (res.0, res.1))
     }
 
-    fn get_actions(&self) -> ::core::result::Result<_rt::Vec<Binding>, DiagnosticTree> {
+    fn get_actions(&self) -> ::core::result::Result<Vec<Binding>, DiagnosticTree> {
         Ok(self.config.borrow().get_actions())
     }
 
@@ -185,8 +187,8 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             .map_err(|err| to_wit_tree(err.as_ref(), None))
     }
 
-    fn get_mirrors(&self) -> ::core::result::Result<_rt::Vec<types::Mirror>, DiagnosticTree> {
-        Ok(self.config.borrow_mut().get_mirrors())
+    fn get_mirrors(&self) -> ::core::result::Result<Vec<types::Mirror>, DiagnosticTree> {
+        Ok(self.config.borrow().get_mirrors())
     }
 
     fn get_cursor(
@@ -215,5 +217,3 @@ struct Component;
 impl Guest for Component {
     type Engine = EngineImpl;
 }
-
-export!(Component);

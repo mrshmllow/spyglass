@@ -1,6 +1,9 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fmt::Write as _,
+    sync::Arc,
+};
 
-use bimap::BiMap;
 use hex_color::HexColor;
 use miette::{Report, Result};
 use petgraph::{
@@ -12,311 +15,663 @@ use petgraph::{
 
 use crate::{
     schema::{
-        Bind, Gamestate, Image, KdlConfig, Mirror, NinbAnchor, Profile, Remap, Resolution, Scene,
-        Sensitivity,
+        Bind, Dimensions, Gamestate, Image, KdlConfig, Mirror, NinbAnchor, Profile, Remap,
+        Resolution, Scene, Sensitivity,
     },
     spyglass::config::{
-        host::log,
-        types::{Binding, BindingId, Disposition, Keystate},
+        host::{
+            self, ActionEvent, ConfigEvent, EmitError, EmitErrorKind, ImageEntry, ImageEvent,
+            MirrorEntry, MirrorEvent, RemapEntry, RemapEvent, log,
+        },
+        types::{self, Binding, BindingId, CursorConfig, Disposition, Initial, Keystate, Rgb},
     },
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct ProfileId(usize);
 
-#[derive(Debug)]
-pub struct CompiledProfile {
-    pub name: Arc<String>,
-    pub resolved: HashMap<Arc<String>, FlattenedScene>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct SceneId(usize);
 
-    default_scene: Arc<String>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct ActionId(u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct RemapId(u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct MirrorId(u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct ImageId(u32);
+
+#[derive(Debug)]
+struct ActionDef {
+    bind: Arc<Bind>,
+    defined_in: SceneId,
 }
 
-pub type BindingWithDefinitionSite = (
-    Arc<Bind>,
-    // the scene this binding was created in
-    Arc<String>,
-);
+#[derive(Default, Debug)]
+struct EntityArenas {
+    actions: Vec<ActionDef>,
+    remaps: Vec<Arc<Remap>>,
+    mirrors: Vec<Arc<Mirror>>,
+    images: Vec<Arc<Image>>,
+}
+
+impl EntityArenas {
+    fn alloc_action(&mut self, bind: Arc<Bind>, defined_in: SceneId) -> ActionId {
+        let id = u32::try_from(self.actions.len()).expect("more actions than fit in a `u32`");
+        self.actions.push(ActionDef { bind, defined_in });
+        ActionId(id)
+    }
+
+    fn alloc_remap(&mut self, remap: Arc<Remap>) -> RemapId {
+        let id = u32::try_from(self.remaps.len()).expect("more remaps than fit in a `u32`");
+        self.remaps.push(remap);
+        RemapId(id)
+    }
+
+    fn alloc_mirror(&mut self, mirror: Arc<Mirror>) -> MirrorId {
+        let id = u32::try_from(self.mirrors.len()).expect("more mirrors than fit in a `u32`");
+        self.mirrors.push(mirror);
+        MirrorId(id)
+    }
+
+    fn alloc_image(&mut self, image: Arc<Image>) -> ImageId {
+        let id = u32::try_from(self.images.len()).expect("more images than fit in a `u32`");
+        self.images.push(image);
+        ImageId(id)
+    }
+
+    fn action(&self, id: ActionId) -> Option<&ActionDef> {
+        self.actions.get(id.0 as usize)
+    }
+
+    fn remap(&self, id: RemapId) -> &Remap {
+        &self.remaps[id.0 as usize]
+    }
+
+    fn mirror(&self, id: MirrorId) -> &Mirror {
+        &self.mirrors[id.0 as usize]
+    }
+
+    fn image(&self, id: ImageId) -> &Image {
+        &self.images[id.0 as usize]
+    }
+
+    fn wit_binding(&self, id: ActionId) -> Binding {
+        let def = &self.actions[id.0 as usize];
+        Binding {
+            id: id.0,
+            combo: def.bind.key.to_string(),
+        }
+    }
+
+    fn wit_remap_entry(&self, id: RemapId) -> RemapEntry {
+        let remap = self.remap(id);
+        RemapEntry {
+            id: id.0,
+            src: remap.original.clone(),
+            dst: remap.remapped.clone(),
+        }
+    }
+
+    fn wit_mirror(&self, id: MirrorId) -> types::Mirror {
+        let mirror = self.mirror(id);
+        types::Mirror {
+            src: to_wit_dim(&mirror.src),
+            dst: to_wit_dim(&mirror.dst),
+        }
+    }
+
+    fn wit_mirror_entry(&self, id: MirrorId) -> MirrorEntry {
+        MirrorEntry {
+            id: id.0,
+            mirror: self.wit_mirror(id),
+        }
+    }
+
+    fn wit_image(&self, id: ImageId) -> types::Image {
+        let image = self.image(id);
+        types::Image {
+            path: image.path.display().to_string(),
+            dst: to_wit_dim(&image.dst),
+        }
+    }
+
+    fn wit_image_entry(&self, id: ImageId) -> ImageEntry {
+        ImageEntry {
+            id: id.0,
+            image: self.wit_image(id),
+        }
+    }
+}
 
 #[derive(Debug)]
-pub struct Config {
-    pub profiles: Vec<CompiledProfile>,
+struct CompiledProfile {
+    name: Arc<String>,
+    default_scene: SceneId,
+    scene_names: HashMap<Arc<String>, SceneId>,
+    scenes: Vec<FlattenedScene>,
+}
 
-    current_profile_id: ProfileId,
-    current_scene_id: Arc<String>,
+impl CompiledProfile {
+    fn scene(&self, id: SceneId) -> &FlattenedScene {
+        &self.scenes[id.0]
+    }
 
-    action_callbacks: HashMap<BindingId, BindingWithDefinitionSite>,
+    fn scene_id(&self, name: &Arc<String>) -> Option<SceneId> {
+        self.scene_names.get(name).copied()
+    }
+}
 
+#[derive(Debug)]
+struct CompiledConfig {
+    arenas: EntityArenas,
+    profiles: Vec<CompiledProfile>,
     tearing: bool,
 }
 
-impl Config {
-    pub fn new(kdl_config: KdlConfig) -> miette::Result<Self> {
+impl CompiledConfig {
+    fn compile(kdl_config: KdlConfig) -> Result<(Self, RuntimeState)> {
+        let mut arenas = EntityArenas::default();
+
         let profiles = kdl_config
             .profiles
             .into_iter()
-            .map(|x| {
-                let resolved = resolve_scene_graph(&x)?;
-
-                Ok(CompiledProfile {
-                    name: x.name.clone(),
-                    default_scene: x.default_scene.clone(),
-                    resolved,
-                })
-            })
+            .map(|profile| resolve_scene_graph(&profile, &mut arenas))
             .collect::<Result<Vec<_>, Report>>()?;
 
-        let default_profile_id = profiles
+        let default_profile = profiles
             .iter()
             .position(|p| p.name == kdl_config.default_profile)
             .map(ProfileId)
-            .ok_or_else(|| miette::miette!("default-profile not found"))?;
+            .ok_or_else(|| {
+                miette::miette!("default-profile {:?} not found", kdl_config.default_profile)
+            })?;
 
-        let default_scene_id = profiles[default_profile_id.0].default_scene.clone();
+        let default_scene = profiles[default_profile.0].default_scene;
 
-        let action_callbacks = Self::build_get_actions_callback_table(
-            &profiles,
-            default_profile_id,
-            &default_scene_id,
-        );
-
-        log(&format!("{action_callbacks:?}"));
-        log(&format!("{profiles:#?}"));
-
-        Ok(Self {
-            action_callbacks,
+        let compiled = Self {
+            arenas,
             profiles,
             tearing: kdl_config.tearing,
-            current_profile_id: default_profile_id,
-            current_scene_id: default_scene_id,
-        })
+        };
+        let initial_state = RuntimeState {
+            profile: default_profile,
+            scene: default_scene,
+        };
+
+        Ok((compiled, initial_state))
     }
 
-    fn build_get_actions_callback_table(
-        profiles: &[CompiledProfile],
-        profile_id: ProfileId,
-        scene_id: &Arc<String>,
-    ) -> HashMap<u32, (Arc<Bind>, Arc<String>)> {
-        (0u32..)
-            .zip(
-                profiles[profile_id.0]
-                    .resolved
-                    .get(scene_id)
-                    .unwrap()
-                    .actions
-                    .values()
-                    .cloned(),
-            )
-            .collect()
+    fn profile(&self, id: ProfileId) -> &CompiledProfile {
+        &self.profiles[id.0]
     }
 
-    pub fn get_current_profile_scene(&self) -> (&CompiledProfile, &FlattenedScene) {
-        let profile = self.profiles.get(self.current_profile_id.0).unwrap();
-        (
-            profile,
-            profile.resolved.get(&self.current_scene_id).unwrap(),
-        )
+    fn scene(&self, state: RuntimeState) -> &FlattenedScene {
+        self.profile(state.profile).scene(state.scene)
     }
+}
 
-    pub fn get_remap_table(&self) -> Vec<(String, String)> {
-        let (_, scene) = self.get_current_profile_scene();
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct RuntimeState {
+    profile: ProfileId,
+    scene: SceneId,
+}
 
-        let scene_remaps = scene
-            .remaps
-            .iter()
-            .map(|x| (x.original.clone(), x.remapped.clone()));
+#[derive(Clone, Copy, Debug)]
+enum Input {
+    Action { id: ActionId, keystate: Keystate },
+}
 
-        scene_remaps.collect()
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct EffectiveCursor {
+    theme: Option<Arc<String>>,
+    icon: Option<Arc<String>>,
+    size: Option<u32>,
+}
+
+impl From<&EffectiveCursor> for CursorConfig {
+    fn from(value: &EffectiveCursor) -> Self {
+        Self {
+            theme: value.theme.as_deref().cloned(),
+            icon: value.icon.as_deref().cloned(),
+            size: value.size,
+        }
     }
+}
 
-    pub fn get_resolution(&self) -> Option<Resolution> {
-        let (_, scene) = self.get_current_profile_scene();
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EffectiveSnapshot {
+    tearing: bool,
+    resolution: Option<Resolution>,
+    background: HexColor,
+    cursor: EffectiveCursor,
+    actions: BTreeSet<ActionId>,
+    remaps: BTreeSet<RemapId>,
+    mirrors: BTreeSet<MirrorId>,
+    images: BTreeSet<ImageId>,
+}
 
-        scene.resolution.clone()
+fn project(compiled: &CompiledConfig, state: RuntimeState) -> EffectiveSnapshot {
+    let scene = compiled.scene(state);
+
+    EffectiveSnapshot {
+        tearing: compiled.tearing,
+        resolution: scene.resolution.clone(),
+        background: scene.theme.background.unwrap_or_default(),
+        cursor: EffectiveCursor {
+            theme: scene.theme.cursor_theme.clone(),
+            icon: scene.theme.cursor_icon.clone(),
+            size: scene.theme.cursor_size,
+        },
+        actions: scene.actions.clone(),
+        remaps: scene.remaps.clone(),
+        mirrors: scene.mirrors.clone(),
+        images: scene.images.clone(),
     }
+}
 
-    pub fn get_images(&self) -> Vec<crate::types::Image> {
-        let (_, scene) = self.get_current_profile_scene();
+fn reduce(
+    compiled: &CompiledConfig,
+    mut state: RuntimeState,
+    input: Input,
+) -> Result<(RuntimeState, Disposition)> {
+    match input {
+        Input::Action { id, keystate } => {
+            let profile = compiled.profile(state.profile);
+            let scene = profile.scene(state.scene);
 
-        scene
-            .images
-            .iter()
-            .map(|x| crate::types::Image {
-                path: x.path.display().to_string(),
-                dst: crate::spyglass::config::types::MirrorDim {
-                    x: x.dst.x,
-                    y: x.dst.y,
-                    w: x.dst.w,
-                    h: x.dst.h,
-                },
-            })
-            .collect()
+            if !scene.actions.contains(&id) {
+                return Ok((state, Disposition::PassThrough));
+            }
+
+            let Some(action) = compiled.arenas.action(id) else {
+                return Ok((state, Disposition::PassThrough));
+            };
+
+            // only run action on pressed
+            if keystate == Keystate::Released {
+                return Ok((state, Disposition::Consume));
+            }
+
+            if let Some(ref target_name) = action.bind.toggle_scene {
+                let target = profile.scene_id(target_name).ok_or_else(|| {
+                    miette::miette!(
+                        "attempt to switch to scene {target_name:?} which does not exist in profile {:?}",
+                        profile.name
+                    )
+                })?;
+
+                // toggle_scene to the current scene, so switch back to the scene the binding was
+                // created in
+                state.scene = if state.scene == target {
+                    action.defined_in
+                } else {
+                    target
+                };
+            }
+
+            Ok((state, Disposition::Consume))
+        }
     }
+}
 
-    pub fn get_actions(&self) -> Vec<Binding> {
-        self.action_callbacks
-            .iter()
-            .map(|(id, bind)| Binding {
-                id: *id,
-                combo: bind.0.key.to_string(),
-            })
-            .collect()
-    }
+fn diff(
+    arenas: &EntityArenas,
+    prev: Option<&EffectiveSnapshot>,
+    next: &EffectiveSnapshot,
+) -> Vec<ConfigEvent> {
+    let mut events = Vec::new();
 
-    fn switch_scene(&mut self, scene: &Arc<String>) -> Result<()> {
-        let (profile, _) = self.get_current_profile_scene();
+    if let Some(prev) = prev {
+        if prev.tearing != next.tearing {
+            events.push(ConfigEvent::Tearing(next.tearing));
+        }
 
-        if !profile.resolved.contains_key(scene) {
-            return Err(miette::miette!(
-                "attempt to switch to scene {scene:?} which does not exist in profile {:?}",
-                profile.name
+        if prev.resolution != next.resolution {
+            events.push(ConfigEvent::Resolution(
+                next.resolution.as_ref().map(|r| (r.0, r.1)),
             ));
         }
 
-        self.current_scene_id = scene.clone();
-        self.action_callbacks =
-            Self::build_get_actions_callback_table(&self.profiles, self.current_profile_id, scene);
+        if prev.background != next.background {
+            events.push(ConfigEvent::Background(to_wit_rgb(next.background)));
+        }
+
+        if prev.cursor != next.cursor {
+            events.push(ConfigEvent::Cursor(CursorConfig::from(&next.cursor)));
+        }
+
+        // Emit removals before additions so replacing a binding/remap on the same key never
+        // collides with the previous entry on the host.
+        for &id in prev.actions.difference(&next.actions) {
+            events.push(ConfigEvent::Action(ActionEvent::Removed(id.0)));
+        }
+        for &id in next.actions.difference(&prev.actions) {
+            events.push(ConfigEvent::Action(ActionEvent::Added(
+                arenas.wit_binding(id),
+            )));
+        }
+
+        for &id in prev.remaps.difference(&next.remaps) {
+            events.push(ConfigEvent::Remap(RemapEvent::Removed(id.0)));
+        }
+        for &id in next.remaps.difference(&prev.remaps) {
+            events.push(ConfigEvent::Remap(RemapEvent::Added(
+                arenas.wit_remap_entry(id),
+            )));
+        }
+
+        for &id in prev.mirrors.difference(&next.mirrors) {
+            events.push(ConfigEvent::Mirror(MirrorEvent::Removed(id.0)));
+        }
+        for &id in next.mirrors.difference(&prev.mirrors) {
+            events.push(ConfigEvent::Mirror(MirrorEvent::Added(
+                arenas.wit_mirror_entry(id),
+            )));
+        }
+
+        for &id in prev.images.difference(&next.images) {
+            events.push(ConfigEvent::Image(ImageEvent::Removed(id.0)));
+        }
+        for &id in next.images.difference(&prev.images) {
+            events.push(ConfigEvent::Image(ImageEvent::Added(
+                arenas.wit_image_entry(id),
+            )));
+        }
+    } else {
+        events.push(ConfigEvent::Tearing(next.tearing));
+        events.push(ConfigEvent::Resolution(
+            next.resolution.as_ref().map(|r| (r.0, r.1)),
+        ));
+        events.push(ConfigEvent::Background(to_wit_rgb(next.background)));
+        events.push(ConfigEvent::Cursor(CursorConfig::from(&next.cursor)));
+
+        for &id in &next.actions {
+            events.push(ConfigEvent::Action(ActionEvent::Added(
+                arenas.wit_binding(id),
+            )));
+        }
+        for &id in &next.remaps {
+            events.push(ConfigEvent::Remap(RemapEvent::Added(
+                arenas.wit_remap_entry(id),
+            )));
+        }
+        for &id in &next.mirrors {
+            events.push(ConfigEvent::Mirror(MirrorEvent::Added(
+                arenas.wit_mirror_entry(id),
+            )));
+        }
+        for &id in &next.images {
+            events.push(ConfigEvent::Image(ImageEvent::Added(
+                arenas.wit_image_entry(id),
+            )));
+        }
+    }
+
+    events
+}
+
+fn format_emit_errors(events: &[ConfigEvent], errors: &[EmitError]) -> Report {
+    let mut msg = String::from("host rejected config event batch:");
+    for err in errors {
+        let _ = write!(msg, "\n  [{}]: ", err.index);
+        match &err.kind {
+            EmitErrorKind::InvalidBinding(b) => {
+                let _ = write!(msg, "invalid binding {b:?}");
+            }
+            EmitErrorKind::UnexpectedWildcard(b) => {
+                let _ = write!(msg, "unexpected wildcard in binding {b:?}");
+            }
+            EmitErrorKind::InvalidPath(p) => {
+                let _ = write!(msg, "invalid path {p:?}");
+            }
+            EmitErrorKind::UnknownId(id) => {
+                let _ = write!(msg, "unknown id {id}");
+            }
+            EmitErrorKind::DuplicateId(id) => {
+                let _ = write!(msg, "duplicate id {id}");
+            }
+            EmitErrorKind::InvalidResolution => {
+                msg.push_str("invalid resolution");
+            }
+        }
+        if let Some(ev) = events.get(err.index as usize) {
+            let _ = write!(msg, " (event: {ev:?})");
+        }
+    }
+
+    miette::miette!("{msg}")
+}
+
+#[derive(Debug)]
+pub struct Config {
+    compiled: CompiledConfig,
+    state: RuntimeState,
+    last_emitted: Option<EffectiveSnapshot>,
+}
+
+impl Config {
+    pub fn new(kdl_config: KdlConfig) -> Result<Self> {
+        let (compiled, state) = CompiledConfig::compile(kdl_config)?;
+
+        log(&format!("{compiled:#?}"));
+
+        Ok(Self {
+            compiled,
+            state,
+            last_emitted: None,
+        })
+    }
+
+    pub fn init(&mut self) -> Result<Initial> {
+        self.reconcile_and_emit(self.state)?;
+
+        let bg = self.get_background();
+        Ok(Initial {
+            tearing: self.get_tearing(),
+            cursor: self.get_cursor_config(),
+            background: to_wit_rgb(bg),
+        })
+    }
+
+    fn reconcile_and_emit(&mut self, next_state: RuntimeState) -> Result<()> {
+        let next_snapshot = project(&self.compiled, next_state);
+        let events = diff(
+            &self.compiled.arenas,
+            self.last_emitted.as_ref(),
+            &next_snapshot,
+        );
+
+        if !events.is_empty() {
+            host::emit(&events).map_err(|errs| format_emit_errors(&events, &errs))?;
+        }
+
+        // Only advance committed state if the host accepted the transaction
+        self.state = next_state;
+        self.last_emitted = Some(next_snapshot);
 
         Ok(())
     }
 
-    pub fn get_cursor_config(&self) -> crate::exports::spyglass::config::plugin::CursorConfig {
-        let (_, scene) = self.get_current_profile_scene();
+    pub fn action_callback(&mut self, id: BindingId, s: Keystate) -> Result<Disposition> {
+        let action_id = ActionId(id);
+        let (next_state, disposition) = reduce(
+            &self.compiled,
+            self.state,
+            Input::Action {
+                id: action_id,
+                keystate: s,
+            },
+        )?;
 
-        crate::spyglass::config::types::CursorConfig {
+        if matches!(disposition, Disposition::PassThrough) {
+            log(&format!("suspicious action_callback, id {id:?} not found?"));
+            return Ok(disposition);
+        }
+
+        if next_state != self.state {
+            self.reconcile_and_emit(next_state)?;
+        }
+
+        Ok(disposition)
+    }
+
+    fn current_scene(&self) -> &FlattenedScene {
+        self.compiled.scene(self.state)
+    }
+
+    pub fn get_remap_table(&self) -> Vec<RemapEntry> {
+        self.current_scene()
+            .remaps
+            .iter()
+            .map(|&id| self.compiled.arenas.wit_remap_entry(id))
+            .collect()
+    }
+
+    pub fn get_resolution(&self) -> Option<Resolution> {
+        self.current_scene().resolution.clone()
+    }
+
+    pub fn get_images(&self) -> Vec<types::Image> {
+        self.current_scene()
+            .images
+            .iter()
+            .map(|&id| self.compiled.arenas.wit_image(id))
+            .collect()
+    }
+
+    pub fn get_actions(&self) -> Vec<Binding> {
+        self.current_scene()
+            .actions
+            .iter()
+            .map(|&id| self.compiled.arenas.wit_binding(id))
+            .collect()
+    }
+
+    pub fn get_cursor_config(&self) -> CursorConfig {
+        let scene = self.current_scene();
+
+        CursorConfig {
             theme: scene.theme.cursor_theme.as_deref().cloned(),
             icon: scene.theme.cursor_icon.as_deref().cloned(),
             size: scene.theme.cursor_size,
         }
     }
 
-    pub fn action_callback(&mut self, id: BindingId, s: Keystate) -> Result<Disposition> {
-        let Some(bind) = self.action_callbacks.get(&id) else {
-            log(&format!("suspicious action_callback, id {id:?} not found?"));
-            return Ok(Disposition::PassThrough);
-        };
-
-        // only run action on pressed
-        if s == Keystate::Released {
-            return Ok(Disposition::Consume);
-        }
-
-        if let Some(ref switch) = bind.0.toggle_scene.clone() {
-            // toggle_scene to the current scene, so switch back to the scene the binding was
-            // created in
-            if self.current_scene_id == *switch {
-                self.switch_scene(&bind.1.clone())?;
-            } else {
-                self.switch_scene(&switch.clone())?;
-            }
-        }
-
-        Ok(Disposition::Consume)
+    pub fn get_background(&self) -> HexColor {
+        self.current_scene().theme.background.unwrap_or_default()
     }
 
-    pub fn get_background(&self) -> hex_color::HexColor {
-        let (_, scene) = self.get_current_profile_scene();
-
-        scene.theme.background.unwrap_or_default()
-    }
-
-    pub fn get_mirrors(&self) -> Vec<crate::spyglass::config::types::Mirror> {
-        let (_, scene) = self.get_current_profile_scene();
-
-        scene
+    pub fn get_mirrors(&self) -> Vec<types::Mirror> {
+        self.current_scene()
             .mirrors
-            .clone()
-            .into_iter()
-            .map(|x| crate::spyglass::config::types::Mirror {
-                src: crate::spyglass::config::types::MirrorDim {
-                    x: x.src.x,
-                    y: x.src.y,
-                    w: x.src.w,
-                    h: x.src.h,
-                },
-                dst: crate::spyglass::config::types::MirrorDim {
-                    x: x.dst.x,
-                    y: x.dst.y,
-                    w: x.dst.w,
-                    h: x.dst.h,
-                },
-            })
+            .iter()
+            .map(|&id| self.compiled.arenas.wit_mirror(id))
             .collect()
     }
 
     pub const fn get_tearing(&self) -> bool {
-        self.tearing
+        self.compiled.tearing
+    }
+}
+
+const fn to_wit_dim(d: &Dimensions) -> types::MirrorDim {
+    types::MirrorDim {
+        x: d.x,
+        y: d.y,
+        w: d.w,
+        h: d.h,
+    }
+}
+
+const fn to_wit_rgb(c: HexColor) -> Rgb {
+    Rgb {
+        r: c.r,
+        g: c.g,
+        b: c.b,
     }
 }
 
 #[derive(Default, Debug)]
-pub struct FlattenedInput {
-    pub layout: Option<Arc<String>>,
-    pub repeat_rate: Option<i32>,
-    pub repeat_delay: Option<i32>,
-    pub sensitivity: Option<Sensitivity>,
+struct FlattenedInput {
+    layout: Option<Arc<String>>,
+    repeat_rate: Option<i32>,
+    repeat_delay: Option<i32>,
+    sensitivity: Option<Sensitivity>,
 }
 
 #[derive(Default, Debug)]
-pub struct FlattenedTheme {
-    pub background: Option<HexColor>,
-    pub ninb_anchor: Option<NinbAnchor>,
-    pub cursor_theme: Option<Arc<String>>,
-    pub cursor_icon: Option<Arc<String>>,
-    pub cursor_size: Option<u32>,
+struct FlattenedTheme {
+    background: Option<HexColor>,
+    ninb_anchor: Option<NinbAnchor>,
+    cursor_theme: Option<Arc<String>>,
+    cursor_icon: Option<Arc<String>>,
+    cursor_size: Option<u32>,
 }
 
 #[derive(Default, Debug)]
-pub struct FlattenedScene {
-    pub resolution: Option<Resolution>,
-    pub input: FlattenedInput,
-    pub theme: FlattenedTheme,
-    pub actions: HashMap<(Arc<String>, Gamestate), BindingWithDefinitionSite>,
-    pub remaps: Vec<Arc<Remap>>,
-    pub mirrors: Vec<Arc<Mirror>>,
-    pub images: Vec<Arc<Image>>,
+struct FlattenedScene {
+    resolution: Option<Resolution>,
+    input: FlattenedInput,
+    theme: FlattenedTheme,
+    actions_by_key: HashMap<(Arc<String>, Gamestate), ActionId>,
+    actions: BTreeSet<ActionId>,
+    remaps: BTreeSet<RemapId>,
+    mirrors: BTreeSet<MirrorId>,
+    images: BTreeSet<ImageId>,
 }
 
 impl FlattenedScene {
-    fn new<'a>(lower: impl IntoIterator<Item = &'a Self>, s: &Scene) -> Self {
+    fn new<'a>(
+        lower: impl IntoIterator<Item = &'a Self>,
+        scene_id: SceneId,
+        s: &Scene,
+        arenas: &mut EntityArenas,
+    ) -> Self {
         let mut value = Self::default();
 
-        for scene in lower {
-            if let Some(v) = scene.theme.background {
+        for parent in lower {
+            if let Some(v) = parent.theme.background {
                 value.theme.background = Some(v);
             }
-            if let Some(v) = scene.theme.ninb_anchor {
+            if let Some(v) = parent.theme.ninb_anchor {
                 value.theme.ninb_anchor = Some(v);
             }
-            if let Some(ref v) = scene.theme.cursor_theme {
-                value.theme.cursor_theme = Some(v.clone());
+            if let Some(ref v) = parent.theme.cursor_theme {
+                value.theme.cursor_theme = Some(Arc::clone(v));
             }
-            if let Some(ref v) = scene.theme.cursor_icon {
-                value.theme.cursor_icon = Some(v.clone());
+            if let Some(ref v) = parent.theme.cursor_icon {
+                value.theme.cursor_icon = Some(Arc::clone(v));
             }
-            if let Some(v) = scene.theme.cursor_size {
+            if let Some(v) = parent.theme.cursor_size {
                 value.theme.cursor_size = Some(v);
             }
-            if let Some(ref v) = scene.input.layout {
-                value.input.layout = Some(v.clone());
+            if let Some(ref v) = parent.input.layout {
+                value.input.layout = Some(Arc::clone(v));
             }
-            if let Some(v) = scene.input.repeat_rate {
+            if let Some(v) = parent.input.repeat_rate {
                 value.input.repeat_rate = Some(v);
             }
-            if let Some(v) = scene.input.repeat_delay {
+            if let Some(v) = parent.input.repeat_delay {
                 value.input.repeat_delay = Some(v);
             }
-            if let Some(ref v) = scene.input.sensitivity {
+            if let Some(ref v) = parent.input.sensitivity {
                 value.input.sensitivity = Some(v.clone());
             }
-            if let Some(ref v) = scene.resolution {
+            if let Some(ref v) = parent.resolution {
                 value.resolution = Some(v.clone());
             }
 
-            value.actions.extend(scene.actions.clone());
-            value.remaps.extend(scene.remaps.clone());
-            value.mirrors.extend(scene.mirrors.clone());
-            value.images.extend(scene.images.clone());
+            value
+                .actions_by_key
+                .extend(parent.actions_by_key.iter().map(|(k, &v)| (k.clone(), v)));
+            value.remaps.extend(parent.remaps.iter().copied());
+            value.mirrors.extend(parent.mirrors.iter().copied());
+            value.images.extend(parent.images.iter().copied());
         }
 
         if let Some(ref theme) = s.theme {
@@ -327,10 +682,10 @@ impl FlattenedScene {
                 value.theme.ninb_anchor = Some(v);
             }
             if let Some(ref v) = theme.cursor_theme {
-                value.theme.cursor_theme = Some(v.clone());
+                value.theme.cursor_theme = Some(Arc::clone(v));
             }
             if let Some(ref v) = theme.cursor_icon {
-                value.theme.cursor_icon = Some(v.clone());
+                value.theme.cursor_icon = Some(Arc::clone(v));
             }
             if let Some(v) = theme.cursor_size {
                 value.theme.cursor_size = Some(v);
@@ -338,7 +693,7 @@ impl FlattenedScene {
         }
 
         if let Some(ref v) = s.input.layout {
-            value.input.layout = Some(v.clone());
+            value.input.layout = Some(Arc::clone(v));
         }
         if let Some(v) = s.input.repeat_rate {
             value.input.repeat_rate = Some(v);
@@ -353,82 +708,125 @@ impl FlattenedScene {
             value.resolution = Some(v.clone());
         }
 
-        value.actions.extend(
-            s.actions
-                .iter()
-                .map(|x| ((x.key.clone(), x.when), (x.clone(), s.name.clone()))),
-        );
-        value.remaps.extend(s.remaps.clone());
-        value.mirrors.extend(s.mirrors.clone());
-        value.images.extend(s.images.clone());
+        for bind in &s.actions {
+            let id = arenas.alloc_action(Arc::clone(bind), scene_id);
+            value
+                .actions_by_key
+                .insert((Arc::clone(&bind.key), bind.when), id);
+        }
+        value.actions = value.actions_by_key.values().copied().collect();
+
+        for remap in &s.remaps {
+            value.remaps.insert(arenas.alloc_remap(Arc::clone(remap)));
+        }
+        for mirror in &s.mirrors {
+            value
+                .mirrors
+                .insert(arenas.alloc_mirror(Arc::clone(mirror)));
+        }
+        for image in &s.images {
+            value.images.insert(arenas.alloc_image(Arc::clone(image)));
+        }
 
         value
     }
 }
 
-fn resolve_scene_graph(profile: &Profile) -> miette::Result<HashMap<Arc<String>, FlattenedScene>> {
-    let scene_name_map = profile
-        .scenes
-        .iter()
-        .map(|x| (x.name.clone(), x))
-        .collect::<HashMap<_, _>>();
-
+fn resolve_scene_graph(profile: &Profile, arenas: &mut EntityArenas) -> Result<CompiledProfile> {
+    let mut scene_names = HashMap::with_capacity(profile.scenes.len());
     // edge weight represents the order of scene extension so later extensions have a higher weight
-    let mut digraph = DiGraph::<Arc<String>, usize>::new();
+    let mut digraph = DiGraph::<SceneId, usize>::new();
+    let mut node_indexes: Vec<NodeIndex> = Vec::with_capacity(profile.scenes.len());
 
-    let node_indexes = scene_name_map
-        .clone()
-        .into_keys()
-        .map(|name| (name.clone(), digraph.add_node(name)))
-        .collect::<BiMap<_, _>>();
+    for (idx, scene) in profile.scenes.iter().enumerate() {
+        let scene_id = SceneId(idx);
+        if scene_names
+            .insert(Arc::clone(&scene.name), scene_id)
+            .is_some()
+        {
+            return Err(miette::miette!(
+                "duplicate scene {:?} in profile {:?}",
+                scene.name,
+                profile.name
+            ));
+        }
+        node_indexes.push(digraph.add_node(scene_id));
+    }
 
-    for (name, scene) in &scene_name_map {
-        let index = node_indexes
-            .get_by_left(name)
-            .expect("just-inserted node to exist");
+    let default_scene = scene_names
+        .get(&profile.default_scene)
+        .copied()
+        .ok_or_else(|| {
+            miette::miette!(
+                "default-scene {:?} not found in profile {:?}",
+                profile.default_scene,
+                profile.name
+            )
+        })?;
 
-        for (weight, extension) in scene.extends.clone().iter().enumerate() {
-            let extends_index = node_indexes
-                .get_by_left(extension)
-                .expect("just-inserted node to exist");
+    for (idx, scene) in profile.scenes.iter().enumerate() {
+        let index = node_indexes[idx];
 
-            digraph.add_edge(*extends_index, *index, weight);
+        for (weight, extension) in scene.extends.iter().enumerate() {
+            let Some(&extends_id) = scene_names.get(extension) else {
+                return Err(miette::miette!(
+                    "scene {:?} extends unknown scene {:?} in profile {:?}",
+                    scene.name,
+                    extension,
+                    profile.name
+                ));
+            };
+
+            digraph.add_edge(node_indexes[extends_id.0], index, weight);
         }
     }
 
-    let mut flattened = HashMap::<NodeIndex, FlattenedScene>::new();
-
-    for scene_index in toposort(&digraph, None).map_err(|cycle| {
+    let sorted = toposort(&digraph, None).map_err(|cycle| {
+        let scene_id = digraph[cycle.node_id()];
         miette::miette!(
             help = "A cycle means that a scene depends on itself. You should check your `extend` keywords.",
-            "in profile {:?} there is a dependency cycle in involving scene {:?}",
+            "in profile {:?} there is a dependency cycle involving scene {:?}",
             profile.name,
-            node_indexes.get_by_right(&cycle.node_id()).unwrap()
+            profile.scenes[scene_id.0].name
         )
-    })? {
+    })?;
+
+    let mut flattened: Vec<Option<FlattenedScene>> =
+        (0..profile.scenes.len()).map(|_| None).collect();
+
+    for node_index in sorted {
         let mut incoming = digraph
-            .edges_directed(scene_index, Direction::Incoming)
-            .map(|e| (e.source(), e.weight()))
+            .edges_directed(node_index, Direction::Incoming)
+            .map(|e| (digraph[e.source()], *e.weight()))
             .collect::<Vec<_>>();
 
         // order extensions by weight, later higher
         incoming.sort_by_key(|(_, weight)| *weight);
 
-        let scene_name = &digraph[scene_index];
+        let scene_id = digraph[node_index];
+        let scene = &profile.scenes[scene_id.0];
 
-        flattened.insert(
-            scene_index,
-            FlattenedScene::new(incoming.iter().map(|x| flattened.get(&x.0).unwrap()), scene_name_map.get(scene_name).unwrap()),
+        let resolved = FlattenedScene::new(
+            incoming
+                .iter()
+                .map(|(parent_id, _)| flattened[parent_id.0].as_ref().expect("toposort order")),
+            scene_id,
+            scene,
+            arenas,
         );
+
+        flattened[scene_id.0] = Some(resolved);
     }
 
-    Ok(flattened
+    let scenes = flattened
         .into_iter()
-        .map(|(index, flattened)| {
-            (
-                node_indexes.get_by_right(&index).unwrap().clone(),
-                flattened,
-            )
-        })
-        .collect())
+        .map(|scene| scene.expect("toposort visits every scene"))
+        .collect();
+
+    Ok(CompiledProfile {
+        name: Arc::clone(&profile.name),
+        default_scene,
+        scene_names,
+        scenes,
+    })
 }
