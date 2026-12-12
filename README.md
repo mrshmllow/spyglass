@@ -18,8 +18,8 @@ little experimental minecraft compositor for speedrunning. currently, the plan i
 - [ ] WebP / GIF animated images
 - [x] Actions
 - [x] Sensitivity
-- [x] Lua API
-- [ ] XWayland support
+- [ ] Lua API
+- [x] XWayland support
 - [ ] Ninjabrainbot (Multiple top level guests)
 - [ ] Documentation
 
