@@ -876,8 +876,7 @@ impl XdgDecorationHandler for Guest {
         toplevel.with_pending_state(|state| {
             state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
-
-        self.configure_top_level();
+        toplevel.send_configure();
     }
 
     fn request_mode(
@@ -888,14 +887,14 @@ impl XdgDecorationHandler for Guest {
         toplevel.with_pending_state(|state| {
             state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
-
-        self.configure_top_level();
+        toplevel.send_configure();
     }
 
     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
         toplevel.with_pending_state(|state| {
             state.decoration_mode = Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
         });
+        toplevel.send_configure();
     }
 
     fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {}
