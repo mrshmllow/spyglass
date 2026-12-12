@@ -16,6 +16,7 @@ use smithay::{
             XDG_TOPLEVEL_ROLE,
             decoration::{XdgDecorationHandler, XdgDecorationState},
         },
+        viewporter::ViewporterState,
     },
 };
 
@@ -119,6 +120,8 @@ pub struct Guest {
     pointer_warp_manager: Option<PointerWarpManager>,
     #[expect(dead_code)]
     xdg_decoration_state: XdgDecorationState,
+    #[expect(dead_code)]
+    viewporter_state: ViewporterState,
 
     pub buffer: Option<WlBuffer>,
 
@@ -202,10 +205,9 @@ impl Guest {
             None
         };
 
-        let xdg_decoration_state = XdgDecorationState::new::<Self>(display);
-
         Ok(Self {
-            xdg_decoration_state,
+            xdg_decoration_state: XdgDecorationState::new::<Self>(display),
+            viewporter_state: ViewporterState::new::<Self>(display),
             display: display.clone(),
             requests: Vec::new(),
             output,
