@@ -162,24 +162,6 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
         }])
     }
 
-    fn get_remap_table(
-        &self,
-    ) -> ::core::result::Result<Vec<exports::spyglass::config::plugin::RemapEntry>, DiagnosticTree>
-    {
-        Ok(self.config.borrow().get_remap_table())
-    }
-
-    fn get_resolution(&self) -> ::core::option::Option<(u32, u32)> {
-        self.config
-            .borrow()
-            .get_resolution()
-            .map(|res| (res.0, res.1))
-    }
-
-    fn get_actions(&self) -> ::core::result::Result<Vec<Binding>, DiagnosticTree> {
-        Ok(self.config.borrow().get_actions())
-    }
-
     fn action_callback(
         &self,
         id: BindingId,
@@ -190,29 +172,39 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             .action_callback(id, s)
             .map_err(|err| to_wit_tree(err.as_ref(), None))
     }
+}
 
-    fn get_mirrors(&self) -> ::core::result::Result<Vec<types::Mirror>, DiagnosticTree> {
-        Ok(self.config.borrow().get_mirrors())
+impl EngineImpl {
+    fn get_mirrors(&self) -> Vec<types::Mirror> {
+        self.config.borrow().get_mirrors()
     }
 
-    fn get_cursor(
-        &self,
-    ) -> ::core::result::Result<exports::spyglass::config::plugin::CursorConfig, DiagnosticTree>
-    {
-        Ok(self.config.borrow().get_cursor_config())
-    }
-
-    fn get_background(&self) -> ::core::result::Result<Rgb, DiagnosticTree> {
+    fn get_background(&self) -> Rgb {
         let bg = self.config.borrow().get_background();
-        Ok(Rgb {
+        Rgb {
             r: bg.r,
             g: bg.g,
             b: bg.b,
-        })
+        }
     }
 
-    fn get_images(&self) -> ::core::result::Result<Vec<types::Image>, DiagnosticTree> {
-        Ok(self.config.borrow().get_images())
+    fn get_images(&self) -> Vec<types::Image> {
+        self.config.borrow().get_images()
+    }
+
+    fn get_remap_table(&self) -> Vec<exports::spyglass::config::plugin::RemapEntry> {
+        self.config.borrow().get_remap_table()
+    }
+
+    fn get_resolution(&self) -> Option<(u32, u32)> {
+        self.config
+            .borrow()
+            .get_resolution()
+            .map(|res| (res.0, res.1))
+    }
+
+    fn get_actions(&self) -> Vec<Binding> {
+        self.config.borrow().get_actions()
     }
 }
 

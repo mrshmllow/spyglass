@@ -225,14 +225,6 @@ interface plugin {
         init: func() -> result<initial, diagnostic-tree>;
         tick: func() -> result<list<window>, diagnostic-tree>;
 
-        get-remap-table: func() -> result<list<remap-entry>, diagnostic-tree>;
-        get-resolution: func() -> option<resolution>;
-        get-actions: func() -> result<list<binding>, diagnostic-tree>;
-        get-mirrors: func() -> result<list<mirror>, diagnostic-tree>;
-        get-cursor: func() -> result<cursor-config, diagnostic-tree>;
-        get-background: func() -> result<rgb, diagnostic-tree>;
-        get-images: func() -> result<list<image>, diagnostic-tree>;
-
         action-callback: func(id: binding-id, s: keystate) -> result<disposition, diagnostic-tree>;
     }
 }
