@@ -20,9 +20,9 @@ little experimental minecraft compositor for speedrunning. currently, the plan i
 - [x] Actions
 - [x] Sensitivity
 - [ ] Lua API
-- [x] XWayland support
-- [ ] Multiple top-level guests
-    - [ ] Ninjabrainbot
+- [ ] Ninjabrainbot
+    - [x] XWayland support
+    - [ ] Multiple top-level guests
     - [ ] Pop-out Ninjabrainbot
 - [ ] Clipboard Sharing
 - [ ] Documentation
