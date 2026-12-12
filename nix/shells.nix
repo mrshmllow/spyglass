@@ -45,6 +45,7 @@
           pkgs.alsa-lib
 
           pkgs.xwayland-satellite
+          pkgs.zensical
         ];
 
         env.SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;
