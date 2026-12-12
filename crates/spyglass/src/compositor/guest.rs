@@ -779,15 +779,20 @@ impl CompositorHandler for Guest {
         if get_role(surface) != Some(XDG_TOPLEVEL_ROLE) {
             return;
         }
-
         if self.surface.as_ref() != Some(surface) {
+            if let Some(prev) = self.surface.take() {
+                self.output.leave(&prev);
+            }
+
+            self.output.enter(surface);
             let serial = SERIAL_COUNTER.next_serial();
+
             self.keyboard_handle
                 .clone()
                 .set_focus(self, Some(surface.clone()), serial);
+            self.surface = Some(surface.clone());
         }
 
-        self.surface = Some(surface.clone());
         self.dirty = true;
     }
 }
@@ -815,7 +820,9 @@ impl XdgShellHandler for Guest {
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         info!(top_level = ?surface, "new toplevel");
+        self.output.enter(surface.wl_surface());
         self.top_level = Some(surface);
+        self.last_configured = None;
         self.configure_top_level();
     }
 
@@ -836,7 +843,11 @@ impl XdgShellHandler for Guest {
         surface.send_repositioned(token);
     }
 
-    fn toplevel_destroyed(&mut self, _surface: ToplevelSurface) {
+    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+        self.output.leave(surface.wl_surface());
+        if self.surface.as_ref() == Some(surface.wl_surface()) {
+            self.surface = None;
+        }
         self.top_level = None;
         self.last_configured = None;
     }
