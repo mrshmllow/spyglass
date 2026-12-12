@@ -253,6 +253,7 @@ struct EffectiveSnapshot {
     remaps: BTreeSet<RemapId>,
     mirrors: BTreeSet<MirrorId>,
     images: BTreeSet<ImageId>,
+    sensitivity: Sensitivity,
 }
 
 fn project(compiled: &CompiledConfig, state: RuntimeState) -> EffectiveSnapshot {
@@ -271,6 +272,7 @@ fn project(compiled: &CompiledConfig, state: RuntimeState) -> EffectiveSnapshot 
         remaps: scene.remaps.clone(),
         mirrors: scene.mirrors.clone(),
         images: scene.images.clone(),
+        sensitivity: scene.input.sensitivity.clone(),
     }
 }
 
@@ -345,6 +347,12 @@ fn diff(
             events.push(ConfigEvent::Cursor(CursorConfig::from(&next.cursor)));
         }
 
+        if prev.sensitivity != next.sensitivity {
+            events.push(ConfigEvent::Sensitivity(types::Sensitivity {
+                value: *next.sensitivity.value.0,
+            }));
+        }
+
         // Emit removals before additions so replacing a binding/remap on the same key never
         // collides with the previous entry on the host.
         for &id in prev.actions.difference(&next.actions) {
@@ -389,6 +397,9 @@ fn diff(
         ));
         events.push(ConfigEvent::Background(to_wit_rgb(next.background)));
         events.push(ConfigEvent::Cursor(CursorConfig::from(&next.cursor)));
+        events.push(ConfigEvent::Sensitivity(types::Sensitivity {
+            value: *next.sensitivity.value.0,
+        }));
 
         for &id in &next.actions {
             events.push(ConfigEvent::Action(ActionEvent::Added(
@@ -437,6 +448,9 @@ fn format_emit_errors(events: &[ConfigEvent], errors: &[EmitError]) -> Report {
             }
             EmitErrorKind::InvalidResolution => {
                 msg.push_str("invalid resolution");
+            }
+            EmitErrorKind::InvalidSensitivity => {
+                msg.push_str("invalid sensitivity");
             }
         }
         if let Some(ev) = events.get(err.index as usize) {
@@ -536,6 +550,10 @@ impl Config {
         self.current_scene().resolution.clone()
     }
 
+    pub fn get_sensitivity(&self) -> Sensitivity {
+        self.current_scene().input.sensitivity.clone()
+    }
+
     pub fn get_images(&self) -> Vec<types::Image> {
         self.current_scene()
             .images
@@ -601,7 +619,7 @@ struct FlattenedInput {
     layout: Option<Arc<String>>,
     repeat_rate: Option<i32>,
     repeat_delay: Option<i32>,
-    sensitivity: Option<Sensitivity>,
+    sensitivity: Sensitivity,
 }
 
 #[derive(Default, Debug)]
@@ -659,13 +677,11 @@ impl FlattenedScene {
             if let Some(v) = parent.input.repeat_delay {
                 value.input.repeat_delay = Some(v);
             }
-            if let Some(ref v) = parent.input.sensitivity {
-                value.input.sensitivity = Some(v.clone());
-            }
             if let Some(ref v) = parent.resolution {
                 value.resolution = Some(v.clone());
             }
 
+            value.input.sensitivity = parent.input.sensitivity.clone();
             value
                 .actions_by_key
                 .extend(parent.actions_by_key.iter().map(|(k, &v)| (k.clone(), v)));
@@ -701,9 +717,9 @@ impl FlattenedScene {
         if let Some(v) = s.input.repeat_delay {
             value.input.repeat_delay = Some(v);
         }
-        if let Some(ref v) = s.input.sensitivity {
-            value.input.sensitivity = Some(v.clone());
-        }
+
+        value.input.sensitivity = s.input.sensitivity.clone().unwrap_or_default();
+
         if let Some(ref v) = s.resolution {
             value.resolution = Some(v.clone());
         }

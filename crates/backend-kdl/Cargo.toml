@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 hex_color = "3.0.0"
 knus = "3.4.1"
 miette.workspace = true
+ordered-float = "5.5.1"
 petgraph = "0.8.3"
 wit-bindgen.workspace = true
 

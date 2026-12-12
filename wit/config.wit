@@ -54,6 +54,10 @@ interface types {
         size: option<u32>,
     }
 
+    record sensitivity {
+        value: f64,
+    }
+
     enum severity {
         advice,
         warning,
@@ -104,6 +108,7 @@ interface host {
         image,
         mirror-dim,
         binding-id,
+        sensitivity
     };
 
     type resolution = tuple<u32, u32>;
@@ -167,6 +172,7 @@ interface host {
         remap(remap-event),
         mirror(mirror-event),
         image(image-event),
+        sensitivity(sensitivity)
     }
 
     record emit-error {
@@ -182,6 +188,7 @@ interface host {
         unknown-id(u32),
         duplicate-id(u32),
         invalid-resolution,
+        invalid-sensitivity,
     }
 
     log: func(msg: string);

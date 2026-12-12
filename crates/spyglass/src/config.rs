@@ -6,7 +6,7 @@ use std::{fmt::Display, path::PathBuf, sync::Mutex};
 use miette::{Context, IntoDiagnostic, LabeledSpan, NamedSource, SourceCode};
 use rgb::Rgb;
 use send_wrapper::SendWrapper;
-use smithay::utils::{Physical, Point, Rectangle, Size};
+use smithay::utils::{Physical, Point, Rectangle, Scale, Size};
 use tracing::{info, instrument};
 use wasmtime::Precompiled;
 use wasmtime::component::{HasSelf, ResourceAny};
@@ -77,6 +77,8 @@ pub struct CurrentConfig {
     pub current_remaps: HashMap<u32, BTreeMap<Modifiers, PlainBinding>>,
     pub mirrors: HashMap<u32, crate::compositor::app::Mirror>,
     pub images: HashMap<u32, crate::compositor::app::Image>,
+
+    pub sensitivity: Scale<f64>,
 }
 
 impl WasiView for ConfigEngineState {
@@ -236,6 +238,13 @@ impl ConfigEngineState {
             ConfigEvent::Remap(ev) => self.handle_remap_event(ev, transaction)?,
             ConfigEvent::Mirror(ev) => Self::handle_mirror_event(ev, transaction)?,
             ConfigEvent::Image(ev) => self.handle_image_event(ev, transaction)?,
+            ConfigEvent::Sensitivity(sensitivity) => {
+                if !sensitivity.value.is_finite() || sensitivity.value <= 0.0 {
+                    return Err(EmitErrorKind::InvalidSensitivity);
+                }
+
+                transaction.sensitivity = Scale::<f64>::from(sensitivity.value);
+            }
         }
 
         Ok(())
@@ -666,6 +675,7 @@ impl ConfigEngine {
                     current_remaps: HashMap::new(),
                     mirrors: HashMap::new(),
                     images: HashMap::new(),
+                    sensitivity: Scale::from(1.0),
                 },
                 host_config_path: host_config_path.clone(),
                 ctx: builder.build(),
@@ -744,6 +754,10 @@ impl ConfigEngine {
             .map_err(Box::new)?;
 
         Ok(disposition)
+    }
+
+    pub(crate) fn get_sensitivity(&self) -> &Scale<f64> {
+        &self.store.data().current.sensitivity
     }
 
     pub(crate) fn get_resolution(&self) -> Option<Size<i32, Physical>> {

@@ -3,6 +3,7 @@ pub mod colour;
 mod fit;
 mod guest;
 mod host;
+mod pointer;
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
@@ -12,6 +13,7 @@ use smithay::reexports::wayland_server::Display;
 use tracing::info;
 use wayland_client::{Connection, globals::registry_queue_init};
 
+use crate::compositor::pointer::RelativeMotionScaler;
 use crate::compositor::{app::App, guest::Guest, host::Host};
 use crate::config::ConfigEngine;
 use crate::error::SpyglassError;
@@ -64,6 +66,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         resolution_override: None,
         remap_holds: HashMap::new(),
         image_loader_sender,
+        motion_scaler: RelativeMotionScaler::default(),
     };
 
     let socket_name = app.init(display, queue, &handle)?;

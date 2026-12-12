@@ -33,6 +33,7 @@ use crate::{
     compositor::{
         guest::{Guest, ServerClient},
         host::{Host, OutputInfo},
+        pointer::RelativeMotionScaler,
     },
     config::{ConfigEngine, spyglass::config::types::Disposition},
     error::SpyglassError,
@@ -167,6 +168,8 @@ pub struct App {
     pub(crate) remap_holds: HashMap<u32, RemapHold>,
 
     pub(crate) image_loader_sender: mpsc::Sender<ImageLoaderMsg>,
+
+    pub(crate) motion_scaler: RelativeMotionScaler,
 }
 
 impl App {
@@ -387,6 +390,24 @@ impl App {
     #[expect(clippy::too_many_lines)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
+            if let HostEvent::PointerRelativeMotion {
+                delta,
+                delta_unaccel,
+                time,
+            } = ev
+            {
+                let sens = *self.config.get_sensitivity();
+                if let Some((delta, delta_unaccel)) =
+                    self.motion_scaler.scale(delta, delta_unaccel, sens)
+                {
+                    self.guest.handle(HostEvent::PointerRelativeMotion {
+                        delta,
+                        delta_unaccel,
+                        time,
+                    });
+                }
+                continue;
+            }
             if let HostEvent::Configure { size, ref states } = ev {
                 self.host_size = Some(size);
 
@@ -557,6 +578,10 @@ impl App {
             match ev {
                 HostEvent::PointerUnlocked => {
                     self.ui_active = true;
+                    self.motion_scaler.reset();
+                }
+                HostEvent::PointerLeave => {
+                    self.motion_scaler.reset();
                 }
                 HostEvent::PointerLocked => {
                     self.ui_active = false;

@@ -154,6 +154,10 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
                 Element::Text(format!("mirrors: {:?}", self.get_mirrors())),
                 Element::Text(format!("background: {:?}", self.get_background())),
                 Element::Text(format!("images: {:?}", self.get_images())),
+                Element::Text(format!(
+                    "sensitivity: {:?}",
+                    self.config.borrow().get_sensitivity()
+                )),
             ],
         }])
     }

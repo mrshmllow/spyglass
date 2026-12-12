@@ -1,17 +1,34 @@
 use std::{path::PathBuf, sync::Arc};
 
 use hex_color::HexColor;
+use knus::{
+    DecodeScalar,
+    ast::{Literal, TypeName},
+    decode::Context,
+    errors::DecodeError,
+    span::Spanned,
+    traits::ErrorSpan,
+};
+use ordered_float::NotNan;
 
-#[derive(Default, Clone, Debug, PartialEq, knus::Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct NotNanFloat(pub NotNan<f64>);
+
+#[derive(Clone, Debug, PartialEq, knus::Decode, Eq)]
 pub struct Sensitivity {
-    #[knus(argument, default = 1.0)]
-    pub value: f64,
-
-    #[knus(property, default)]
-    pub raw: Option<f64>,
+    #[knus(argument)]
+    pub value: NotNanFloat,
 }
 
-#[derive(Default, Debug, PartialEq, knus::Decode)]
+impl Default for Sensitivity {
+    fn default() -> Self {
+        Self {
+            value: NotNanFloat(NotNan::new(1.0).unwrap()),
+        }
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 pub struct Input {
     /// Will override the parent wayland session's value.
     #[knus(child, unwrap(argument))]
@@ -136,7 +153,7 @@ pub struct Mirror {
 #[derive(Debug, Hash, PartialEq, Eq, Default, knus::Decode, Clone)]
 pub struct Resolution(#[knus(argument)] pub u32, #[knus(argument)] pub u32);
 
-#[derive(Debug, PartialEq, Default, knus::Decode)]
+#[derive(Debug, PartialEq, Eq, Default, knus::Decode)]
 pub struct Scene {
     #[knus(argument)]
     pub name: Arc<String>,
@@ -163,7 +180,7 @@ pub struct Scene {
     pub images: Vec<Arc<Image>>,
 }
 
-#[derive(Debug, PartialEq, Default, knus::Decode)]
+#[derive(Debug, PartialEq, Eq, Default, knus::Decode)]
 pub struct Profile {
     #[knus(argument)]
     pub name: Arc<String>,
@@ -178,7 +195,7 @@ pub struct Profile {
     pub input: Input,
 }
 
-#[derive(Debug, PartialEq, Default, knus::Decode)]
+#[derive(Debug, PartialEq, Eq, Default, knus::Decode)]
 pub struct KdlConfig {
     #[knus(children(name = "profile"))]
     pub profiles: Vec<Arc<Profile>>,
@@ -191,4 +208,21 @@ pub struct KdlConfig {
 
     #[knus(child, default = false)]
     pub tearing: bool,
+}
+
+impl<S: ErrorSpan> DecodeScalar<S> for NotNanFloat {
+    fn type_check(type_name: &Option<Spanned<TypeName, S>>, ctx: &mut Context<S>) {
+        <f64 as DecodeScalar<S>>::type_check(type_name, ctx);
+    }
+
+    fn raw_decode(
+        value: &Spanned<Literal, S>,
+        ctx: &mut Context<S>,
+    ) -> Result<Self, DecodeError<S>> {
+        let f = <f64 as DecodeScalar<S>>::raw_decode(value, ctx)?;
+
+        NotNan::new(f)
+            .map(NotNanFloat)
+            .map_err(|e| DecodeError::conversion(value, e))
+    }
 }
