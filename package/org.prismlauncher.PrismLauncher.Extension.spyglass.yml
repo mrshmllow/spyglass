@@ -1,0 +1,52 @@
+id: org.prismlauncher.PrismLauncher.Extension.spyglass
+runtime: org.prismlauncher.PrismLauncher
+runtime-version: 'stable'
+branch: stable
+sdk: org.kde.Sdk//6.11
+build-extension: true
+
+build-options:
+  prefix: /app/extensions/spyglass
+  prepend-path: /run/build/spyglass/toolchain/bin:/app/extensions/spyglass/bin
+  prepend-pkg-config-path: /app/extensions/spyglass/lib/pkgconfig
+  prepend-ld-library-path: /run/build/spyglass/toolchain/lib:/app/extensions/spyglass/lib
+  env:
+    CARGO_HOME: /run/build/spyglass/cargo
+    RUSTC: /run/build/spyglass/toolchain/bin/rustc
+
+modules:
+  - name: spyglass
+    buildsystem: simple
+    build-commands:
+      - ./rust-host/install.sh --prefix="$PWD/toolchain" --components=rustc,cargo,rust-std-$(uname -m)-unknown-linux-gnu --disable-ldconfig
+      - ./rust-std-wasm32-wasip2/install.sh --prefix="$PWD/toolchain" --disable-ldconfig
+
+      - cargo --offline build -r -v -p precompile-wasm
+      - cargo --offline build --target wasm32-wasip2 --profile wasm-release -v -p backend-kdl
+
+      - ./target/release/precompile-wasm target/wasm32-wasip2/wasm-release/backend_kdl.wasm guest.cwasm
+
+      - SPYGLASS_KDL_CWASM="$PWD/guest.cwasm" cargo --offline build -r -v
+      - install -Dm755 target/release/spyglass /app/extensions/spyglass/bin/spyglass
+    sources:
+      - type: dir
+        path: ../.
+        skip:
+          - package
+          - target
+      - cargo-sources.json
+      - type: archive
+        only-arches: [x86_64]
+        url: https://static.rust-lang.org/dist/rust-1.98.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 5326b36c53de11d148c8f8dab6553a3d1006c2cfd32123683073fad3c302605b
+        dest: rust-host
+      - type: archive
+        only-arches: [aarch64]
+        url: https://static.rust-lang.org/dist/rust-1.98.1-aarch64-unknown-linux-gnu.tar.xz
+        sha256: 0b514a8cc1cbcd939bff0f151661fe58b6ea5c7a7f645a5098c69e32e8c1e0a2
+        dest: rust-host
+      - type: archive
+        url: https://static.rust-lang.org/dist/rust-std-1.98.1-wasm32-wasip2.tar.xz
+        # https://static.rust-lang.org/dist/rust-std-1.98.1-wasm32-wasip2.tar.xz.sha256
+        sha256: efb0d2df60c97ab652d9cccd41b1e21b4c370fe5da6b66ad5f1466bac26c4195
+        dest: rust-std-wasm32-wasip2
