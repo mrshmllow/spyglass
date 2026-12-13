@@ -16,6 +16,7 @@ use tracing::{debug, error, info};
 use wayland_client::WEnum;
 use wayland_client::protocol::wl_callback;
 use wayland_client::protocol::wl_callback::WlCallback;
+use wayland_client::protocol::wl_data_device::WlDataDevice;
 use wayland_client::protocol::wl_keyboard::KeyState;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
@@ -200,6 +201,7 @@ pub struct Host {
     relative_pointer: Option<ZwpRelativePointerV1>,
 
     latest_wl_pointer_enter_serial: Option<u32>,
+    latest_input_serial: Option<u32>,
     latest_pointer_pos: Option<Point<f64, Logical>>,
 
     pointer_locked: bool,
@@ -220,6 +222,9 @@ pub struct Host {
     // the last cursor config & scale the cursor was configured to be. this is so that we dont
     // endlessly re-load the cursor on reconfigure
     last_cursor_config: (CursorConfig, i32),
+
+    data_device_manager: WlDataDeviceManager,
+    data_device: Option<WlDataDevice>,
 }
 
 impl Host {
@@ -265,9 +270,12 @@ impl Host {
             decoration
         });
 
+        let data_device_manager = bind::<WlDataDeviceManager>(globals, qh)?;
+
         let registry = globals.registry();
         let mut outputs = HashMap::new();
         let mut seat = None;
+        let mut data_device = None;
 
         for global in globals.contents().clone_list() {
             if global.interface == WlOutput::interface().name {
@@ -279,8 +287,11 @@ impl Host {
             }
 
             if global.interface == WlSeat::interface().name {
-                seat =
-                    Some(registry.bind::<WlSeat, _, _>(global.name, global.version.min(5), qh, ()));
+                let new_seat =
+                    registry.bind::<WlSeat, _, _>(global.name, global.version.min(5), qh, ());
+
+                data_device = Some(data_device_manager.get_data_device(&new_seat, qh, ()));
+                seat = Some(new_seat);
             }
         }
 
@@ -300,6 +311,9 @@ impl Host {
         }
 
         Ok(Self {
+            latest_input_serial: None,
+            data_device,
+            data_device_manager,
             wants_tearing: matches!(preferred_presentation_hint, PresentationHint::Async)
                 && tearing_control.is_some(),
             compositor,
@@ -566,6 +580,9 @@ impl Host {
                 debug!("requesting host unfullscreen");
                 self.window.xdg_toplevel.unset_fullscreen();
             }
+            GuestRequest::SetClipboard { mime_types } => todo!(),
+            GuestRequest::ClearClipboard => todo!(),
+            GuestRequest::RecieveClipboard { mime_type, fd } => todo!(),
         }
     }
 
@@ -899,6 +916,9 @@ impl Dispatch<WlRegistry, GlobalListContents> for Host {
                 debug!("hotplugged WlOutput");
             } else if interface == WlSeat::interface().name {
                 let seat = registry.bind::<WlSeat, _, _>(name, version.min(5), qh, ());
+
+                state.data_device = Some(state.data_device_manager.get_data_device(&seat, qh, ()));
+
                 info!(?seat, "hotswapped to new seat");
                 state.seat = Some(seat);
             }
@@ -1025,8 +1045,9 @@ impl Dispatch<WlPointer, ()> for Host {
                 time,
                 button,
                 state: WEnum::Value(button_state),
-                ..
+                serial,
             } => {
+                state.latest_input_serial = Some(serial);
                 state.events.push(HostEvent::PointerButton {
                     time,
                     button,
@@ -1116,15 +1137,18 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 let keymap_string = state.xkb_state.lock().unwrap().set_keymap(fd, size);
                 state.events.push(HostEvent::KeyboardKeymap(keymap_string));
             }
-            wl_keyboard::Event::Enter { keys, .. } => {
+            wl_keyboard::Event::Enter { keys, serial, .. } => {
                 state.events.push(HostEvent::KeyboardEnter { _keys: keys });
+                state.latest_input_serial = Some(serial);
             }
             wl_keyboard::Event::Key {
                 key,
                 state: WEnum::Value(key_state),
                 time,
+                serial,
                 ..
             } => {
+                state.latest_input_serial = Some(serial);
                 state.events.push(HostEvent::KeyboardKey {
                     key,
                     state: key_state,
@@ -1289,6 +1313,7 @@ delegate_noop!(Host: WpPointerWarpV1);
 delegate_noop!(Host: WlRegion);
 delegate_noop!(Host: ignore ZxdgToplevelDecorationV1);
 delegate_noop!(Host: WpFractionalScaleManagerV1);
+delegate_noop!(Host: WlDataDevice);
 
 impl Dispatch<XdgWmBase, ()> for Host {
     fn event(

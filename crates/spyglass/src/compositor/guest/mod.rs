@@ -19,7 +19,7 @@ use smithay::{
             data_device::{
                 DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
             },
-            ext_data_control,
+            ext_data_control::{self, DataControlState},
         },
         shell::xdg::{
             XDG_TOPLEVEL_ROLE,
@@ -244,7 +244,16 @@ impl Guest {
             None
         };
 
+        let data_device_state = DataDeviceState::new::<Self>(display);
+        let data_control_state = DataControlState::new::<Self, _>(display, None, |client| {
+            info!(?client, "data control state accepted client");
+
+            true
+        });
+
         Ok(Self {
+            data_control_state,
+            data_device_state,
             xdg_decoration_state: XdgDecorationState::new::<Self>(display),
             viewporter_state: ViewporterState::new::<Self>(display),
             display: display.clone(),
