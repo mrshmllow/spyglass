@@ -172,6 +172,7 @@ impl HostPresenter {
     ) -> Result<(), SpyglassError> {
         self.imgui_context
             .update_imgui_io(host_size.1.to_f64(), host_size.0.to_f64());
+        let num_images_lading = self.num_images_loading();
 
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
@@ -194,27 +195,27 @@ impl HostPresenter {
 
             draw_image_quads(&mut frame, images, &self.image_textures)?;
 
-            if let Some(cursor_pos) = cursor_position {
-                draw_cursor_quad(&mut frame, &self.cursor, cursor_pos, host_size)?;
-            }
-
             for overlay in &textures.overlays {
                 draw_overlay_guest_quad(&mut frame, overlay, host_size.0)?;
+            }
+
+            if !imgui_data.is_empty() || num_images_lading.is_some() || !has_guest_texture {
+                self.imgui_context.render_config_imgui(
+                    imgui_data,
+                    has_guest_texture,
+                    num_images_lading,
+                    &self.glow_context,
+                )?;
+            }
+
+            if let Some(cursor_pos) = cursor_position {
+                draw_cursor_quad(&mut frame, &self.cursor, cursor_pos, host_size)?;
             }
 
             drop(frame.finish()?);
         }
 
         drop(target);
-
-        if !imgui_data.is_empty() || self.num_images_loading().is_some() || !has_guest_texture {
-            self.imgui_context.render_config_imgui(
-                imgui_data,
-                has_guest_texture,
-                self.num_images_loading(),
-                &self.glow_context,
-            )?;
-        }
 
         if request_frame {
             surface.frame(qh, ());
