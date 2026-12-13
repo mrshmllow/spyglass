@@ -92,6 +92,7 @@ use crate::config::spyglass::config::types::Initial;
 use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
 
+mod imgui_state;
 mod presenter;
 
 trait Global: Proxy + 'static {
@@ -960,7 +961,10 @@ impl Dispatch<WlPointer, ()> for Host {
 
                 state.latest_wl_pointer_enter_serial = Some(serial);
                 state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
-                state.presenter.state.pos = Some(Point::new(surface_x, surface_y));
+                state
+                    .presenter
+                    .imgui_context
+                    .set_pos(Some(Point::new(surface_x, surface_y)));
 
                 let (pos, host_size) = match state.window.phase {
                     Phase::Mapped { logical, physical } => {
@@ -981,7 +985,7 @@ impl Dispatch<WlPointer, ()> for Host {
             }
             wl_pointer::Event::Leave { .. } => {
                 state.events.push(HostEvent::PointerLeave);
-                state.presenter.state.pos = None;
+                state.presenter.imgui_context.set_pos(None);
                 state.latest_pointer_pos = None;
                 if !state.pointer_locked {
                     state.dirty = true;
@@ -993,7 +997,10 @@ impl Dispatch<WlPointer, ()> for Host {
                 surface_y,
             } => {
                 state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
-                state.presenter.state.pos = Some(Point::new(surface_x, surface_y));
+                state
+                    .presenter
+                    .imgui_context
+                    .set_pos(Some(Point::new(surface_x, surface_y)));
 
                 let (pos, host_size) = match state.window.phase {
                     Phase::Mapped { logical, physical } => {
@@ -1027,25 +1034,15 @@ impl Dispatch<WlPointer, ()> for Host {
                 });
                 state
                     .presenter
-                    .state
-                    .buttons
-                    .push((button, button_state == ButtonState::Pressed));
+                    .imgui_context
+                    .push_button((button, button_state == ButtonState::Pressed));
             }
             wl_pointer::Event::Axis {
                 time,
                 axis: WEnum::Value(axis),
                 value,
             } => {
-                #[expect(clippy::cast_possible_truncation)]
-                match axis {
-                    wl_pointer::Axis::HorizontalScroll => {
-                        state.presenter.state.scroll.0 -= value as f32;
-                    }
-                    wl_pointer::Axis::VerticalScroll => {
-                        state.presenter.state.scroll.1 -= value as f32;
-                    }
-                    _ => {}
-                }
+                state.presenter.imgui_context.recieve_scroll(axis, value);
 
                 state.events.push(HostEvent::PointerAxis {
                     axis,
@@ -1136,9 +1133,8 @@ impl Dispatch<WlKeyboard, ()> for Host {
 
                 state
                     .presenter
-                    .state
-                    .keys
-                    .push((key, key_state == KeyState::Pressed));
+                    .imgui_context
+                    .push_key((key, key_state == KeyState::Pressed));
             }
             wl_keyboard::Event::Modifiers {
                 mods_depressed,
