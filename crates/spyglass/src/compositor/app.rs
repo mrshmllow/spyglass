@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     ffi::OsString,
-    os::unix::net::UnixStream,
+    os::{fd::OwnedFd, unix::net::UnixStream},
     path::PathBuf,
     sync::{Arc, mpsc},
     time::Duration,
@@ -141,7 +141,7 @@ pub enum HostEvent {
 }
 
 /// guest -> host requests (minecraft -> outer window)
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum GuestRequest {
     PointerLock {
         is_locked: bool,
@@ -152,6 +152,15 @@ pub enum GuestRequest {
     },
     Fullscreen,
     UnFullscreen,
+
+    SetClipboard {
+        mime_types: Vec<String>,
+    },
+    ClearClipboard,
+    RecieveClipboard {
+        mime_type: String,
+        fd: Arc<OwnedFd>,
+    },
 }
 
 pub struct App {

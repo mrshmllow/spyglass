@@ -14,6 +14,13 @@ use smithay::{
         compositor::get_role,
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
         pointer_warp::{PointerWarpHandler, PointerWarpManager},
+        selection::{
+            SelectionHandler, SelectionTarget,
+            data_device::{
+                DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
+            },
+            ext_data_control,
+        },
         shell::xdg::{
             XDG_TOPLEVEL_ROLE,
             decoration::{XdgDecorationHandler, XdgDecorationState},
@@ -149,6 +156,9 @@ pub struct Guest {
     xdg_decoration_state: XdgDecorationState,
     #[expect(dead_code)]
     viewporter_state: ViewporterState,
+
+    data_device_state: DataDeviceState,
+    data_control_state: ext_data_control::DataControlState,
 
     pub buffer: Option<WlBuffer>,
 
@@ -928,6 +938,71 @@ impl SeatHandler for Guest {
 
     fn seat_state(&mut self) -> &mut smithay::input::SeatState<Self> {
         &mut self.seat_state
+    }
+
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Self::KeyboardFocus>) {
+        let client = focused.and_then(|s| self.display.get_client(s.id()).ok());
+        set_data_device_focus(&self.display, seat, client);
+    }
+}
+
+impl DataDeviceHandler for Guest {
+    fn data_device_state(&mut self) -> &mut DataDeviceState {
+        &mut self.data_device_state
+    }
+}
+
+impl WaylandDndGrabHandler for Guest {
+    fn dnd_requested<S: smithay::input::dnd::Source>(
+        &mut self,
+        _source: S,
+        _icon: Option<WlSurface>,
+        _seat: Seat<Self>,
+        _serial: Serial,
+        _type_: smithay::input::dnd::GrabType,
+    ) {
+    }
+}
+
+impl ext_data_control::DataControlHandler for Guest {
+    fn data_control_state(&mut self) -> &mut ext_data_control::DataControlState {
+        todo!()
+    }
+}
+
+impl SelectionHandler for Guest {
+    type SelectionUserData = ();
+
+    fn new_selection(
+        &mut self,
+        target: smithay::wayland::selection::SelectionTarget,
+        source: Option<smithay::wayland::selection::SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+        // todo check client owned
+        if target == SelectionTarget::Primary {
+            if let Some(source) = source {
+                self.requests.push(GuestRequest::SetClipboard {
+                    mime_types: source.mime_types(),
+                });
+            } else {
+                self.requests.push(GuestRequest::ClearClipboard);
+            }
+        }
+    }
+
+    fn send_selection(
+        &mut self,
+        _ty: smithay::wayland::selection::SelectionTarget,
+        mime_type: String,
+        fd: std::os::unix::prelude::OwnedFd,
+        _seat: Seat<Self>,
+        _user_data: &Self::SelectionUserData,
+    ) {
+        self.requests.push(GuestRequest::RecieveClipboard {
+            mime_type,
+            fd: fd.into(),
+        });
     }
 }
 
