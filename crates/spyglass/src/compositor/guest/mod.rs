@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use smithay::{
     backend::renderer::{
-        Renderer, Texture,
+        Renderer,
         gles::GlesTexture,
         glow::GlowRenderer,
         utils::{import_surface_tree, on_commit_buffer_handler, with_renderer_surface_state},
@@ -100,6 +100,12 @@ pub struct OverlayTextures {
     pub overlays: Vec<OverlayQuad>,
 }
 
+#[derive(Clone, Copy)]
+enum FocusedWindow {
+    Main,
+    Overlay(usize),
+}
+
 /// the inner guest, minecraf
 #[allow(clippy::struct_excessive_bools)]
 pub struct Guest {
@@ -146,6 +152,7 @@ pub struct Guest {
 
     is_pointer_over: bool,
     pointer_locked: bool,
+    last_host_size: Option<Size<i32, Physical>>,
 
     fullscreen: bool,
     activated: bool,
@@ -154,6 +161,7 @@ pub struct Guest {
     main: Option<GuestWindow>,
     /// z-ordered back to front
     windows: Vec<GuestWindow>,
+    focused: Option<FocusedWindow>,
 }
 
 impl Guest {
@@ -248,11 +256,13 @@ impl Guest {
             relative_pointer_state,
             is_pointer_over: false,
             pointer_locked: false,
+            last_host_size: None,
             pointer_warp_manager,
             fullscreen: false,
             activated: false,
             windows: Vec::new(),
             main: None,
+            focused: None,
         })
     }
 
@@ -272,18 +282,47 @@ impl Guest {
         self.output.set_preferred(mode);
     }
 
-    /// Maps a host-window-local point into guest coordinates.
-    fn host_to_guest_point(
-        &self,
-        point: Point<f64, Physical>,
-        host_size: Option<Size<i32, Physical>>,
-    ) -> Option<Point<f64, Logical>> {
-        let p = match host_size {
-            Some(host_size) => Fit::centered(host_size, retag(self.size)).host_to_guest(point)?,
-            None => point,
-        };
+    fn main_origin(&self, host_size: Option<Size<i32, Physical>>) -> Point<f64, Logical> {
+        host_size.map_or_else(
+            || Point::new(0.0, 0.0),
+            |host_size| {
+                Fit::centered(host_size, retag(self.size))
+                    .dst
+                    .loc
+                    .to_f64()
+                    .to_logical(1.0)
+            },
+        )
+    }
 
-        Some(Point::new(p.x, p.y))
+    fn update_pointer_focus(
+        &mut self,
+        pos: Point<f64, Physical>,
+        host_size: Option<Size<i32, Physical>>,
+        time: InputTime,
+    ) {
+        self.last_host_size = host_size;
+
+        let serial = SERIAL_COUNTER.next_serial();
+        let under = self.hit_test(pos, host_size);
+
+        self.pointer_handle.clone().motion(
+            self,
+            under.clone(),
+            &MotionEvent {
+                location: pos.to_logical(1.0),
+                serial,
+                time,
+            },
+        );
+
+        // a pending constraint (created while the pointer was elsewhere)
+        // becomes active as soon as the pointer enters the main surface
+        if let Some((ref surface, _)) = under
+            && self.main.as_ref().map(GuestWindow::surface) == Some(surface)
+        {
+            self.activate_pointer_constraint(surface);
+        }
     }
 
     #[expect(clippy::too_many_lines)]
@@ -394,28 +433,7 @@ impl Guest {
             }
             HostEvent::PointerEnter { pos, host_size } => {
                 self.is_pointer_over = true;
-
-                let Some(surface) = self.main.as_ref().map(|w| w.surface().clone()) else {
-                    return;
-                };
-
-                if let Some(location) = self.host_to_guest_point(pos, host_size) {
-                    let serial = SERIAL_COUNTER.next_serial();
-
-                    self.pointer_handle.clone().motion(
-                        self,
-                        Some((surface.clone(), Point::<f64, Logical>::from((0.0, 0.0)))),
-                        &MotionEvent {
-                            location,
-                            serial,
-                            time: InputTime::now(),
-                        },
-                    );
-                }
-
-                // a pending constraint (created while the pointer was elsewhere)
-                // becomes active as soon as the pointer enters the surface
-                self.activate_pointer_constraint(&surface);
+                self.update_pointer_focus(pos, host_size, InputTime::now());
             }
             HostEvent::PointerLeave => {
                 self.is_pointer_over = false;
@@ -440,25 +458,7 @@ impl Guest {
                     return;
                 }
 
-                let Some(location) = self.host_to_guest_point(pos, host_size) else {
-                    return;
-                };
-
-                let serial = SERIAL_COUNTER.next_serial();
-
-                self.pointer_handle.clone().motion(
-                    self,
-                    self.main
-                        .as_ref()
-                        .map(GuestWindow::surface)
-                        .cloned()
-                        .map(|x| (x, Point::<f64, Logical>::from((0.0, 0.0)))),
-                    &MotionEvent {
-                        location,
-                        serial,
-                        time: InputTime::from_millis(time),
-                    },
-                );
+                self.update_pointer_focus(pos, host_size, InputTime::from_millis(time));
             }
             HostEvent::PointerButton {
                 time,
@@ -607,6 +607,45 @@ impl Guest {
         }
     }
 
+    /// Returns the surface under `pos` along with its host-space origin.
+    fn hit_test(
+        &self,
+        pos: Point<f64, Physical>,
+        host_size: Option<Size<i32, Physical>>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let overlay_hit = self.windows.iter().rev().find_map(|window| {
+            let dest_f64 = window.last_rect()?.to_f64();
+
+            let local_x = pos.x - dest_f64.loc.x;
+            let local_y = pos.y - dest_f64.loc.y;
+
+            if !(0.0..dest_f64.size.w).contains(&local_x)
+                || !(0.0..dest_f64.size.h).contains(&local_y)
+            {
+                return None;
+            }
+
+            // todo: respect set_input_region
+            Some((window.surface().clone(), dest_f64.loc.to_logical(1.0)))
+        });
+
+        if overlay_hit.is_some() {
+            return overlay_hit;
+        }
+
+        let main = self.main.as_ref()?;
+        let origin = match host_size {
+            Some(host_size) => {
+                let fit = Fit::centered(host_size, retag(self.size));
+                fit.host_to_guest(pos)?;
+                fit.dst.loc.to_f64().to_logical(1.0)
+            }
+            None => Point::new(0.0, 0.0),
+        };
+
+        Some((main.surface().clone(), origin))
+    }
+
     pub(crate) fn drain_requests(&mut self) -> Vec<GuestRequest> {
         std::mem::take(&mut self.requests)
     }
@@ -616,7 +655,7 @@ impl Guest {
     }
 
     pub fn surface_texture(
-        &self,
+        &mut self,
         renderer: &mut GlowRenderer,
     ) -> Result<OverlayTextures, SpyglassError> {
         let id = renderer.context_id();
@@ -634,20 +673,9 @@ impl Guest {
 
         let overlays = self
             .windows
-            .iter()
+            .iter_mut()
             .map(|window| -> Result<Option<_>, SpyglassError> {
-                let surface = window.surface();
-
-                import_surface_tree(renderer, surface)?;
-
-                Ok(with_renderer_surface_state(surface, |s| {
-                    s.texture::<GlesTexture>(id.clone()).cloned()
-                })
-                .flatten()
-                .map(|texture| OverlayQuad {
-                    dest: Rectangle::new(window.position, retag(texture.size())),
-                    texture,
-                }))
+                window.get_overlay_quad(renderer, &id)
             })
             .filter_map(Result::transpose)
             .collect::<Result<Vec<_>, SpyglassError>>()?;
@@ -691,6 +719,23 @@ impl Guest {
 
         if activated {
             info!("pointer lock activated");
+
+            if self.pointer_handle.current_focus().as_ref() != Some(surface) {
+                let serial = SERIAL_COUNTER.next_serial();
+                let origin = self.main_origin(self.last_host_size);
+                let location = self.pointer_handle.current_location();
+                let pointer_handle = self.pointer_handle.clone();
+                pointer_handle.motion(
+                    self,
+                    Some((surface.clone(), origin)),
+                    &MotionEvent {
+                        location,
+                        serial,
+                        time: InputTime::now(),
+                    },
+                );
+                pointer_handle.frame(self);
+            }
 
             self.pointer_locked = true;
             self.requests
@@ -784,7 +829,7 @@ impl BufferHandler for Guest {
 
 impl PointerConstraintsHandler for Guest {
     fn new_constraint(&mut self, surface: &WlSurface, _pointer: &PointerHandle<Self>) {
-        if !self.is_pointer_over {
+        if !self.is_pointer_over || self.main.as_ref().map(GuestWindow::surface) != Some(surface) {
             return;
         }
 
@@ -873,7 +918,7 @@ impl CompositorHandler for Guest {
         // give main aka minecraft keyboard focus if it's not focused on anything else
         if self.main.as_ref().is_some_and(|w| w.is_surface(&root))
             && self.keyboard_handle.current_focus().is_none()
-            && let Some(true) = with_renderer_surface_state(&root, |s| s.buffer().is_some())
+            && with_renderer_surface_state(&root, |s| s.buffer().is_some()) == Some(true)
         {
             let serial = SERIAL_COUNTER.next_serial();
             self.keyboard_handle
@@ -954,6 +999,22 @@ impl XdgShellHandler for Guest {
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         let wl_surface = surface.wl_surface();
         self.output.leave(wl_surface);
+
+        if self.pointer_handle.current_focus().as_ref() == Some(wl_surface) {
+            let serial = SERIAL_COUNTER.next_serial();
+            let location = self.pointer_handle.current_location();
+            let pointer_handle = self.pointer_handle.clone();
+            pointer_handle.motion(
+                self,
+                None,
+                &MotionEvent {
+                    location,
+                    serial,
+                    time: InputTime::now(),
+                },
+            );
+            pointer_handle.frame(self);
+        }
 
         if self.keyboard_handle.current_focus().as_ref() == Some(wl_surface) {
             let serial = SERIAL_COUNTER.next_serial();

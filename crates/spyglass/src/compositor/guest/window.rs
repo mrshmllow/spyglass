@@ -1,6 +1,12 @@
 use smithay::{
+    backend::renderer::{
+        ContextId, Texture,
+        gles::GlesTexture,
+        glow::GlowRenderer,
+        utils::{import_surface_tree, with_renderer_surface_state},
+    },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::Point,
+    utils::{Physical, Point, Rectangle},
     wayland::{
         compositor::with_states,
         shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
@@ -8,7 +14,13 @@ use smithay::{
 };
 use wayland_protocols::xdg::shell::server::xdg_toplevel;
 
-use crate::compositor::guest::ConfiguredState;
+use crate::{
+    compositor::{
+        fit::retag,
+        guest::{ConfiguredState, OverlayQuad},
+    },
+    error::SpyglassError,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuestRole {
@@ -28,6 +40,9 @@ pub struct GuestWindow {
     app_id: String,
 
     pub(crate) position: Point<i32, smithay::utils::Physical>,
+
+    /// the last handed out texture size
+    last_rect: Option<Rectangle<i32, Physical>>,
 }
 
 impl GuestWindow {
@@ -38,6 +53,7 @@ impl GuestWindow {
             last_configured: None,
             app_id: String::new(),
             position: Point::new(0, 0),
+            last_rect: None,
         }
     }
 
@@ -108,5 +124,31 @@ impl GuestWindow {
 
     pub(crate) const fn initial_configure_sent(&self) -> bool {
         self.last_configured.is_some()
+    }
+
+    pub(crate) fn get_overlay_quad(
+        &mut self,
+        renderer: &mut GlowRenderer,
+        id: &ContextId<GlesTexture>,
+    ) -> Result<Option<OverlayQuad>, SpyglassError> {
+        let surface = self.surface();
+
+        import_surface_tree(renderer, surface)?;
+
+        let quad =
+            with_renderer_surface_state(surface, |s| s.texture::<GlesTexture>(id.clone()).cloned())
+                .flatten()
+                .map(|texture| OverlayQuad {
+                    dest: Rectangle::new(self.position, retag(texture.size())),
+                    texture,
+                });
+
+        self.last_rect = quad.as_ref().map(|x| x.dest.clone());
+
+        Ok(quad)
+    }
+
+    pub(crate) fn last_rect(&self) -> Option<Rectangle<i32, Physical>> {
+        self.last_rect
     }
 }
