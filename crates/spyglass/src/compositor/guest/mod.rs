@@ -17,7 +17,9 @@ use smithay::{
         selection::{
             SelectionHandler, SelectionTarget,
             data_device::{
-                DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler, set_data_device_focus,
+                DataDeviceHandler, DataDeviceState, WaylandDndGrabHandler,
+                clear_data_device_selection, request_data_device_client_selection,
+                set_data_device_focus, set_data_device_selection,
             },
             ext_data_control::{self, DataControlState},
         },
@@ -139,7 +141,6 @@ pub struct Guest {
     #[expect(dead_code)]
     dmabuf_global: Option<DmabufGlobal>,
 
-    #[expect(dead_code)]
     seat: Seat<Self>,
     keyboard_handle: KeyboardHandle<Self>,
     pointer_handle: PointerHandle<Self>,
@@ -683,6 +684,17 @@ impl Guest {
                 let serial = SERIAL_COUNTER.next_serial();
                 self.keyboard_handle.clone().set_focus(self, None, serial);
             }
+            HostEvent::ClipboardSelection { mime_types } => {
+                set_data_device_selection(&self.display, &self.seat, mime_types, ());
+            }
+            HostEvent::ClipboardClear => {
+                clear_data_device_selection(&self.display, &self.seat);
+            }
+            HostEvent::ClipboardSend { mime_type, fd } => {
+                if let Err(err) = request_data_device_client_selection(&self.seat, mime_type, fd) {
+                    error!(?err, "failed to request data device client selection");
+                }
+            }
         }
     }
 
@@ -975,7 +987,7 @@ impl WaylandDndGrabHandler for Guest {
 
 impl ext_data_control::DataControlHandler for Guest {
     fn data_control_state(&mut self) -> &mut ext_data_control::DataControlState {
-        todo!()
+        &mut self.data_control_state
     }
 }
 
@@ -988,8 +1000,7 @@ impl SelectionHandler for Guest {
         source: Option<smithay::wayland::selection::SelectionSource>,
         _seat: Seat<Self>,
     ) {
-        // todo check client owned
-        if target == SelectionTarget::Primary {
+        if target == SelectionTarget::Clipboard {
             if let Some(source) = source {
                 self.requests.push(GuestRequest::SetClipboard {
                     mime_types: source.mime_types(),
@@ -1002,16 +1013,18 @@ impl SelectionHandler for Guest {
 
     fn send_selection(
         &mut self,
-        _ty: smithay::wayland::selection::SelectionTarget,
+        ty: smithay::wayland::selection::SelectionTarget,
         mime_type: String,
         fd: std::os::unix::prelude::OwnedFd,
         _seat: Seat<Self>,
         _user_data: &Self::SelectionUserData,
     ) {
-        self.requests.push(GuestRequest::RecieveClipboard {
-            mime_type,
-            fd: fd.into(),
-        });
+        if ty != SelectionTarget::Clipboard {
+            return;
+        }
+
+        self.requests
+            .push(GuestRequest::ReceiveClipboard { mime_type, fd });
     }
 }
 

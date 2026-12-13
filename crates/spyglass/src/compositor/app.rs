@@ -42,6 +42,7 @@ use crate::{
     xkb_state::{Modifiers, PlainBinding},
 };
 
+pub const SPYGLASS_CLIPBOARD_MIME: &str = "application/x-spyglass-clipboard";
 const ANIMATION_TICK: Duration = Duration::from_millis(33);
 
 /// evdev keycodes used to synthesize destination modifiers as real key events
@@ -138,10 +139,19 @@ pub enum HostEvent {
     },
     PointerUnlocked,
     PointerLocked,
+
+    ClipboardSelection {
+        mime_types: Vec<String>,
+    },
+    ClipboardClear,
+    ClipboardSend {
+        mime_type: String,
+        fd: OwnedFd,
+    },
 }
 
 /// guest -> host requests (minecraft -> outer window)
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum GuestRequest {
     PointerLock {
         is_locked: bool,
@@ -157,9 +167,9 @@ pub enum GuestRequest {
         mime_types: Vec<String>,
     },
     ClearClipboard,
-    RecieveClipboard {
+    ReceiveClipboard {
         mime_type: String,
-        fd: Arc<OwnedFd>,
+        fd: OwnedFd,
     },
 }
 
@@ -621,12 +631,10 @@ impl App {
 
         self.host.flush_pending_unlock();
 
-        self.redraw()?;
-        // if the redraw failed any requests will sit queued until the next successful redraw
-        // without this?
+        let redraw_result = self.redraw();
         let _ = self.guest.display.flush_clients();
         let _ = self.host.connection.flush();
 
-        Ok(())
+        redraw_result
     }
 }

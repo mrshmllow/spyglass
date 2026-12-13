@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs;
+use std::os::fd::AsFd;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -16,7 +17,12 @@ use tracing::{debug, error, info};
 use wayland_client::WEnum;
 use wayland_client::protocol::wl_callback;
 use wayland_client::protocol::wl_callback::WlCallback;
+use wayland_client::protocol::wl_data_device;
 use wayland_client::protocol::wl_data_device::WlDataDevice;
+use wayland_client::protocol::wl_data_offer;
+use wayland_client::protocol::wl_data_offer::WlDataOffer;
+use wayland_client::protocol::wl_data_source;
+use wayland_client::protocol::wl_data_source::WlDataSource;
 use wayland_client::protocol::wl_keyboard::KeyState;
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
 use wayland_client::protocol::wl_output::{self, WlOutput};
@@ -84,6 +90,7 @@ use xcursor::parser::parse_xcursor;
 use crate::compositor::app::GuestRequest;
 use crate::compositor::app::Image;
 use crate::compositor::app::Mirror;
+use crate::compositor::app::SPYGLASS_CLIPBOARD_MIME;
 use crate::compositor::fit::Fit;
 use crate::compositor::guest::OverlayTextures;
 use crate::compositor::host::presenter::{CursorImage, HostPresenter};
@@ -109,7 +116,7 @@ impl Global for WlCompositor {
     const MIN_VERSION: u32 = 4;
 }
 impl Global for WlDataDeviceManager {
-    // todo: comment why 2 is needed
+    // v2 is needed for wl_data_device.release
     const MIN_VERSION: u32 = 2;
 }
 impl Global for ZwpLinuxDmabufV1 {
@@ -225,9 +232,13 @@ pub struct Host {
 
     data_device_manager: WlDataDeviceManager,
     data_device: Option<WlDataDevice>,
+    clipboard_offer: Option<WlDataOffer>,
+    active_source: Option<WlDataSource>,
+    clipboard_sentinel: String,
 }
 
 impl Host {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn new(
         globals: &GlobalList,
         qh: &QueueHandle<Self>,
@@ -290,7 +301,11 @@ impl Host {
                 let new_seat =
                     registry.bind::<WlSeat, _, _>(global.name, global.version.min(5), qh, ());
 
-                data_device = Some(data_device_manager.get_data_device(&new_seat, qh, ()));
+                if let Some(old) =
+                    data_device.replace(data_device_manager.get_data_device(&new_seat, qh, ()))
+                {
+                    old.release();
+                }
                 seat = Some(new_seat);
             }
         }
@@ -311,6 +326,9 @@ impl Host {
         }
 
         Ok(Self {
+            clipboard_sentinel: format!("{SPYGLASS_CLIPBOARD_MIME}-{}", std::process::id()),
+            active_source: None,
+            clipboard_offer: None,
             latest_input_serial: None,
             data_device,
             data_device_manager,
@@ -580,9 +598,42 @@ impl Host {
                 debug!("requesting host unfullscreen");
                 self.window.xdg_toplevel.unset_fullscreen();
             }
-            GuestRequest::SetClipboard { mime_types } => todo!(),
-            GuestRequest::ClearClipboard => todo!(),
-            GuestRequest::RecieveClipboard { mime_type, fd } => todo!(),
+            GuestRequest::SetClipboard { mime_types } => {
+                let (Some(data_device), Some(serial)) =
+                    (&self.data_device, self.latest_input_serial)
+                else {
+                    return;
+                };
+
+                let source = self.data_device_manager.create_data_source(&self.qh, ());
+                source.offer(self.clipboard_sentinel.clone());
+
+                for mime_type in mime_types {
+                    if mime_type != self.clipboard_sentinel {
+                        source.offer(mime_type);
+                    }
+                }
+
+                data_device.set_selection(Some(&source), serial);
+
+                if let Some(old) = self.active_source.replace(source) {
+                    old.destroy();
+                }
+            }
+            GuestRequest::ClearClipboard => {
+                if let Some(ref data_device) = self.data_device
+                    && let Some(latest_input_serial) = self.latest_input_serial
+                    && let Some(old) = self.active_source.take()
+                {
+                    data_device.set_selection(None, latest_input_serial);
+                    old.destroy();
+                }
+            }
+            GuestRequest::ReceiveClipboard { mime_type, fd } => {
+                if let Some(ref offer) = self.clipboard_offer {
+                    offer.receive(mime_type, fd.as_fd());
+                }
+            }
         }
     }
 
@@ -917,6 +968,17 @@ impl Dispatch<WlRegistry, GlobalListContents> for Host {
             } else if interface == WlSeat::interface().name {
                 let seat = registry.bind::<WlSeat, _, _>(name, version.min(5), qh, ());
 
+                if let Some(old) = state.data_device.take() {
+                    old.release();
+                }
+                if let Some(old) = state.clipboard_offer.take() {
+                    old.destroy();
+                }
+                if let Some(old) = state.active_source.take() {
+                    old.destroy();
+                }
+                state.latest_input_serial = None;
+
                 state.data_device = Some(state.data_device_manager.get_data_device(&seat, qh, ()));
 
                 info!(?seat, "hotswapped to new seat");
@@ -1185,6 +1247,9 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 serial: _,
                 surface: _,
             } => {
+                if let Some(old) = state.clipboard_offer.take() {
+                    old.destroy();
+                }
                 state.events.push(HostEvent::KeyboardLeave);
             }
             wl_keyboard::Event::RepeatInfo { rate: _, delay: _ } | _ => {
@@ -1313,7 +1378,6 @@ delegate_noop!(Host: WpPointerWarpV1);
 delegate_noop!(Host: WlRegion);
 delegate_noop!(Host: ignore ZxdgToplevelDecorationV1);
 delegate_noop!(Host: WpFractionalScaleManagerV1);
-delegate_noop!(Host: WlDataDevice);
 
 impl Dispatch<XdgWmBase, ()> for Host {
     fn event(
@@ -1406,6 +1470,96 @@ impl Dispatch<WpFractionalScaleV1, ()> for Host {
         {
             state.fractional_scale_120 = Some(scale.cast_signed());
             state.apply_scale();
+        }
+    }
+}
+
+impl Dispatch<WlDataOffer, Mutex<Vec<String>>> for Host {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlDataOffer,
+        event: <WlDataOffer as Proxy>::Event,
+        list: &Mutex<Vec<String>>,
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        if let wl_data_offer::Event::Offer { mime_type } = event {
+            list.lock().unwrap().push(mime_type);
+        }
+    }
+}
+
+impl Dispatch<WlDataDevice, ()> for Host {
+    fn event(
+        state: &mut Self,
+        _proxy: &WlDataDevice,
+        event: <WlDataDevice as Proxy>::Event,
+        (): &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_device::Event::Selection { id } => {
+                if let Some(old) = state.clipboard_offer.take() {
+                    old.destroy();
+                }
+
+                if let Some(offer) = id {
+                    let mime_types = offer
+                        .data::<Mutex<Vec<String>>>()
+                        .map_or_default(|x| x.lock().unwrap().clone());
+
+                    if mime_types.contains(&state.clipboard_sentinel) {
+                        // ignore the host compositor echoing back our own selection
+                        offer.destroy();
+                        return;
+                    }
+
+                    state.clipboard_offer = Some(offer);
+                    state
+                        .events
+                        .push(HostEvent::ClipboardSelection { mime_types });
+                } else if state.active_source.is_none() {
+                    state.events.push(HostEvent::ClipboardClear);
+                }
+            }
+            wl_data_device::Event::Enter { id: Some(id), .. } => {
+                // ignore dnd
+                id.destroy();
+            }
+            _ => {}
+        }
+    }
+
+    wayland_client::event_created_child!(Host, WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, Mutex::new(Vec::new())),
+    ]);
+}
+
+impl Dispatch<WlDataSource, ()> for Host {
+    fn event(
+        state: &mut Self,
+        proxy: &WlDataSource,
+        event: <WlDataSource as Proxy>::Event,
+        (): &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { mime_type, fd } => {
+                if state.active_source.as_ref() == Some(proxy)
+                    && mime_type != state.clipboard_sentinel
+                {
+                    state
+                        .events
+                        .push(HostEvent::ClipboardSend { mime_type, fd });
+                }
+            }
+            wl_data_source::Event::Cancelled if state.active_source.as_ref() == Some(proxy) => {
+                state.active_source = None;
+                proxy.destroy();
+            }
+            _ => {}
         }
     }
 }
