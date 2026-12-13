@@ -31,7 +31,7 @@ use smithay::{
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{FilterResult, KeyboardHandle, XkbConfig},
-        pointer::{AxisFrame, ButtonEvent, Focus, MotionEvent, PointerHandle},
+        pointer::{AxisFrame, ButtonEvent, Focus, GrabStartData, MotionEvent, PointerHandle},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
@@ -322,11 +322,43 @@ impl Guest {
 
         // a pending constraint (created while the pointer was elsewhere)
         // becomes active as soon as the pointer enters the main surface
-        if let Some((ref surface, _)) = under
+        if !self.pointer_handle.is_grabbed()
+            && let Some((ref surface, _)) = under
             && self.main.as_ref().map(GuestWindow::surface) == Some(surface)
         {
             self.activate_pointer_constraint(surface);
         }
+    }
+
+    fn start_overlay_move(
+        &mut self,
+        surface: &WlSurface,
+        start_data: GrabStartData<Self>,
+        serial: Serial,
+    ) -> bool {
+        let Some(idx) = self.windows.iter().position(|x| x.is_surface(surface)) else {
+            return false;
+        };
+
+        let window = self.windows.remove(idx);
+        let wl_surface = window.surface().clone();
+        let initial_window_pos = window.position;
+
+        // pull window to the top of the windows array so it appears on top of everything else.
+        self.windows.push(window);
+        self.dirty = true;
+
+        let grab = MoveOverlayGrab {
+            start_data,
+            surface: wl_surface,
+            initial_window_pos,
+        };
+
+        self.pointer_handle
+            .clone()
+            .set_grab(self, grab, serial, Focus::Clear);
+
+        true
     }
 
     #[expect(clippy::too_many_lines)]
@@ -443,11 +475,12 @@ impl Guest {
                 self.is_pointer_over = false;
 
                 let serial = SERIAL_COUNTER.next_serial();
+                let location = self.pointer_handle.current_location();
                 self.pointer_handle.clone().motion(
                     self,
                     None,
                     &MotionEvent {
-                        location: Point::<f64, Logical>::new(0.0, 0.0),
+                        location,
                         serial,
                         time: InputTime::now(),
                     },
@@ -479,6 +512,29 @@ impl Guest {
                     }
                     _ => todo!(),
                 };
+
+                if !self.pointer_locked
+                    && !self.pointer_handle.is_grabbed()
+                    && button == input_event_codes::BTN_LEFT!()
+                    && state == ButtonState::Pressed
+                    && self.keyboard_handle.modifier_state().alt
+                    && let Some(surface) = self.pointer_handle.current_focus()
+                    && let Some(origin) = self
+                        .windows
+                        .iter()
+                        .find(|w| w.is_surface(&surface))
+                        .map(|w| w.position.to_f64().to_logical(1.0))
+                {
+                    let start_data = GrabStartData {
+                        focus: Some((surface.clone(), origin)),
+                        button,
+                        location: self.pointer_handle.current_location(),
+                    };
+
+                    if self.start_overlay_move(&surface, start_data, serial) {
+                        return;
+                    }
+                }
 
                 self.pointer_handle.clone().button(
                     self,
@@ -1067,31 +1123,7 @@ impl XdgShellHandler for Guest {
             return;
         };
 
-        let Some(idx) = self
-            .windows
-            .iter()
-            .position(|x| x.is_surface(surface.wl_surface()))
-        else {
-            return;
-        };
-
-        let window = self.windows.remove(idx);
-        let wl_surface = window.surface().clone();
-        let initial_window_pos = window.position;
-
-        // pull window to the top of the windows array so it appears on top of everything else.
-        self.windows.push(window);
-        self.dirty = true;
-
-        let grab = MoveOverlayGrab {
-            start_data,
-            surface: wl_surface,
-            initial_window_pos,
-        };
-
-        self.pointer_handle
-            .clone()
-            .set_grab(self, grab, serial, Focus::Clear);
+        self.start_overlay_move(surface.wl_surface(), start_data, serial);
     }
 }
 

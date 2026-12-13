@@ -1,4 +1,5 @@
 use smithay::{
+    backend::input::ButtonState,
     input::pointer::{
         AxisFrame, ButtonEvent, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
         GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
@@ -72,7 +73,7 @@ impl PointerGrab<Guest> for MoveOverlayGrab {
     ) {
         handle.button(data, event);
 
-        if !handle.current_pressed().contains(&self.start_data.button) {
+        if event.button == self.start_data.button && event.state == ButtonState::Released {
             let restore_focus = data.windows.iter().any(|w| w.is_surface(&self.surface));
             handle.unset_grab(self, data, event.serial, event.time, restore_focus);
         }
