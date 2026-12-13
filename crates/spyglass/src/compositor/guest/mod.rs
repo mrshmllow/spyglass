@@ -592,7 +592,18 @@ impl Guest {
                     self.deactivate_pointer_constraint(surface);
                 }
             }
-            HostEvent::KeyboardEnter { .. } => {}
+            HostEvent::KeyboardEnter { .. } => {
+                let serial = SERIAL_COUNTER.next_serial();
+                let surface = self.main.as_ref().map(GuestWindow::surface).cloned();
+
+                self.keyboard_handle
+                    .clone()
+                    .set_focus(self, surface, serial);
+            }
+            HostEvent::KeyboardLeave => {
+                let serial = SERIAL_COUNTER.next_serial();
+                self.keyboard_handle.clone().set_focus(self, None, serial);
+            }
         }
     }
 
@@ -728,6 +739,16 @@ impl Guest {
             },
         }
     }
+
+    /// overlays try and steal away focus so this takes it away from them
+    fn steal_focus_for_main(&mut self) {
+        let s1 = SERIAL_COUNTER.next_serial();
+        let s2 = SERIAL_COUNTER.next_serial();
+        let main = self.main.as_ref().map(GuestWindow::surface).cloned();
+
+        self.keyboard_handle.clone().set_focus(self, None, s1);
+        self.keyboard_handle.clone().set_focus(self, main, s2);
+    }
 }
 
 impl DmabufHandler for Guest {
@@ -844,6 +865,7 @@ impl CompositorHandler for Guest {
                         GuestRole::Overlay => overlay_state,
                     };
                     window.configure_top_level(desired);
+                    self.steal_focus_for_main();
                 }
             }
         }
@@ -851,6 +873,7 @@ impl CompositorHandler for Guest {
         // give main aka minecraft keyboard focus if it's not focused on anything else
         if self.main.as_ref().is_some_and(|w| w.is_surface(&root))
             && self.keyboard_handle.current_focus().is_none()
+            && let Some(true) = with_renderer_surface_state(&root, |s| s.buffer().is_some())
         {
             let serial = SERIAL_COUNTER.next_serial();
             self.keyboard_handle

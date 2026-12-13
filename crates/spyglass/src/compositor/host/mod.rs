@@ -1160,9 +1160,10 @@ impl Dispatch<WlKeyboard, ()> for Host {
             wl_keyboard::Event::Leave {
                 serial: _,
                 surface: _,
+            } => {
+                state.events.push(HostEvent::KeyboardLeave);
             }
-            | wl_keyboard::Event::RepeatInfo { rate: _, delay: _ }
-            | _ => {
+            wl_keyboard::Event::RepeatInfo { rate: _, delay: _ } | _ => {
                 // todo
             }
         }

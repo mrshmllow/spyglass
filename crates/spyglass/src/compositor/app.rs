@@ -96,6 +96,7 @@ pub enum HostEvent {
         mods_locked: u32,
         group: u32,
     },
+    KeyboardLeave,
 
     PointerEnter {
         pos: Point<f64, Physical>,
