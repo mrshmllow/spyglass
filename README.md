@@ -22,9 +22,9 @@ little experimental minecraft compositor for speedrunning. currently, the plan i
 - [ ] Lua API
 - [ ] Ninjabrainbot
     - [x] XWayland support
-    - [ ] Multiple top-level guests
+    - [x] Multiple top-level guests
     - [ ] Pop-out Ninjabrainbot
-- [ ] Clipboard Sharing
+    - [ ] Clipboard Sharing
 - [ ] Documentation
 
 Right now, the KDL config looks something like this:
