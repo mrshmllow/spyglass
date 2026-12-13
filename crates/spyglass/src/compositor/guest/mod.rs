@@ -8,8 +8,8 @@ use smithay::{
         utils::{import_surface_tree, on_commit_buffer_handler, with_renderer_surface_state},
     },
     input::pointer::RelativeMotionEvent,
-    reexports::wayland_server::Resource,
-    utils::Rectangle,
+    reexports::wayland_server::{Resource, protocol::wl_seat},
+    utils::{Rectangle, Serial},
     wayland::{
         compositor::get_role,
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
@@ -31,7 +31,7 @@ use smithay::{
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::{FilterResult, KeyboardHandle, XkbConfig},
-        pointer::{AxisFrame, ButtonEvent, MotionEvent, PointerHandle},
+        pointer::{AxisFrame, ButtonEvent, Focus, MotionEvent, PointerHandle},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
@@ -72,10 +72,14 @@ use crate::compositor::{
     APP_ID,
     app::{GuestRequest, HostEvent},
     fit::{Fit, retag},
-    guest::window::{GuestRole, GuestWindow},
+    guest::{
+        drag::MoveOverlayGrab,
+        window::{GuestRole, GuestWindow},
+    },
 };
 use crate::error::SpyglassError;
 
+mod drag;
 mod window;
 
 const KEYCODE_OFFSET: u32 = 8;
@@ -1052,6 +1056,42 @@ impl XdgShellHandler for Guest {
             main.invalidate_configure();
             self.requests.push(GuestRequest::UnFullscreen);
         }
+    }
+
+    fn move_request(&mut self, surface: ToplevelSurface, _seat: wl_seat::WlSeat, serial: Serial) {
+        if !self.pointer_handle.has_grab(serial) {
+            return;
+        }
+
+        let Some(start_data) = self.pointer_handle.grab_start_data() else {
+            return;
+        };
+
+        let Some(idx) = self
+            .windows
+            .iter()
+            .position(|x| x.is_surface(surface.wl_surface()))
+        else {
+            return;
+        };
+
+        let window = self.windows.remove(idx);
+        let wl_surface = window.surface().clone();
+        let initial_window_pos = window.position;
+
+        // pull window to the top of the windows array so it appears on top of everything else.
+        self.windows.push(window);
+        self.dirty = true;
+
+        let grab = MoveOverlayGrab {
+            start_data,
+            surface: wl_surface,
+            initial_window_pos,
+        };
+
+        self.pointer_handle
+            .clone()
+            .set_grab(self, grab, serial, Focus::Clear);
     }
 }
 

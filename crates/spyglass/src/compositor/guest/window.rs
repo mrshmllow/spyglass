@@ -143,12 +143,19 @@ impl GuestWindow {
                     texture,
                 });
 
-        self.last_rect = quad.as_ref().map(|x| x.dest.clone());
+        self.last_rect = quad.as_ref().map(|x| x.dest);
 
         Ok(quad)
     }
 
-    pub(crate) fn last_rect(&self) -> Option<Rectangle<i32, Physical>> {
+    pub(crate) const fn set_position(&mut self, position: Point<i32, Physical>) {
+        self.position = position;
+        if let Some(ref mut rect) = self.last_rect {
+            rect.loc = position;
+        }
+    }
+
+    pub(crate) const fn last_rect(&self) -> Option<Rectangle<i32, Physical>> {
         self.last_rect
     }
 }
