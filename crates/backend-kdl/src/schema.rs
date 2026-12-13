@@ -56,6 +56,27 @@ pub enum Anchor {
     BottomRight,
 }
 
+#[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
+pub struct WindowMatch {
+    #[knus(property, str)]
+    pub title: Option<String>,
+
+    #[knus(property, str)]
+    pub app_id: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
+pub struct WindowRule {
+    #[knus(children(name = "match"))]
+    pub matches: Vec<WindowMatch>,
+
+    #[knus(child, unwrap(argument))]
+    pub opacity: NotNanFloat,
+
+    #[knus(child, unwrap(argument))]
+    pub anchor: Anchor,
+}
+
 #[derive(Debug, Default, PartialEq, Eq, knus::DecodeScalar, Clone, Hash, Copy)]
 pub enum Gamestate {
     #[default]
@@ -87,20 +108,11 @@ pub struct Remap {
     pub remapped: String,
 }
 
-#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::Decode)]
-pub struct NinbAnchor {
-    #[knus(argument, default)]
-    pub anchor: Anchor,
-}
-
 #[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
 #[expect(clippy::struct_field_names)]
 pub struct Theme {
     #[knus(property, str)]
     pub background: Option<HexColor>,
-
-    #[knus(child)]
-    pub ninb_anchor: Option<NinbAnchor>,
 
     #[knus(property)]
     pub cursor_theme: Option<Arc<String>>,
@@ -178,6 +190,8 @@ pub struct Scene {
     pub mirrors: Vec<Arc<Mirror>>,
     #[knus(children(name = "image"))]
     pub images: Vec<Arc<Image>>,
+    #[knus(children(name = "window-rule"))]
+    pub window_rule: Vec<Arc<WindowRule>>,
 }
 
 #[derive(Debug, PartialEq, Eq, Default, knus::Decode)]

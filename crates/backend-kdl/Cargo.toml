@@ -12,6 +12,7 @@ knus = "3.4.1"
 miette.workspace = true
 ordered-float = "5.5.1"
 petgraph = "0.8.3"
+regex = "1.13.2"
 wit-bindgen.workspace = true
 
 [lints]

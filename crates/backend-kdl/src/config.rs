@@ -15,8 +15,8 @@ use petgraph::{
 
 use crate::{
     schema::{
-        Bind, Dimensions, Gamestate, Image, KdlConfig, Mirror, NinbAnchor, Profile, Remap,
-        Resolution, Scene, Sensitivity,
+        Bind, Dimensions, Gamestate, Image, KdlConfig, Mirror, Profile, Remap, Resolution, Scene,
+        Sensitivity, WindowRule,
     },
     spyglass::config::{
         host::{
@@ -45,6 +45,9 @@ struct MirrorId(u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct ImageId(u32);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct WindowRuleId(u32);
+
 #[derive(Debug)]
 struct ActionDef {
     bind: Arc<Bind>,
@@ -57,6 +60,7 @@ struct EntityArenas {
     remaps: Vec<Arc<Remap>>,
     mirrors: Vec<Arc<Mirror>>,
     images: Vec<Arc<Image>>,
+    window_rules: Vec<Arc<WindowRule>>,
 }
 
 impl EntityArenas {
@@ -84,6 +88,13 @@ impl EntityArenas {
         ImageId(id)
     }
 
+    fn alloc_window_rule(&mut self, window_rule: Arc<WindowRule>) -> WindowRuleId {
+        let id = u32::try_from(self.window_rules.len())
+            .expect("more window matches than fit in a `u32`");
+        self.window_rules.push(window_rule);
+        WindowRuleId(id)
+    }
+
     fn action(&self, id: ActionId) -> Option<&ActionDef> {
         self.actions.get(id.0 as usize)
     }
@@ -98,6 +109,10 @@ impl EntityArenas {
 
     fn image(&self, id: ImageId) -> &Image {
         &self.images[id.0 as usize]
+    }
+
+    fn window_rule(&self, id: WindowRuleId) -> &WindowRule {
+        &self.window_rules[id.0 as usize]
     }
 
     fn wit_binding(&self, id: ActionId) -> Binding {
@@ -628,7 +643,6 @@ struct FlattenedInput {
 #[derive(Default, Debug)]
 struct FlattenedTheme {
     background: Option<HexColor>,
-    ninb_anchor: Option<NinbAnchor>,
     cursor_theme: Option<Arc<String>>,
     cursor_icon: Option<Arc<String>>,
     cursor_size: Option<u32>,
@@ -644,6 +658,7 @@ struct FlattenedScene {
     remaps: BTreeSet<RemapId>,
     mirrors: BTreeSet<MirrorId>,
     images: BTreeSet<ImageId>,
+    window_rules: BTreeSet<WindowRuleId>,
 }
 
 impl FlattenedScene {
@@ -658,9 +673,6 @@ impl FlattenedScene {
         for parent in lower {
             if let Some(v) = parent.theme.background {
                 value.theme.background = Some(v);
-            }
-            if let Some(v) = parent.theme.ninb_anchor {
-                value.theme.ninb_anchor = Some(v);
             }
             if let Some(ref v) = parent.theme.cursor_theme {
                 value.theme.cursor_theme = Some(Arc::clone(v));
@@ -691,14 +703,14 @@ impl FlattenedScene {
             value.remaps.extend(parent.remaps.iter().copied());
             value.mirrors.extend(parent.mirrors.iter().copied());
             value.images.extend(parent.images.iter().copied());
+            value
+                .window_rules
+                .extend(parent.window_rules.iter().copied());
         }
 
         if let Some(ref theme) = s.theme {
             if let Some(v) = theme.background {
                 value.theme.background = Some(v);
-            }
-            if let Some(v) = theme.ninb_anchor {
-                value.theme.ninb_anchor = Some(v);
             }
             if let Some(ref v) = theme.cursor_theme {
                 value.theme.cursor_theme = Some(Arc::clone(v));
@@ -746,6 +758,11 @@ impl FlattenedScene {
         }
         for image in &s.images {
             value.images.insert(arenas.alloc_image(Arc::clone(image)));
+        }
+        for rule in &s.window_rule {
+            value
+                .window_rules
+                .insert(arenas.alloc_window_rule(Arc::clone(rule)));
         }
 
         value
