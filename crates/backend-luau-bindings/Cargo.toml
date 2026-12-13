@@ -1,0 +1,13 @@
+[package]
+name = "backend-luau-bindings"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+mlua.workspace = true
+mlua-extras.workspace = true
+miette.workspace = true
+serde = "1.0.230"
+
+[lints]
+workspace = true

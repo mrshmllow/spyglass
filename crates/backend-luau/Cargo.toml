@@ -1,0 +1,19 @@
+[package]
+name = "backend-luau"
+edition.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+backend-luau-bindings.path = "../backend-luau-bindings"
+mlua.workspace = true
+mlua-extras.workspace = true
+wit-bindgen.workspace = true
+
+[build-dependencies]
+backend-luau-bindings.path = "../backend-luau-bindings"
+
+[lints]
+workspace = true

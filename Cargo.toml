@@ -1,10 +1,11 @@
 #:schema https://json.schemastore.org/cargo.json
 [workspace]
 members = [
-  "crates/backend-kdl",
-  "crates/precompile-wasm",
-  "crates/spyglass",
-  "crates/wasm-config",
+    "crates/backend-kdl",
+    "crates/backend-luau", "crates/backend-luau-bindings",
+    "crates/precompile-wasm",
+    "crates/spyglass",
+    "crates/wasm-config",
 ]
 default-members = ["crates/spyglass"]
 resolver = "2"
@@ -26,6 +27,9 @@ missing_panics_doc = "allow"
 wit-bindgen = "0.63.0"
 miette = "7.6.0"
 wasmtime = "51.0.0"
+mlua = { version = "0.12.3", features = ["luau", "macros"] }
+mlua-extras = { version = "12.0.0", features = ["luau", "macros"] }
+clap = { version = "4.6.10", features = ["derive"] }
 
 [profile.release]
 opt-level = 3

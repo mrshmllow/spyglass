@@ -28,7 +28,10 @@
             pkgs.wayland
           ];
 
-          env.SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;
+          env = {
+            SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;
+            SPYGLASS_LUAU_CWASM = self'.packages.backend-luau;
+          };
         }
       );
 

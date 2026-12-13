@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::debug_assert_matches;
 use std::path::Path;
 use std::rc::Rc;
 use std::{fmt::Display, path::PathBuf, sync::Mutex};
@@ -27,6 +28,7 @@ use crate::xkb_state::{Modifiers, PlainBinding, WildCardBinding};
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
 
 static BUILTIN_KDL_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_KDL_CWASM"));
+static BUILTIN_LUAU_CWASM: &[u8] = include_bytes!(env!("SPYGLASS_LUAU_CWASM"));
 const WASM_LOCAL_CONFIG_PATH: &str = "/config";
 
 wasmtime::component::bindgen!({
@@ -622,18 +624,26 @@ impl ConfigEngine {
     pub(crate) fn new(plugin: ConfigPlugin) -> miette::Result<Self, SpyglassError> {
         let engine = Engine::new(&wasm_config::wasm_config())?;
 
+        debug_assert_matches!(
+            Engine::detect_precompiled(BUILTIN_LUAU_CWASM),
+            Some(Precompiled::Component)
+        );
+
+        debug_assert_matches!(
+            Engine::detect_precompiled(BUILTIN_KDL_CWASM),
+            Some(Precompiled::Component)
+        );
+
         let component = match plugin {
             ConfigPlugin::Custom(path) => {
                 Component::from_file(&engine, path).map_err(SpyglassError::WasmError)?
             }
-            ConfigPlugin::BuiltinKdl => {
-                debug_assert!(matches!(
-                    Engine::detect_precompiled(BUILTIN_KDL_CWASM),
-                    Some(Precompiled::Component)
-                ));
-
-                unsafe { Component::deserialize(&engine, BUILTIN_KDL_CWASM)? }
-            }
+            ConfigPlugin::BuiltinKdl => unsafe {
+                Component::deserialize(&engine, BUILTIN_KDL_CWASM)?
+            },
+            ConfigPlugin::BuiltinLuau => unsafe {
+                Component::deserialize(&engine, BUILTIN_LUAU_CWASM)?
+            },
         };
 
         let mut linker = Linker::<ConfigEngineState>::new(&engine);
