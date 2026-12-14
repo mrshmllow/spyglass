@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 
 use calloop::EventLoop;
 use smithay::reexports::wayland_server::Display;
-use tracing::info;
+use tracing::{info, instrument};
 use wayland_client::{Connection, globals::registry_queue_init};
 
 use crate::compositor::pointer::RelativeMotionScaler;
@@ -22,6 +22,12 @@ use crate::error::SpyglassError;
 use crate::image_thread::{ImageLoader, ImageLoaderMsg, LoadImagesRequest};
 
 pub const APP_ID: &str = "spyglass";
+
+#[derive(Debug, PartialEq, Eq)]
+enum SessionType {
+    Wayland,
+    X11,
+}
 
 // connect to the host compositor, and run the nested compositor
 #[expect(clippy::significant_drop_tightening)]
@@ -84,12 +90,21 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
 
     info!(?arguments);
 
-    let mut child = Command::new(first)
-        .args(rest)
-        .stdin(Stdio::inherit())
-        .env_remove("WAYLAND_DISPLAY")
-        .env("DISPLAY", display_name)
-        .spawn()?;
+    let mut command = Command::new(first);
+    command.args(rest).stdin(Stdio::inherit());
+
+    // force minecraft into XDG_SESSION_TYPE
+    if get_session_type() == SessionType::Wayland {
+        command
+            .env_remove("DISPLAY")
+            .env("WAYLAND_DISPLAY", socket_name);
+    } else {
+        command
+            .env_remove("WAYLAND_DISPLAY")
+            .env("DISPLAY", display_name);
+    }
+
+    let mut child = command.spawn()?;
 
     let (ping, ping_source) = calloop::ping::make_ping()?;
     let signal = event_loop.get_signal();
@@ -104,4 +119,17 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
     event_loop.run(None, &mut app, app::App::after_dispatch)?;
 
     Ok(())
+}
+
+/// Gets `XDG_SESSION_TYPE` and falls back to wayland if it's unknown
+#[instrument(ret)]
+fn get_session_type() -> SessionType {
+    if let Ok(session) = std::env::var("XDG_SESSION_TYPE") {
+        match session.to_lowercase().as_str() {
+            "x11" => return SessionType::X11,
+            _ => return SessionType::Wayland,
+        }
+    }
+
+    return SessionType::Wayland;
 }
