@@ -180,7 +180,7 @@ pub enum SpyglassError {
     X11BridgeConnectError {
         tries: u32,
         #[related]
-        errors: Vec<SpyglassError>,
+        errors: Vec<Self>,
     },
 }
 
