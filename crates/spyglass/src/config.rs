@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::{fmt::Display, path::PathBuf, sync::Mutex};
@@ -19,6 +19,7 @@ use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
 use crate::compositor::app::{Image, Mirror};
 use crate::config::spyglass::config::host::{
     ActionEvent, ConfigEvent, EmitError, EmitErrorKind, ImageEvent, MirrorEvent, RemapEvent,
+    WindowEvent,
 };
 use crate::config::spyglass::config::types::{
     CursorConfig, Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
@@ -58,6 +59,8 @@ struct ConfigEngineState {
 
     pub current: CurrentConfig,
     pub xkb_state: SendWrapper<Rc<Mutex<XkbState>>>,
+
+    live_windows: HashSet<u32>,
 }
 
 #[derive(Clone)]
@@ -79,6 +82,15 @@ pub struct CurrentConfig {
     pub images: HashMap<u32, crate::compositor::app::Image>,
 
     pub sensitivity: Scale<f64>,
+
+    pub windows: HashMap<u32, WindowState>,
+}
+
+#[derive(Clone, Default)]
+pub struct WindowState {
+    pub opacity: f32,
+    pub visible: bool,
+    // pub pending_position: Option<Point<i32, Physical>>,
 }
 
 impl WasiView for ConfigEngineState {
@@ -245,7 +257,7 @@ impl ConfigEngineState {
 
                 transaction.sensitivity = Scale::<f64>::from(sensitivity.value);
             }
-            ConfigEvent::Window(window_event) => {}
+            ConfigEvent::Window(ev) => self.handle_window_event(ev, transaction)?,
         }
 
         Ok(())
@@ -481,6 +493,48 @@ impl ConfigEngineState {
 
         Ok(())
     }
+
+    fn handle_window_event(
+        &self,
+        ev: WindowEvent,
+        transaction: &mut CurrentConfig,
+    ) -> Result<(), EmitErrorKind> {
+        match ev {
+            WindowEvent::Added(entry) => {
+                if self.live_windows.contains(&entry.id) {
+                    return Err(EmitErrorKind::DuplicateId(entry.id));
+                }
+
+                transaction.windows.insert(
+                    entry.id,
+                    WindowState {
+                        opacity: entry.opacity,
+                        visible: entry.visible,
+                    },
+                );
+            }
+            WindowEvent::Updated(window_patch) => {
+                let Some(window) = transaction.windows.get_mut(&window_patch.id) else {
+                    return Err(EmitErrorKind::UnknownId(window_patch.id));
+                };
+
+                if let Some(opacity) = window_patch.opacity
+                    && (!opacity.is_finite() || opacity < 0.0 || opacity > 1.0) {
+                        return Err(EmitErrorKind::InvalidOpacity);
+                    }
+
+                if let Some(opacity) = window_patch.opacity {
+                    window.opacity = opacity;
+                }
+
+                if let Some(visible) = window_patch.visible {
+                    window.visible = visible;
+                }
+            }
+        }
+
+        Ok(())
+    }
 }
 
 impl spyglass::config::types::Host for ConfigEngineState {}
@@ -677,11 +731,13 @@ impl ConfigEngine {
                     mirrors: HashMap::new(),
                     images: HashMap::new(),
                     sensitivity: Scale::from(1.0),
+                    windows: HashMap::new(),
                 },
                 host_config_path: host_config_path.clone(),
                 ctx: builder.build(),
                 table: ResourceTable::new(),
                 xkb_state: SendWrapper::new(Rc::clone(&xkb_state)),
+                live_windows: HashSet::new(),
             },
         );
 

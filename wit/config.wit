@@ -156,6 +156,17 @@ interface host {
         path: option<string>,
         dst: option<mirror-dim>,
     }
+    record window-entry {
+        id: window-id,
+        opacity: f32,
+        visible: bool
+    }
+    record window-patch {
+        id: window-id,
+        opacity: option<f32>,
+        visible: option<bool>,
+        anchor: option<anchor>
+    }
     variant action-event {
         added(binding),
         removed(binding-id),
@@ -181,9 +192,8 @@ interface host {
         replaced(list<image-entry>),
     }
     variant window-event {
-        hide(window-id),
-        display(window-id),
-        move(anchor),
+        added(window-entry),
+        updated(window-patch),
     }
     variant config-event {
         // send None to set no resolution override which will reset to full host size
@@ -213,6 +223,7 @@ interface host {
         duplicate-id(u32),
         invalid-resolution,
         invalid-sensitivity,
+        invalid-opacity,
     }
 
     log: func(msg: string);
