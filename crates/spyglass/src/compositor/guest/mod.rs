@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 use smithay::{
     backend::renderer::{
@@ -85,6 +85,7 @@ use crate::compositor::{
         drag::MoveOverlayGrab,
         window::{GuestRole, GuestWindow},
     },
+    x11_bridge::X11Bridge,
 };
 use crate::error::SpyglassError;
 
@@ -170,6 +171,9 @@ pub struct Guest {
     main: Option<GuestWindow>,
     /// z-ordered back to front
     windows: Vec<GuestWindow>,
+
+    x11_bridge: Option<X11Bridge>,
+    xtest_held: HashSet<u8>,
 }
 
 impl Guest {
@@ -246,6 +250,8 @@ impl Guest {
         });
 
         Ok(Self {
+            x11_bridge: None,
+            xtest_held: HashSet::new(),
             data_control_state,
             data_device_state,
             xdg_decoration_state: XdgDecorationState::new::<Self>(display),
@@ -919,6 +925,75 @@ impl Guest {
         self.keyboard_handle.clone().set_focus(self, None, s1);
         self.set_keyboard_focus(main, s2);
     }
+
+    pub(crate) fn set_x11_bridge(&mut self, bridge: X11Bridge) {
+        self.x11_bridge = Some(bridge);
+    }
+
+    pub(crate) fn focused_is_xwayland(&self) -> bool {
+        self.keyboard_handle
+            .current_focus()
+            .and_then(|s| self.display.get_client(s.id()).ok())
+            .and_then(|c| c.get_data::<ServerClient>().map(|d| d.is_xwayland))
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn focused_is_minecraft(&self) -> bool {
+        let focus = self.keyboard_handle.current_focus();
+        focus.is_some() && focus.as_ref() == self.main.as_ref().map(GuestWindow::surface)
+    }
+
+    // hack in a x11 key if the focused surface is not already xwayland
+    pub(crate) fn mirror_x11_key(
+        &mut self,
+        key: u32,
+        state: wayland_client::protocol::wl_keyboard::KeyState,
+    ) {
+        if self.focused_is_xwayland() {
+            return;
+        }
+
+        let Some(bridge) = self.x11_bridge.as_ref() else {
+            return;
+        };
+
+        let Ok(detail) = u8::try_from(key + KEYCODE_OFFSET) else {
+            return;
+        };
+
+        if state == wayland_client::protocol::wl_keyboard::KeyState::Pressed {
+            if self.xtest_held.insert(detail) {
+                let _ = bridge
+                    .fake_key_detail(detail, true)
+                    .inspect_err(|err| error!(?err, "failed to press xtest key"));
+            }
+
+            return;
+        }
+
+        if self.xtest_held.remove(&detail) {
+            let _ = bridge
+                .fake_key_detail(detail, false)
+                .inspect_err(|err| error!(?err, "failed to release xtest key"));
+        }
+    }
+
+    fn release_xtest_held(&mut self) {
+        if self.xtest_held.is_empty() {
+            return;
+        }
+
+        let Some(bridge) = self.x11_bridge.as_ref() else {
+            self.xtest_held.clear();
+            return;
+        };
+
+        for detail in self.xtest_held.drain() {
+            let _ = bridge
+                .fake_key_detail(detail, false)
+                .inspect_err(|err| error!(?err, "failed to release held xtest key"));
+        }
+    }
 }
 
 impl DmabufHandler for Guest {
@@ -997,6 +1072,18 @@ impl SeatHandler for Guest {
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Self::KeyboardFocus>) {
         let client = focused.and_then(|s| self.display.get_client(s.id()).ok());
+
+        let entering_xwayland = client
+            .as_ref()
+            .and_then(|c| c.get_data::<ServerClient>().map(|d| d.is_xwayland))
+            .unwrap_or(false);
+
+        // release any xtest-held keys when focus enters xwayland
+        // or when leaving the window altogether
+        if focused.is_none() || entering_xwayland {
+            self.release_xtest_held();
+        }
+
         set_data_device_focus(&self.display, seat, client);
     }
 }

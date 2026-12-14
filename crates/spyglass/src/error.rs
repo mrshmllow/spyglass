@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use miette::Diagnostic;
 use thiserror::Error;
+use x11rb::reexports::x11rb_protocol;
 
 use crate::{
     config::spyglass::config::types::CursorConfig,
@@ -161,6 +162,26 @@ pub enum SpyglassError {
     #[error("failed to run xwayland-satellite")]
     #[diagnostic()]
     XWaylandSatelliteError(#[from] XWaylandError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    X11rbConnectionError(#[from] x11rb::errors::ConnectionError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    X11rbReplyError(#[from] x11rb::errors::ReplyError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    X11rbProtocolConnectError(#[from] x11rb_protocol::errors::ConnectError),
+
+    #[error("could not connect to the x11 server after {tries} retries")]
+    #[diagnostic()]
+    X11BridgeConnectError {
+        tries: u32,
+        #[related]
+        errors: Vec<SpyglassError>,
+    },
 }
 
 #[derive(Error, Diagnostic, Debug)]

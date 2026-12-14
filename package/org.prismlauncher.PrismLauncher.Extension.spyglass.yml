@@ -4,7 +4,6 @@ runtime-version: 'stable'
 branch: stable
 sdk: org.kde.Sdk//6.11
 build-extension: true
-
 build-options:
   prefix: /app/extensions/spyglass
   prepend-path: /run/build/spyglass/toolchain/bin:/app/extensions/spyglass/bin
@@ -13,19 +12,15 @@ build-options:
   env:
     CARGO_HOME: /run/build/spyglass/cargo
     RUSTC: /run/build/spyglass/toolchain/bin/rustc
-
 modules:
   - name: spyglass
     buildsystem: simple
     build-commands:
       - ./rust-host/install.sh --prefix="$PWD/toolchain" --components=rustc,cargo,rust-std-$(uname -m)-unknown-linux-gnu --disable-ldconfig
       - ./rust-std-wasm32-wasip2/install.sh --prefix="$PWD/toolchain" --disable-ldconfig
-
       - cargo --offline build -r -v -p precompile-wasm
       - cargo --offline build --target wasm32-wasip2 --profile wasm-release -v -p backend-kdl
-
       - ./target/release/precompile-wasm target/wasm32-wasip2/wasm-release/backend_kdl.wasm guest.cwasm
-
       - SPYGLASS_KDL_CWASM="$PWD/guest.cwasm" cargo --offline build -r -v
       - install -Dm755 target/release/spyglass /app/extensions/spyglass/bin/spyglass
     sources:

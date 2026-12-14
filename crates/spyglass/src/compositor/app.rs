@@ -556,7 +556,10 @@ impl App {
                     }
                 }
 
+                self.guest.mirror_x11_key(key, state);
+
                 if let Some(binding) = binding
+                    && self.guest.focused_is_minecraft()
                     && let Some(remap) = self.config.lookup_remap(&binding)
                 {
                     trace!(?binding, ?remap, "applying remap");

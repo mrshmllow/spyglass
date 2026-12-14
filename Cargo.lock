@@ -2798,7 +2798,6 @@ dependencies = [
  "drm-ffi",
  "drm-fourcc",
  "drm-sys",
- "encoding_rs",
  "errno",
  "gl_generator",
  "glam",
@@ -2811,7 +2810,6 @@ dependencies = [
  "rand 0.10.5",
  "reis",
  "rustix 1.1.6",
- "scopeguard",
  "siphasher",
  "smallvec",
  "tempfile",
@@ -2821,7 +2819,6 @@ dependencies = [
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "wayland-server",
- "x11rb",
  "xkbcommon",
 ]
 
@@ -2866,6 +2863,7 @@ dependencies = [
  "wayland-client",
  "wayland-egl",
  "wayland-protocols",
+ "x11rb",
  "xcursor",
  "xdg",
  "xkbcommon",

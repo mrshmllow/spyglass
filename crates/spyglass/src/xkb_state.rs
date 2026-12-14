@@ -83,7 +83,7 @@ impl XkbState {
         if let KeySpec::Named(name) = key {
             let keysym =
                 xkb::keysym_from_name(&name.replace('-', "_"), xkb::KEYSYM_CASE_INSENSITIVE);
-            if keysym.raw() == smithay::reexports::x11rb::NO_SYMBOL {
+            if keysym.raw() == xkbcommon::xkb::keysyms::KEY_NoSymbol {
                 return Err(SpyglassError::BindingParseError {
                     error: format!("unknown key {name:?}"),
                     string: s.to_string(),
@@ -295,7 +295,7 @@ fn evdev_for_key_name(
 ) -> Result<u32, SpyglassError> {
     let keysym = xkb::keysym_from_name(&key.replace('-', "_"), xkb::KEYSYM_CASE_INSENSITIVE);
 
-    if keysym.raw() == smithay::reexports::x11rb::NO_SYMBOL {
+    if keysym.raw() == xkbcommon::xkb::keysyms::KEY_NoSymbol {
         return Err(SpyglassError::BindingParseError {
             error: format!("unknown key {key:?}"),
             string: original.to_string(),

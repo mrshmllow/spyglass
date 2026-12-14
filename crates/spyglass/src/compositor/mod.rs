@@ -5,6 +5,7 @@ mod guest;
 mod host;
 mod pointer;
 mod satellite;
+mod x11_bridge;
 
 use std::collections::HashMap;
 use std::process::{Command, Stdio};
@@ -16,6 +17,7 @@ use wayland_client::{Connection, globals::registry_queue_init};
 
 use crate::compositor::pointer::RelativeMotionScaler;
 use crate::compositor::satellite::Satellite;
+use crate::compositor::x11_bridge::X11Bridge;
 use crate::compositor::{app::App, guest::Guest, host::Host};
 use crate::config::ConfigEngine;
 use crate::error::SpyglassError;
@@ -86,6 +88,15 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         .map_err(SpyglassError::XWaylandSatelliteError)?;
     let display_name = satellite.display_name();
     info!(display_name = ?&display_name, pid = ?satellite.pid(), "satellite spawn");
+
+    let x11_channel = X11Bridge::spawn(satellite.display_name())?;
+    handle.insert_source(x11_channel, |event, (), app| {
+        if let calloop::channel::Event::Msg(bridge) = event {
+            info!("x11 bridge connected");
+            app.guest.set_x11_bridge(bridge);
+        }
+    })?;
+
     app.satellite = Some(satellite);
 
     info!(?arguments);
