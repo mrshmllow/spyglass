@@ -141,6 +141,7 @@ impl GuestWindow {
                 .map(|texture| OverlayQuad {
                     dest: Rectangle::new(self.position, retag(texture.size())),
                     texture,
+                    alpha: 1.0,
                 });
 
         self.last_rect = quad.as_ref().map(|x| x.dest);

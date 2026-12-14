@@ -105,7 +105,7 @@ struct ConfiguredState {
 pub struct OverlayQuad {
     pub texture: GlesTexture,
     pub dest: Rectangle<i32, Physical>,
-    // opacity?
+    pub alpha: f32,
 }
 
 #[derive(Default)]

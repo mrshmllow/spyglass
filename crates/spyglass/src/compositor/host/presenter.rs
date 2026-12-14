@@ -303,7 +303,7 @@ fn draw_overlay_guest_quad(
         &[local],
         &[],
         Transform::Normal,
-        1.0,
+        overlay.alpha,
     )?;
 
     Ok(())
