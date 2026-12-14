@@ -3,3 +3,4 @@
 **/target
 result
 mutants.out*
+.justcache
