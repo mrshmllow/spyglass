@@ -24,6 +24,7 @@ little experimental minecraft compositor for speedrunning. currently, the plan i
     - [x] XWayland support
     - [x] Multiple top-level guests
     - [x] Clipboard Sharing
+    - [ ] Window Rules (Anchoring, opacity)
     - [ ] Pop-out Ninjabrainbot
 - [ ] Documentation
 
