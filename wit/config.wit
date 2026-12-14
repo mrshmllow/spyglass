@@ -98,6 +98,21 @@ interface types {
 
         elements: list<element>
     }
+
+    enum anchor {
+        top-left,
+        top,
+        top-right,
+        left,
+        right,
+        bottom-left,
+        bottom-right
+    }
+
+    record window-info {
+        app-id: option<string>,
+        title: option<string>
+    }
 }
 
 interface host {
@@ -109,13 +124,15 @@ interface host {
         image,
         mirror-dim,
         binding-id,
-        sensitivity
+        sensitivity,
+        anchor
     };
 
     type resolution = tuple<u32, u32>;
     type remap-id = u32;
     type mirror-id = u32;
     type image-id = u32;
+    type window-id = u32;
     record remap-entry {
         id: remap-id,
         src: string,
@@ -163,6 +180,11 @@ interface host {
         removed(image-id),
         replaced(list<image-entry>),
     }
+    variant window-event {
+        hide(window-id),
+        display(window-id),
+        move(anchor),
+    }
     variant config-event {
         // send None to set no resolution override which will reset to full host size
         resolution(option<resolution>),
@@ -173,7 +195,8 @@ interface host {
         remap(remap-event),
         mirror(mirror-event),
         image(image-event),
-        sensitivity(sensitivity)
+        sensitivity(sensitivity),
+        window(window-event),
     }
 
     record emit-error {
@@ -211,13 +234,15 @@ interface plugin {
         window,
         cursor-config,
         rgb,
-        image
+        image,
+        window-info
     };
 
     use host.{
         resolution,
         image-entry,
-        remap-entry
+        remap-entry,
+        window-id
     };
 
     resource engine {
@@ -227,6 +252,10 @@ interface plugin {
         tick: func() -> result<list<window>, diagnostic-tree>;
 
         action-callback: func(id: binding-id, s: keystate) -> result<disposition, diagnostic-tree>;
+
+        window-opened: func(id: window-id, info: window-info) -> result<_, diagnostic-tree>;
+        window-updated: func(id: window-id, info: window-info) -> result<_, diagnostic-tree>;
+        window-closed: func(id: window-id) -> result<_, diagnostic-tree>;
     }
 }
 

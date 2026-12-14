@@ -245,6 +245,7 @@ impl ConfigEngineState {
 
                 transaction.sensitivity = Scale::<f64>::from(sensitivity.value);
             }
+            ConfigEvent::Window(window_event) => {}
         }
 
         Ok(())
