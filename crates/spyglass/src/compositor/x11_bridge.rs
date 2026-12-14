@@ -198,6 +198,7 @@ fn should_reapply_geometry(event: &Event) -> bool {
 // https://xorg.freedesktop.org/archive/current/doc/kbproto/xkbproto.html#:~:text=in%20Keyboard%20Geometry-,XkbSetGeometry,-deviceSpec%3A%20KB_DEVICESPEC
 // I would not have known how to write this function myself without the assistance of an LLM, so this was
 // written by one.
+#[expect(clippy::cast_possible_truncation)]
 fn encode_minimal_set_geometry(major_opcode: u8, name: u32) -> Vec<u8> {
     let mut buf = Vec::with_capacity(68);
 
