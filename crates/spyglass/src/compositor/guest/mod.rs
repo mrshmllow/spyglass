@@ -174,6 +174,8 @@ pub struct Guest {
 
     x11_bridge: Option<X11Bridge>,
     xtest_held: HashSet<u8>,
+    xwayland_client: Option<Client>,
+    xwayland_clipboard_dirty: bool,
 }
 
 impl Guest {
@@ -252,6 +254,8 @@ impl Guest {
         Ok(Self {
             x11_bridge: None,
             xtest_held: HashSet::new(),
+            xwayland_client: None,
+            xwayland_clipboard_dirty: false,
             data_control_state,
             data_device_state,
             xdg_decoration_state: XdgDecorationState::new::<Self>(display),
@@ -691,9 +695,11 @@ impl Guest {
             }
             HostEvent::ClipboardSelection { mime_types } => {
                 set_data_device_selection(&self.display, &self.seat, mime_types, ());
+                self.xwayland_clipboard_dirty = !self.focused_is_xwayland();
             }
             HostEvent::ClipboardClear => {
                 clear_data_device_selection(&self.display, &self.seat);
+                self.xwayland_clipboard_dirty = !self.focused_is_xwayland();
             }
             HostEvent::ClipboardSend { mime_type, fd } => {
                 if let Err(err) = request_data_device_client_selection(&self.seat, mime_type, fd) {
@@ -930,6 +936,30 @@ impl Guest {
         self.x11_bridge = Some(bridge);
     }
 
+    pub(crate) fn set_xwayland_client(&mut self, client: Client) {
+        self.xwayland_client = Some(client);
+    }
+
+    // Remove this code and referenced items if https://github.com/Supreeeme/xwayland-satellite/pull/431 is ever merged.
+    /// Pushes the active Wayland clipboard selection into `xwayland-satellite`.
+    pub(crate) fn sync_xwayland_clipboard(&mut self) {
+        if !std::mem::take(&mut self.xwayland_clipboard_dirty) || self.focused_is_xwayland() {
+            return;
+        }
+
+        let Some(xwayland) = self.xwayland_client.clone() else {
+            return;
+        };
+
+        let focused = self
+            .keyboard_handle
+            .current_focus()
+            .and_then(|s| self.display.get_client(s.id()).ok());
+
+        set_data_device_focus(&self.display, &self.seat, Some(xwayland));
+        set_data_device_focus(&self.display, &self.seat, focused);
+    }
+
     pub(crate) fn focused_is_xwayland(&self) -> bool {
         self.keyboard_handle
             .current_focus()
@@ -1128,6 +1158,10 @@ impl SelectionHandler for Guest {
                 });
             } else {
                 self.requests.push(GuestRequest::ClearClipboard);
+            }
+
+            if !self.focused_is_xwayland() {
+                self.xwayland_clipboard_dirty = true;
             }
         }
     }

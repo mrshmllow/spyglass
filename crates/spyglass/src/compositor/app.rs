@@ -254,8 +254,10 @@ impl App {
                 is_xwayland,
             });
 
-            if let Err(err) = state.guest.display.insert_client(client, data) {
-                error!("failed to insert wayland client: {err}");
+            match state.guest.display.insert_client(client, data) {
+                Ok(client) if is_xwayland => state.guest.set_xwayland_client(client),
+                Ok(_) => {}
+                Err(err) => error!("failed to insert wayland client: {err}"),
             }
         })?;
 
@@ -627,6 +629,8 @@ impl App {
 
             self.guest.handle(ev);
         }
+
+        self.guest.sync_xwayland_clipboard();
 
         for req in self.guest.drain_requests() {
             self.host.apply(req);
