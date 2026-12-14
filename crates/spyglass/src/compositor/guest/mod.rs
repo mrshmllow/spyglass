@@ -113,12 +113,6 @@ pub struct OverlayTextures {
     pub overlays: Vec<OverlayQuad>,
 }
 
-#[derive(Clone, Copy)]
-enum FocusedWindow {
-    Main,
-    Overlay(usize),
-}
-
 /// the inner guest, minecraf
 #[allow(clippy::struct_excessive_bools)]
 pub struct Guest {
@@ -176,7 +170,6 @@ pub struct Guest {
     main: Option<GuestWindow>,
     /// z-ordered back to front
     windows: Vec<GuestWindow>,
-    focused: Option<FocusedWindow>,
 }
 
 impl Guest {
@@ -286,7 +279,6 @@ impl Guest {
             activated: false,
             windows: Vec::new(),
             main: None,
-            focused: None,
         })
     }
 
@@ -395,17 +387,7 @@ impl Guest {
                 }
 
                 self.apply_mode();
-
-                let main_state = self.desired_state_for(GuestRole::Minecraft);
-                let overlay_state = self.desired_state_for(GuestRole::Overlay);
-
-                if let Some(ref mut main) = self.main {
-                    main.configure_top_level(main_state);
-                }
-
-                for window in &mut self.windows {
-                    window.configure_top_level(overlay_state);
-                }
+                self.sync_window_states();
             }
             HostEvent::Output(info) => {
                 if let Some(mode) = info.mode {
@@ -556,6 +538,25 @@ impl Guest {
                     }
                 }
 
+                if !self.pointer_locked
+                    && !self.pointer_handle.is_grabbed()
+                    && state == ButtonState::Pressed
+                    && let Some(surface) = self.pointer_handle.current_focus()
+                {
+                    if let Some(idx) = self.windows.iter().position(|w| w.is_surface(&surface))
+                        && idx + 1 < self.windows.len()
+                    {
+                        let window = self.windows.remove(idx);
+                        self.windows.push(window);
+                        self.dirty = true;
+                    }
+
+                    if self.keyboard_handle.current_focus().as_ref() != Some(&surface) {
+                        let focus_serial = SERIAL_COUNTER.next_serial();
+                        self.set_keyboard_focus(Some(surface), focus_serial);
+                    }
+                }
+
                 self.pointer_handle.clone().button(
                     self,
                     &ButtonEvent {
@@ -676,13 +677,11 @@ impl Guest {
                 let serial = SERIAL_COUNTER.next_serial();
                 let surface = self.main.as_ref().map(GuestWindow::surface).cloned();
 
-                self.keyboard_handle
-                    .clone()
-                    .set_focus(self, surface, serial);
+                self.set_keyboard_focus(surface, serial);
             }
             HostEvent::KeyboardLeave => {
                 let serial = SERIAL_COUNTER.next_serial();
-                self.keyboard_handle.clone().set_focus(self, None, serial);
+                self.set_keyboard_focus(None, serial);
             }
             HostEvent::ClipboardSelection { mime_types } => {
                 set_data_device_selection(&self.display, &self.seat, mime_types, ());
@@ -859,21 +858,56 @@ impl Guest {
             .find(|x| x.is_surface(root))
     }
 
-    const fn desired_state_for(&self, placement_role: GuestRole) -> ConfiguredState {
+    const fn desired_state_for(&self, placement_role: GuestRole, focused: bool) -> ConfiguredState {
         match placement_role {
             GuestRole::Minecraft => ConfiguredState {
                 size: Some(self.size),
                 fullscreen: self.fullscreen,
                 maximized: !self.fullscreen,
-                activated: self.activated,
+                activated: self.activated && focused,
             },
             GuestRole::Overlay => ConfiguredState {
                 size: None,
                 fullscreen: false,
                 maximized: false,
-                activated: false,
+                activated: self.activated && focused,
             },
         }
+    }
+
+    fn sync_window_states(&mut self) {
+        let focused = self.keyboard_handle.current_focus();
+        let main_focused = self
+            .main
+            .as_ref()
+            .is_some_and(|w| focused.as_ref().is_some_and(|s| w.is_surface(s)));
+        let main_state = self.desired_state_for(GuestRole::Minecraft, main_focused);
+        if let Some(ref mut main) = self.main
+            && main.initial_configure_sent()
+        {
+            main.configure_top_level(main_state);
+        }
+
+        let overlay_focused = self.desired_state_for(GuestRole::Overlay, true);
+        let overlay_unfocused = self.desired_state_for(GuestRole::Overlay, false);
+        for window in &mut self.windows {
+            if !window.initial_configure_sent() {
+                continue;
+            }
+            let state = if focused.as_ref().is_some_and(|s| window.is_surface(s)) {
+                overlay_focused
+            } else {
+                overlay_unfocused
+            };
+            window.configure_top_level(state);
+        }
+    }
+
+    fn set_keyboard_focus(&mut self, surface: Option<WlSurface>, serial: Serial) {
+        self.keyboard_handle
+            .clone()
+            .set_focus(self, surface, serial);
+        self.sync_window_states();
     }
 
     /// overlays try and steal away focus so this takes it away from them
@@ -883,7 +917,7 @@ impl Guest {
         let main = self.main.as_ref().map(GuestWindow::surface).cloned();
 
         self.keyboard_handle.clone().set_focus(self, None, s1);
-        self.keyboard_handle.clone().set_focus(self, main, s2);
+        self.set_keyboard_focus(main, s2);
     }
 }
 
@@ -1055,8 +1089,8 @@ impl CompositorHandler for Guest {
         }
 
         if &root == surface {
-            let main_state = self.desired_state_for(GuestRole::Minecraft);
-            let overlay_state = self.desired_state_for(GuestRole::Overlay);
+            let main_state = self.desired_state_for(GuestRole::Minecraft, true);
+            let overlay_state = self.desired_state_for(GuestRole::Overlay, false);
 
             if let Some(window) = self.find_window_mut(&root) {
                 window.sync_xdg_metadata();
@@ -1078,9 +1112,7 @@ impl CompositorHandler for Guest {
             && with_renderer_surface_state(&root, |s| s.buffer().is_some()) == Some(true)
         {
             let serial = SERIAL_COUNTER.next_serial();
-            self.keyboard_handle
-                .clone()
-                .set_focus(self, Some(root.clone()), serial);
+            self.set_keyboard_focus(Some(root.clone()), serial);
         }
 
         if self.has_window(&root) {
@@ -1173,16 +1205,19 @@ impl XdgShellHandler for Guest {
             pointer_handle.frame(self);
         }
 
-        if self.keyboard_handle.current_focus().as_ref() == Some(wl_surface) {
-            let serial = SERIAL_COUNTER.next_serial();
-            self.keyboard_handle.clone().set_focus(self, None, serial);
-        }
+        let was_focused = self.keyboard_handle.current_focus().as_ref() == Some(wl_surface);
 
         if self.main.as_ref().is_some_and(|w| w.is_surface(wl_surface)) {
             self.main = None;
         }
 
         self.windows.retain(|w| !w.is_surface(wl_surface));
+
+        if was_focused {
+            let serial = SERIAL_COUNTER.next_serial();
+            let fallback = self.main.as_ref().map(GuestWindow::surface).cloned();
+            self.set_keyboard_focus(fallback, serial);
+        }
     }
 
     fn fullscreen_request(
