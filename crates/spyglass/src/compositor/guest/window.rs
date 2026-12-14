@@ -8,7 +8,7 @@ use smithay::{
         utils::{import_surface_tree, with_renderer_surface_state},
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Physical, Point, Rectangle},
+    utils::{Physical, Point, Rectangle, Size},
     wayland::{
         compositor::with_states,
         shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
@@ -18,9 +18,10 @@ use wayland_protocols::xdg::shell::server::xdg_toplevel;
 
 use crate::{
     compositor::{
-        fit::retag,
+        fit::{self, Align, retag},
         guest::{ConfiguredState, OverlayQuad},
     },
+    config::spyglass::config::host::Anchor,
     error::SpyglassError,
 };
 
@@ -52,6 +53,8 @@ pub struct GuestWindow {
 
     /// the last handed out texture size
     last_rect: Option<Rectangle<i32, Physical>>,
+
+    anchor: Option<Anchor>,
 }
 
 impl GuestWindow {
@@ -66,6 +69,7 @@ impl GuestWindow {
             position: Point::new(0, 0),
             hidden: false,
             last_rect: None,
+            anchor: None,
         }
     }
 
@@ -162,6 +166,7 @@ impl GuestWindow {
         renderer: &mut GlowRenderer,
         id: &ContextId<GlesTexture>,
         alpha: f32,
+        host_size: Option<Size<i32, Physical>>,
     ) -> Result<Option<OverlayQuad>, SpyglassError> {
         let surface = self.surface();
 
@@ -170,10 +175,15 @@ impl GuestWindow {
         let quad =
             with_renderer_surface_state(surface, |s| s.texture::<GlesTexture>(id.clone()).cloned())
                 .flatten()
-                .map(|texture| OverlayQuad {
-                    dest: Rectangle::new(self.position, retag(texture.size())),
-                    texture,
-                    alpha,
+                .map(|texture| {
+                    let size = retag(texture.size());
+                    let location = self.resolve_position(host_size, size);
+
+                    OverlayQuad {
+                        dest: Rectangle::new(location, size),
+                        texture,
+                        alpha,
+                    }
                 });
 
         self.last_rect = quad.as_ref().map(|x| x.dest);
@@ -181,11 +191,32 @@ impl GuestWindow {
         Ok(quad)
     }
 
-    pub(crate) const fn set_position(&mut self, position: Point<i32, Physical>) {
+    fn resolve_position(
+        &self,
+        host: Option<Size<i32, Physical>>,
+        size: Size<i32, Physical>,
+    ) -> Point<i32, Physical> {
+        match (self.anchor.and_then(Align::from_anchor), host) {
+            (Some(pair), Some(host)) => fit::anchor(pair, Rectangle::from_size(host), size).loc,
+            _ => self.position,
+        }
+    }
+
+    /// sets the position of the window.
+    /// discards the request if it has been configured with some anchor
+    pub(crate) fn set_position(&mut self, position: Point<i32, Physical>) {
+        if self.anchor.and_then(Align::from_anchor).is_some() {
+            return;
+        }
+
         self.position = position;
         if let Some(ref mut rect) = self.last_rect {
             rect.loc = position;
         }
+    }
+
+    pub(crate) const fn set_anchor(&mut self, anchor: Option<Anchor>) {
+        self.anchor = anchor;
     }
 
     pub(crate) const fn last_rect(&self) -> Option<Rectangle<i32, Physical>> {

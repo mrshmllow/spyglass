@@ -101,7 +101,7 @@ mod window;
 const KEYCODE_OFFSET: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ConfiguredState {
+pub struct ConfiguredState {
     size: Option<Size<i32, Logical>>,
     fullscreen: bool,
     maximized: bool,
@@ -176,7 +176,7 @@ pub struct Guest {
     /// Minecraft
     main: Option<GuestWindow>,
     /// z-ordered back to front
-    windows: Vec<GuestWindow>,
+    pub windows: Vec<GuestWindow>,
     pub window_events: Vec<GuestWindowEvent>,
 
     x11_bridge: Option<X11Bridge>,
@@ -797,7 +797,9 @@ impl Guest {
             }
 
             let alpha = state.map_or(1.0, |s| s.opacity);
-            if let Some(quad) = window.get_overlay_quad(renderer, &id, alpha)? {
+            if let Some(quad) =
+                window.get_overlay_quad(renderer, &id, alpha, self.last_host_size)?
+            {
                 overlays.push(quad);
             }
         }

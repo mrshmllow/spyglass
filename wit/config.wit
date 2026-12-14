@@ -106,7 +106,9 @@ interface types {
         left,
         right,
         bottom-left,
-        bottom-right
+        bottom-right,
+        bottom,
+        free
     }
 
     record window-info {
@@ -159,6 +161,7 @@ interface host {
     record window-entry {
         id: window-id,
         opacity: f32,
+        anchor: anchor,
         visible: bool
     }
     record window-patch {

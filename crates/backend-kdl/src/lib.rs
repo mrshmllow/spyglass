@@ -176,6 +176,7 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             id,
             opacity: 0.5,
             visible: true,
+            anchor: types::Anchor::Top,
         }))]) {
             log(&format!("failed to add window {id}: {errors:?}"));
         }
