@@ -14,6 +14,7 @@ little experimental minecraft compositor for speedrunning. currently, the plan i
 - [x] Resizing
 - [x] Image Overays
 - [x] Direct Scanout
+    - [ ] Forward raw Dmabuf when there are no scene objects.
 - [x] Custom Cursors
 - [x] Tearing
 - [ ] WebP / GIF animated images
