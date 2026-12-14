@@ -1,6 +1,9 @@
 set unstable
 
 set script-interpreter := ["/usr/bin/env", "nix", "shell", "nixpkgs#bash", "nixpkgs#uv", "nixpkgs#python3", "nixpkgs#git", "--command", "bash"]
+alias kdl := cargo-kdl
+
+default: flatpak-build-x86
 
 # rofile fuse was causing problems for me personally
 [group('flatpak')]
@@ -44,3 +47,7 @@ flatpak-add-remote:
         --if-not-exists \
         --user \
         flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+[group('cargo')]
+cargo-kdl:
+    cargo build --release --package backend-kdl --target wasm32-wasip2
