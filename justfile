@@ -49,5 +49,9 @@ flatpak-add-remote:
         flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 [group('cargo')]
+spyglass: cargo-kdl
+    cargo build --release --package spyglass
+
+[group('cargo')]
 cargo-kdl:
     cargo build --release --package backend-kdl --target wasm32-wasip2
