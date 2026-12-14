@@ -302,6 +302,14 @@ impl App {
         Ok(())
     }
 
+    fn sync_windows(&mut self) {
+        for (id, state) in self.config.get_windows() {
+            if let Some(window) = self.guest.windows.iter_mut().find(|x| x.id == *id) {
+                window.set_anchor(Some(state.anchor));
+            }
+        }
+    }
+
     /// Re-apply the configured resolution override to the guest if it changed.
     fn sync_resolution(&mut self) {
         let resolution_override = self.config.get_resolution();
@@ -337,6 +345,30 @@ impl App {
     /// Re-apply the configured cursor shape
     fn sync_background(&mut self) {
         self.host.set_bg(self.config.get_background());
+    }
+
+    fn apply_config_changes(&mut self) -> Result<(), SpyglassError> {
+        if self.config.take_dirty() {
+            return Ok(());
+        }
+
+        self.sync_resolution();
+        self.sync_windows();
+        self.sync_background();
+        self.sync_cursor_shape()?;
+
+        self.image_loader_sender
+            .send(ImageLoaderMsg::Cmd(LoadImagesRequest::SetImages(
+                self.config
+                    .get_images()
+                    .values()
+                    .map(|x| x.path.clone())
+                    .collect(),
+            )))?;
+
+        self.host.dirty = true;
+
+        Ok(())
     }
 
     /// Send a remapped key to the guest.
@@ -482,18 +514,7 @@ impl App {
                         Disposition::Consume
                     );
 
-                    self.sync_resolution();
-                    self.sync_background();
-                    self.sync_cursor_shape()?;
-                    self.image_loader_sender.send(ImageLoaderMsg::Cmd(
-                        LoadImagesRequest::SetImages(
-                            self.config
-                                .get_images()
-                                .values()
-                                .map(|x| x.path.clone())
-                                .collect(),
-                        ),
-                    ))?;
+                    self.apply_config_changes()?;
 
                     if should_consume {
                         continue;
@@ -540,18 +561,7 @@ impl App {
                         Disposition::Consume
                     );
 
-                    self.sync_resolution();
-                    self.sync_background();
-                    self.sync_cursor_shape()?;
-                    self.image_loader_sender.send(ImageLoaderMsg::Cmd(
-                        LoadImagesRequest::SetImages(
-                            self.config
-                                .get_images()
-                                .values()
-                                .map(|x| x.path.clone())
-                                .collect(),
-                        ),
-                    ))?;
+                    self.apply_config_changes()?;
 
                     if should_consume {
                         continue;
@@ -643,6 +653,8 @@ impl App {
                 error!(?err, "config engine failed to handle window event");
             }
         }
+
+        self.apply_config_changes()?;
 
         let redraw_result = self.redraw();
         let _ = self.guest.display.flush_clients();

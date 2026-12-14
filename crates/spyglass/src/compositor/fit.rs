@@ -1,5 +1,7 @@
 use smithay::utils::{Point, Rectangle, Size};
 
+use crate::config::spyglass::config::host::Anchor;
+
 pub struct Fit<T> {
     pub dst: Rectangle<i32, T>,
 }
@@ -29,6 +31,55 @@ impl<T> Fit<T> {
         let v = point.y.clamp(0.0, f64::from(self.dst.size.h));
         Point::new(u + f64::from(self.dst.loc.x), v + f64::from(self.dst.loc.y))
     }
+}
+
+#[derive(Clone, Copy)]
+pub enum Align {
+    Start,
+    Center,
+    End,
+}
+
+impl Align {
+    const fn offset(self, free: i32) -> i32 {
+        match self {
+            Self::Start => 0,
+            Self::Center => free / 2,
+            Self::End => free,
+        }
+    }
+
+    /// returns the (Horizontal, Vertical) pair which corresponds to the anchor
+    /// for example, Top Right ~> (Horizontal: End, Vertical: Start),
+    /// and Left ~> (Horizontal: Start, Vertical: Center).
+    ///
+    /// Returns None when the anchor indicates this window should be free floating
+    pub const fn from_anchor(anchor: Anchor) -> Option<(Self, Self)> {
+        Some(match anchor {
+            Anchor::TopLeft => (Self::Start, Self::Start),
+            Anchor::Top => (Self::Center, Self::Start),
+            Anchor::TopRight => (Self::End, Self::Start),
+            Anchor::Left => (Self::Start, Self::Center),
+            Anchor::Right => (Self::End, Self::Center),
+            Anchor::BottomLeft => (Self::Start, Self::End),
+            Anchor::Bottom => (Self::Center, Self::End),
+            Anchor::BottomRight => (Self::End, Self::End),
+
+            Anchor::Free => return None,
+        })
+    }
+}
+
+/// Accepts a Horizontal Vertical alignment pair
+pub fn anchor<H>(
+    pair: (Align, Align),
+    outer: Rectangle<i32, H>,
+    inner: Size<i32, H>,
+) -> Rectangle<i32, H> {
+    let free = outer.size.to_point() - inner.to_point();
+    let offset = Point::from((pair.0.offset(free.x), pair.1.offset(free.y)));
+
+    Rectangle::new(outer.loc + offset, inner)
 }
 
 pub fn retag<A, B>(s: Size<i32, A>) -> Size<i32, B> {

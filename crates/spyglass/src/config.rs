@@ -18,8 +18,8 @@ use wasmtime_wasi::{FsPerms, ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
 use crate::compositor::app::{Image, Mirror};
 use crate::config::spyglass::config::host::{
-    ActionEvent, ConfigEvent, EmitError, EmitErrorKind, ImageEvent, MirrorEvent, RemapEvent,
-    WindowEvent,
+    ActionEvent, Anchor, ConfigEvent, EmitError, EmitErrorKind, ImageEvent, MirrorEvent,
+    RemapEvent, WindowEvent,
 };
 use crate::config::spyglass::config::types::{
     CursorConfig, Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
@@ -62,6 +62,7 @@ struct ConfigEngineState {
     pub xkb_state: SendWrapper<Rc<Mutex<XkbState>>>,
 
     live_windows: HashSet<u32>,
+    dirty: bool,
 }
 
 #[derive(Clone)]
@@ -105,7 +106,7 @@ pub enum GuestWindowEvent {
 pub struct WindowState {
     pub visible: bool,
     pub opacity: f32,
-    // pub pending_position: Option<Point<i32, Physical>>,
+    pub anchor: Anchor,
 }
 
 fn validate_opacity(opacity: f32) -> Result<f32, EmitErrorKind> {
@@ -145,6 +146,7 @@ impl spyglass::config::host::Host for ConfigEngineState {
         }
 
         self.current = transaction;
+        self.dirty = true;
 
         Ok(())
     }
@@ -536,6 +538,7 @@ impl ConfigEngineState {
                     WindowState {
                         visible: entry.visible,
                         opacity: validate_opacity(entry.opacity)?,
+                        anchor: entry.anchor,
                     },
                 );
             }
@@ -550,6 +553,10 @@ impl ConfigEngineState {
 
                 if let Some(visible) = window_patch.visible {
                     window.visible = visible;
+                }
+
+                if let Some(anchor) = window_patch.anchor {
+                    window.anchor = anchor;
                 }
             }
         }
@@ -759,6 +766,7 @@ impl ConfigEngine {
                 table: ResourceTable::new(),
                 xkb_state: SendWrapper::new(Rc::clone(&xkb_state)),
                 live_windows: HashSet::new(),
+                dirty: true,
             },
         );
 
@@ -955,6 +963,10 @@ impl ConfigEngine {
         }
 
         Ok(())
+    }
+
+    pub(crate) fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.store.data_mut().dirty)
     }
 }
 
