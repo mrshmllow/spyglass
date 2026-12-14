@@ -57,7 +57,8 @@
           pkgs.just
         ];
 
-        env.SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;
+        # env.SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;
+        env.SPYGLASS_KDL_CWASM = "../../../target/wasm32-wasip2/release/backend_kdl.wasm";
 
         shellHook = builtins.concatStringsSep "\n" [
           cfg.installationScript
@@ -83,7 +84,12 @@
             # shadowed Rust's wasip3 libc with the wasip1 one.
             unset CARGO_TARGET_WASM32_WASIP3_RUSTFLAGS
 
-            export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.libglvnd ]}:$LD_LIBRARY_PATH"
+            export LD_LIBRARY_PATH="${
+              pkgs.lib.makeLibraryPath [
+                pkgs.libglvnd
+                pkgs.libxkbcommon
+              ]
+            }:$LD_LIBRARY_PATH"
 
           ''
         ];

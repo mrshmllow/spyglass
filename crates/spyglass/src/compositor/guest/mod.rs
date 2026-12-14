@@ -1,4 +1,7 @@
-use std::{collections::HashSet, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 
 use smithay::{
     backend::renderer::{
@@ -77,17 +80,20 @@ use wayland_protocols::xdg::{
 };
 use xkbcommon::xkb::Keycode;
 
-use crate::compositor::{
-    APP_ID,
-    app::{GuestRequest, HostEvent},
-    fit::{Fit, retag},
-    guest::{
-        drag::MoveOverlayGrab,
-        window::{GuestRole, GuestWindow},
-    },
-    x11_bridge::X11Bridge,
-};
 use crate::error::SpyglassError;
+use crate::{
+    compositor::{
+        APP_ID,
+        app::{GuestRequest, HostEvent},
+        fit::{Fit, retag},
+        guest::{
+            drag::MoveOverlayGrab,
+            window::{GuestRole, GuestWindow},
+        },
+        x11_bridge::X11Bridge,
+    },
+    config::{GuestWindowEvent, WindowState},
+};
 
 mod drag;
 mod window;
@@ -171,6 +177,7 @@ pub struct Guest {
     main: Option<GuestWindow>,
     /// z-ordered back to front
     windows: Vec<GuestWindow>,
+    pub window_events: Vec<GuestWindowEvent>,
 
     x11_bridge: Option<X11Bridge>,
     xtest_held: HashSet<u8>,
@@ -252,6 +259,7 @@ impl Guest {
         });
 
         Ok(Self {
+            window_events: Vec::new(),
             x11_bridge: None,
             xtest_held: HashSet::new(),
             xwayland_client: None,
@@ -715,21 +723,26 @@ impl Guest {
         pos: Point<f64, Physical>,
         host_size: Option<Size<i32, Physical>>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let overlay_hit = self.windows.iter().rev().find_map(|window| {
-            let dest_f64 = window.last_rect()?.to_f64();
+        let overlay_hit = self
+            .windows
+            .iter()
+            .rev()
+            .filter(|w| !w.hidden)
+            .find_map(|window| {
+                let dest_f64 = window.last_rect()?.to_f64();
 
-            let local_x = pos.x - dest_f64.loc.x;
-            let local_y = pos.y - dest_f64.loc.y;
+                let local_x = pos.x - dest_f64.loc.x;
+                let local_y = pos.y - dest_f64.loc.y;
 
-            if !(0.0..dest_f64.size.w).contains(&local_x)
-                || !(0.0..dest_f64.size.h).contains(&local_y)
-            {
-                return None;
-            }
+                if !(0.0..dest_f64.size.w).contains(&local_x)
+                    || !(0.0..dest_f64.size.h).contains(&local_y)
+                {
+                    return None;
+                }
 
-            // todo: respect set_input_region
-            Some((window.surface().clone(), dest_f64.loc.to_logical(1.0)))
-        });
+                // todo: respect set_input_region
+                Some((window.surface().clone(), dest_f64.loc.to_logical(1.0)))
+            });
 
         if overlay_hit.is_some() {
             return overlay_hit;
@@ -756,9 +769,10 @@ impl Guest {
         std::mem::take(&mut self.dirty)
     }
 
-    pub fn surface_texture(
+    pub fn surface_textures(
         &mut self,
         renderer: &mut GlowRenderer,
+        window_states: &HashMap<u32, WindowState>,
     ) -> Result<OverlayTextures, SpyglassError> {
         let id = renderer.context_id();
 
@@ -773,14 +787,20 @@ impl Guest {
             None
         };
 
-        let overlays = self
-            .windows
-            .iter_mut()
-            .map(|window| -> Result<Option<_>, SpyglassError> {
-                window.get_overlay_quad(renderer, &id)
-            })
-            .filter_map(Result::transpose)
-            .collect::<Result<Vec<_>, SpyglassError>>()?;
+        let mut overlays = Vec::with_capacity(self.windows.len());
+        for window in &mut self.windows {
+            let state = window_states.get(&window.id);
+
+            window.hidden = state.is_some_and(|s| !s.visible);
+            if window.hidden {
+                continue;
+            }
+
+            let alpha = state.map_or(1.0, |s| s.opacity);
+            if let Some(quad) = window.get_overlay_quad(renderer, &id, alpha)? {
+                overlays.push(quad);
+            }
+        }
 
         Ok(OverlayTextures { main, overlays })
     }
@@ -1214,14 +1234,29 @@ impl CompositorHandler for Guest {
             let overlay_state = self.desired_state_for(GuestRole::Overlay, false);
 
             if let Some(window) = self.find_window_mut(&root) {
-                window.sync_xdg_metadata();
+                let metadata_changed = window.sync_xdg_metadata();
 
-                if !window.initial_configure_sent() {
+                let event =
+                    (metadata_changed && window.placement_role == GuestRole::Overlay).then(|| {
+                        GuestWindowEvent::Updated {
+                            id: window.id,
+                            app_id: window.app_id.clone(),
+                            title: window.title.clone(),
+                        }
+                    });
+
+                let needs_configure = !window.initial_configure_sent();
+                if needs_configure {
                     let desired = match window.placement_role {
                         GuestRole::Minecraft => main_state,
                         GuestRole::Overlay => overlay_state,
                     };
                     window.configure_top_level(desired);
+                }
+
+                self.window_events.extend(event);
+
+                if needs_configure {
                     self.steal_focus_for_main();
                 }
             }
@@ -1278,8 +1313,14 @@ impl XdgShellHandler for Guest {
         if self.main.is_none() {
             self.main = Some(GuestWindow::new(surface, GuestRole::Minecraft));
         } else {
-            self.windows
-                .push(GuestWindow::new(surface, GuestRole::Overlay));
+            let guest = GuestWindow::new(surface, GuestRole::Overlay);
+
+            self.window_events.push(GuestWindowEvent::Opened {
+                id: guest.id,
+                app_id: guest.app_id.clone(),
+                title: guest.title.clone(),
+            });
+            self.windows.push(guest);
         }
     }
 
@@ -1332,7 +1373,12 @@ impl XdgShellHandler for Guest {
             self.main = None;
         }
 
-        self.windows.retain(|w| !w.is_surface(wl_surface));
+        // remove all guests which were destroyed and push consequential events
+        self.window_events.extend(
+            self.windows
+                .extract_if(.., |w| w.is_surface(wl_surface))
+                .map(|x| GuestWindowEvent::Closed(x.id)),
+        );
 
         if was_focused {
             let serial = SERIAL_COUNTER.next_serial();

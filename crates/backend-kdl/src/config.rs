@@ -111,10 +111,6 @@ impl EntityArenas {
         &self.images[id.0 as usize]
     }
 
-    fn window_rule(&self, id: WindowRuleId) -> &WindowRule {
-        &self.window_rules[id.0 as usize]
-    }
-
     fn wit_binding(&self, id: ActionId) -> Binding {
         let def = &self.actions[id.0 as usize];
         Binding {
@@ -468,6 +464,9 @@ fn format_emit_errors(events: &[ConfigEvent], errors: &[EmitError]) -> Report {
             }
             EmitErrorKind::InvalidSensitivity => {
                 msg.push_str("invalid sensitivity");
+            }
+            EmitErrorKind::InvalidOpacity => {
+                msg.push_str("invalid opacity");
             }
         }
         if let Some(ev) = events.get(err.index as usize) {

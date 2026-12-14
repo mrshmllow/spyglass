@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use smithay::{
     backend::renderer::{
         ContextId, Texture,
@@ -22,6 +24,8 @@ use crate::{
     error::SpyglassError,
 };
 
+static GLOBAL_COUNT: AtomicU32 = AtomicU32::new(0);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuestRole {
     /// Minecraft, displayed full screen and recieves most altered events
@@ -32,27 +36,35 @@ pub enum GuestRole {
 
 /// Represents a client window, which may be minecraft, ninjabrainbot, or something else
 pub struct GuestWindow {
+    // config engine window id
+    pub id: u32,
+
     pub placement_role: GuestRole,
 
     top_level: ToplevelSurface,
     last_configured: Option<ConfiguredState>,
 
-    app_id: String,
+    pub app_id: Option<String>,
+    pub title: Option<String>,
 
     pub(crate) position: Point<i32, smithay::utils::Physical>,
+    pub(crate) hidden: bool,
 
     /// the last handed out texture size
     last_rect: Option<Rectangle<i32, Physical>>,
 }
 
 impl GuestWindow {
-    pub const fn new(top_level: ToplevelSurface, placement_role: GuestRole) -> Self {
+    pub fn new(top_level: ToplevelSurface, placement_role: GuestRole) -> Self {
         Self {
+            id: GLOBAL_COUNT.fetch_add(1, Ordering::Relaxed),
             placement_role,
             top_level,
             last_configured: None,
-            app_id: String::new(),
+            app_id: None,
+            title: None,
             position: Point::new(0, 0),
+            hidden: false,
             last_rect: None,
         }
     }
@@ -111,15 +123,34 @@ impl GuestWindow {
         self.top_level.wl_surface() == surface
     }
 
-    pub(crate) fn sync_xdg_metadata(&mut self) {
+    /// Pulls `app_id` and `title` from the xdg toplevel state.
+    ///
+    /// Returns true if either of them changed.
+    pub(crate) fn sync_xdg_metadata(&mut self) -> bool {
         with_states(self.top_level.wl_surface(), |states| {
-            if let Some(data) = states.data_map.get::<XdgToplevelSurfaceData>()
-                && let Ok(guard) = data.lock()
-                && let Some(ref app_id) = guard.app_id
-            {
-                self.app_id.clone_from(app_id);
-            }
-        });
+            let Some(data) = states.data_map.get::<XdgToplevelSurfaceData>() else {
+                return false;
+            };
+            let Ok(guard) = data.lock() else {
+                return false;
+            };
+
+            let app_id_changed = if guard.app_id.is_some() && guard.app_id != self.app_id {
+                self.app_id.clone_from(&guard.app_id);
+                true
+            } else {
+                false
+            };
+
+            let title_changed = if guard.title.is_some() && guard.title != self.title {
+                self.title.clone_from(&guard.title);
+                true
+            } else {
+                false
+            };
+
+            app_id_changed || title_changed
+        })
     }
 
     pub(crate) const fn initial_configure_sent(&self) -> bool {
@@ -130,6 +161,7 @@ impl GuestWindow {
         &mut self,
         renderer: &mut GlowRenderer,
         id: &ContextId<GlesTexture>,
+        alpha: f32,
     ) -> Result<Option<OverlayQuad>, SpyglassError> {
         let surface = self.surface();
 
@@ -141,7 +173,7 @@ impl GuestWindow {
                 .map(|texture| OverlayQuad {
                     dest: Rectangle::new(self.position, retag(texture.size())),
                     texture,
-                    alpha: 1.0,
+                    alpha,
                 });
 
         self.last_rect = quad.as_ref().map(|x| x.dest);
