@@ -290,7 +290,7 @@ impl App {
 
         let guest_texture = self
             .guest
-            .surface_texture(&mut self.host.presenter.renderer)?;
+            .surface_textures(&mut self.host.presenter.renderer, self.config.get_windows())?;
 
         self.host.present(
             self.config.get_mirrors(),
@@ -637,6 +637,12 @@ impl App {
         }
 
         self.host.flush_pending_unlock();
+
+        for event in std::mem::take(&mut self.guest.window_events) {
+            if let Err(err) = self.config.handle_window_event(event) {
+                error!(?err, "config engine failed to handle window event");
+            }
+        }
 
         let redraw_result = self.redraw();
         let _ = self.guest.display.flush_clients();

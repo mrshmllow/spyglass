@@ -23,6 +23,7 @@ use crate::config::spyglass::config::host::{
 };
 use crate::config::spyglass::config::types::{
     CursorConfig, Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
+    WindowInfo,
 };
 use crate::xkb_state::{Modifiers, PlainBinding, WildCardBinding};
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
@@ -86,11 +87,33 @@ pub struct CurrentConfig {
     pub windows: HashMap<u32, WindowState>,
 }
 
-#[derive(Clone, Default)]
+pub enum GuestWindowEvent {
+    Opened {
+        id: u32,
+        app_id: Option<String>,
+        title: Option<String>,
+    },
+    Updated {
+        id: u32,
+        app_id: Option<String>,
+        title: Option<String>,
+    },
+    Closed(u32),
+}
+
+#[derive(Clone, Debug)]
 pub struct WindowState {
-    pub opacity: f32,
     pub visible: bool,
+    pub opacity: f32,
     // pub pending_position: Option<Point<i32, Physical>>,
+}
+
+fn validate_opacity(opacity: f32) -> Result<f32, EmitErrorKind> {
+    if opacity.is_finite() && (0.0..=1.0).contains(&opacity) {
+        Ok(opacity)
+    } else {
+        Err(EmitErrorKind::InvalidOpacity)
+    }
 }
 
 impl WasiView for ConfigEngineState {
@@ -501,15 +524,18 @@ impl ConfigEngineState {
     ) -> Result<(), EmitErrorKind> {
         match ev {
             WindowEvent::Added(entry) => {
-                if self.live_windows.contains(&entry.id) {
+                if !self.live_windows.contains(&entry.id) {
+                    return Err(EmitErrorKind::UnknownId(entry.id));
+                }
+                if transaction.windows.contains_key(&entry.id) {
                     return Err(EmitErrorKind::DuplicateId(entry.id));
                 }
 
                 transaction.windows.insert(
                     entry.id,
                     WindowState {
-                        opacity: entry.opacity,
                         visible: entry.visible,
+                        opacity: validate_opacity(entry.opacity)?,
                     },
                 );
             }
@@ -518,13 +544,8 @@ impl ConfigEngineState {
                     return Err(EmitErrorKind::UnknownId(window_patch.id));
                 };
 
-                if let Some(opacity) = window_patch.opacity
-                    && (!opacity.is_finite() || opacity < 0.0 || opacity > 1.0) {
-                        return Err(EmitErrorKind::InvalidOpacity);
-                    }
-
                 if let Some(opacity) = window_patch.opacity {
-                    window.opacity = opacity;
+                    window.opacity = validate_opacity(opacity)?;
                 }
 
                 if let Some(visible) = window_patch.visible {
@@ -877,6 +898,63 @@ impl ConfigEngine {
 
     pub fn lookup_action(&self, event: &PlainBinding) -> Option<&u32> {
         self.store.data().current.action_ids.lookup(event)
+    }
+
+    pub fn get_windows(&self) -> &HashMap<u32, WindowState> {
+        &self.store.data().current.windows
+    }
+
+    pub fn handle_window_event(&mut self, ev: GuestWindowEvent) -> Result<(), SpyglassError> {
+        match ev {
+            GuestWindowEvent::Opened { id, app_id, title } => {
+                self.store.data_mut().live_windows.insert(id);
+
+                self.bindings
+                    .spyglass_config_plugin()
+                    .engine()
+                    .call_window_opened(
+                        &mut self.store,
+                        self.engine,
+                        id,
+                        &WindowInfo { app_id, title },
+                    )?
+                    .map_err(WitDiagnostic::new)
+                    .map_err(Box::new)?;
+            }
+            GuestWindowEvent::Updated { id, app_id, title } => {
+                if !self.store.data().live_windows.contains(&id) {
+                    return Ok(());
+                }
+
+                self.bindings
+                    .spyglass_config_plugin()
+                    .engine()
+                    .call_window_updated(
+                        &mut self.store,
+                        self.engine,
+                        id,
+                        &WindowInfo { app_id, title },
+                    )?
+                    .map_err(WitDiagnostic::new)
+                    .map_err(Box::new)?;
+            }
+            GuestWindowEvent::Closed(id) => {
+                let state = self.store.data_mut();
+                if !state.live_windows.remove(&id) {
+                    return Ok(());
+                }
+                state.current.windows.remove(&id);
+
+                self.bindings
+                    .spyglass_config_plugin()
+                    .engine()
+                    .call_window_closed(&mut self.store, self.engine, id)?
+                    .map_err(WitDiagnostic::new)
+                    .map_err(Box::new)?;
+            }
+        }
+
+        Ok(())
     }
 }
 

@@ -1,3 +1,7 @@
+use crate::bindings::spyglass::config::host::{
+    ConfigEvent, WindowEntry, WindowEvent, WindowId, emit, log,
+};
+use crate::bindings::spyglass::config::types::WindowInfo;
 use crate::config::Config;
 use exports::spyglass::config::plugin::Guest;
 use std::cell::RefCell;
@@ -165,6 +169,29 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             .borrow_mut()
             .action_callback(id, s)
             .map_err(|err| to_wit_tree(err.as_ref(), None))
+    }
+
+    fn window_opened(&self, id: WindowId, info: WindowInfo) -> Result<(), DiagnosticTree> {
+        if let Err(errors) = emit(&[ConfigEvent::Window(WindowEvent::Added(WindowEntry {
+            id,
+            opacity: 0.5,
+            visible: true,
+        }))]) {
+            log(&format!("failed to add window {id}: {errors:?}"));
+        }
+
+        log(&format!("opened {id:?}, {info:?}"));
+        Ok(())
+    }
+
+    fn window_updated(&self, id: WindowId, info: WindowInfo) -> Result<(), DiagnosticTree> {
+        log(&format!("updated {id:?}, {info:?}"));
+        Ok(())
+    }
+
+    fn window_closed(&self, id: WindowId) -> Result<(), DiagnosticTree> {
+        log(&format!("closed {id:?}"));
+        Ok(())
     }
 }
 
