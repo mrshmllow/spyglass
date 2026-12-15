@@ -120,6 +120,7 @@ impl EguiContext {
         }
     }
 
+    #[expect(clippy::unused_self)]
     pub const fn push_key(&self, _key: (u32, bool)) {
         // self.state.events.push(egui::Event::Key {
         //     key: (),
@@ -178,7 +179,7 @@ impl EguiContext {
         raw_input
     }
 
-    fn render_ui(&mut self, ui: &mut egui::Ui, windows: &[Window]) {
+    fn render_ui(&mut self, ui: &egui::Ui, windows: &[Window]) {
         // #[cfg(debug_assertions)]
         // ui.ctx().global_style_mut(|s| s.debug.debug_on_hover = true);
 

@@ -11,8 +11,6 @@ pub struct Settings {
     pub open: bool,
     pub page: SettingsPage,
 
-    pub left: bool,
-
     pub about: About,
 }
 
@@ -21,7 +19,6 @@ impl Default for Settings {
         Self {
             open: false,
             page: SettingsPage::About,
-            left: true,
             about: About::default(),
         }
     }

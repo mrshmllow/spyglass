@@ -3,7 +3,6 @@
 name = "spyglass"
 edition.workspace = true
 version.workspace = true
-homepage.workspace = true
 authors.workspace = true
 repository.workspace = true
 license = "GPL-3.0-only AND OFL-1.1"
