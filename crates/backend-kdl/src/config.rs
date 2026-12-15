@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Write as _,
     sync::Arc,
 };
@@ -7,21 +7,23 @@ use std::{
 use hex_color::HexColor;
 use miette::{Report, Result};
 use petgraph::{
+    Direction,
     algo::toposort,
     graph::{DiGraph, NodeIndex},
     visit::EdgeRef,
-    Direction,
 };
 
 use crate::{
+    bindings::spyglass::config::types::WindowInfo,
     schema::{
-        Bind, Dimensions, Gamestate, Image, KdlConfig, Mirror, Profile, Remap, Resolution, Scene,
-        Sensitivity, WindowRule,
+        Bind, Dimensions, Gamestate, Image, KdlConfig, Mirror, Pattern, Profile, Remap, Resolution,
+        Scene, Sensitivity, WindowMatch, WindowRule,
     },
     spyglass::config::{
         host::{
-            self, log, ActionEvent, ConfigEvent, EmitError, EmitErrorKind, ImageEntry, ImageEvent,
-            MirrorEntry, MirrorEvent, RemapEntry, RemapEvent,
+            self, ActionEvent, ConfigEvent, EmitError, EmitErrorKind, ImageEntry, ImageEvent,
+            MirrorEntry, MirrorEvent, RemapEntry, RemapEvent, WindowEntry, WindowEvent, WindowId,
+            log,
         },
         types::{self, Binding, BindingId, CursorConfig, Disposition, Initial, Keystate, Rgb},
     },
@@ -109,6 +111,10 @@ impl EntityArenas {
 
     fn image(&self, id: ImageId) -> &Image {
         &self.images[id.0 as usize]
+    }
+
+    fn window_rule(&self, id: WindowRuleId) -> &WindowRule {
+        &self.window_rules[id.0 as usize]
     }
 
     fn wit_binding(&self, id: ActionId) -> Binding {
@@ -267,10 +273,21 @@ struct EffectiveSnapshot {
     mirrors: BTreeSet<MirrorId>,
     images: BTreeSet<ImageId>,
     sensitivity: Sensitivity,
+    matched_windows: BTreeMap<WindowId, WindowRuleId>,
 }
 
-fn project(compiled: &CompiledConfig, state: RuntimeState) -> EffectiveSnapshot {
+fn project(
+    compiled: &CompiledConfig,
+    state: RuntimeState,
+    windows: &BTreeMap<WindowId, WindowInfo>,
+) -> EffectiveSnapshot {
     let scene = compiled.scene(state);
+    let matched_windows = windows
+        .iter()
+        .filter_map(|(&id, info)| {
+            match_window_in_scene(&compiled.arenas, scene, info).map(|rule_id| (id, rule_id))
+        })
+        .collect();
 
     EffectiveSnapshot {
         tearing: compiled.tearing,
@@ -286,6 +303,7 @@ fn project(compiled: &CompiledConfig, state: RuntimeState) -> EffectiveSnapshot 
         mirrors: scene.mirrors.clone(),
         images: scene.images.clone(),
         sensitivity: scene.input.sensitivity.clone(),
+        matched_windows,
     }
 }
 
@@ -436,7 +454,55 @@ fn diff(
         }
     }
 
+    diff_matched_windows(
+        arenas,
+        prev.map(|p| &p.matched_windows),
+        &next.matched_windows,
+        &mut events,
+    );
+
     events
+}
+
+fn diff_matched_windows(
+    arenas: &EntityArenas,
+    prev: Option<&BTreeMap<WindowId, WindowRuleId>>,
+    next: &BTreeMap<WindowId, WindowRuleId>,
+    events: &mut Vec<ConfigEvent>,
+) {
+    if let Some(prev) = prev {
+        for (&id, &prev_rule_id) in prev {
+            match next.get(&id) {
+                Some(&next_rule_id) if next_rule_id == prev_rule_id => {}
+                Some(&next_rule_id) => {
+                    events.push(ConfigEvent::Window(WindowEvent::Set(rule_window_entry(
+                        id,
+                        arenas.window_rule(next_rule_id),
+                    ))));
+                }
+                None => {
+                    events.push(ConfigEvent::Window(WindowEvent::Set(default_window_entry(
+                        id,
+                    ))));
+                }
+            }
+        }
+        for (&id, &next_rule_id) in next {
+            if !prev.contains_key(&id) {
+                events.push(ConfigEvent::Window(WindowEvent::Set(rule_window_entry(
+                    id,
+                    arenas.window_rule(next_rule_id),
+                ))));
+            }
+        }
+    } else {
+        for (&id, &next_rule_id) in next {
+            events.push(ConfigEvent::Window(WindowEvent::Set(rule_window_entry(
+                id,
+                arenas.window_rule(next_rule_id),
+            ))));
+        }
+    }
 }
 
 fn format_emit_errors(events: &[ConfigEvent], errors: &[EmitError]) -> Report {
@@ -482,6 +548,7 @@ pub struct Config {
     compiled: CompiledConfig,
     state: RuntimeState,
     last_emitted: Option<EffectiveSnapshot>,
+    windows: BTreeMap<WindowId, WindowInfo>,
 }
 
 impl Config {
@@ -494,6 +561,7 @@ impl Config {
             compiled,
             state,
             last_emitted: None,
+            windows: BTreeMap::new(),
         })
     }
 
@@ -510,7 +578,7 @@ impl Config {
     }
 
     fn reconcile_and_emit(&mut self, next_state: RuntimeState) -> Result<()> {
-        let next_snapshot = project(&self.compiled, next_state);
+        let next_snapshot = project(&self.compiled, next_state, &self.windows);
         let events = diff(
             &self.compiled.arenas,
             self.last_emitted.as_ref(),
@@ -612,6 +680,135 @@ impl Config {
     pub const fn get_tearing(&self) -> bool {
         self.compiled.tearing
     }
+
+    pub fn window_opened(&mut self, id: WindowId, info: WindowInfo) {
+        let rule_id = match_window_in_scene(&self.compiled.arenas, self.current_scene(), &info);
+        self.windows.insert(id, info);
+
+        let Some(rule_id) = rule_id else {
+            if let Some(last) = self.last_emitted.as_mut() {
+                last.matched_windows.remove(&id);
+            }
+            return;
+        };
+
+        let entry = rule_window_entry(id, self.compiled.arenas.window_rule(rule_id));
+        if let Err(errors) = host::emit(&[ConfigEvent::Window(WindowEvent::Set(entry))]) {
+            log(&format!("add initial window config {id}: {errors:?}"));
+            return;
+        }
+
+        if let Some(last) = self.last_emitted.as_mut() {
+            last.matched_windows.insert(id, rule_id);
+        }
+    }
+
+    pub fn window_updated(&mut self, id: WindowId, info: WindowInfo) {
+        log(&format!("updated {id:?}, {info:?}"));
+
+        let next_rule = match_window_in_scene(&self.compiled.arenas, self.current_scene(), &info);
+        self.windows.insert(id, info);
+
+        let prev_rule = self
+            .last_emitted
+            .as_ref()
+            .and_then(|last| last.matched_windows.get(&id).copied());
+
+        let entry = match (prev_rule, next_rule) {
+            (Some(prev_id), Some(next_id)) if prev_id == next_id => return,
+            (_, Some(next_id)) => Some(rule_window_entry(
+                id,
+                self.compiled.arenas.window_rule(next_id),
+            )),
+            (Some(_), None) => Some(default_window_entry(id)),
+            (None, None) => None,
+        };
+
+        if let Some(entry) = entry
+            && let Err(errors) = host::emit(&[ConfigEvent::Window(WindowEvent::Set(entry))])
+        {
+            log(&format!("failed to update window {id}: {errors:?}"));
+            return;
+        }
+
+        if let Some(last) = self.last_emitted.as_mut() {
+            match next_rule {
+                Some(next_id) => {
+                    last.matched_windows.insert(id, next_id);
+                }
+                None => {
+                    last.matched_windows.remove(&id);
+                }
+            }
+        }
+    }
+
+    pub fn window_closed(&mut self, id: WindowId) {
+        self.windows.remove(&id);
+
+        if let Some(last) = self.last_emitted.as_mut() {
+            last.matched_windows.remove(&id);
+        }
+    }
+}
+
+fn match_window_in_scene(
+    arenas: &EntityArenas,
+    scene: &FlattenedScene,
+    info: &WindowInfo,
+) -> Option<WindowRuleId> {
+    scene.window_rules.iter().copied().find(|&id| {
+        arenas
+            .window_rule(id)
+            .applies(info.app_id.as_deref(), info.title.as_deref())
+    })
+}
+
+fn window_anchor(rule: &WindowRule) -> types::Anchor {
+    rule.anchor.as_ref().map_or(types::Anchor::Free, |anchor| {
+        types::Anchor::Anchored((
+            anchor.position.into(),
+            (anchor.x.unwrap_or(0), anchor.y.unwrap_or(0)),
+        ))
+    })
+}
+
+#[expect(clippy::cast_possible_truncation)]
+fn rule_window_entry(id: WindowId, rule: &WindowRule) -> WindowEntry {
+    WindowEntry {
+        id,
+        opacity: *rule.opacity.0 as f32,
+        visible: !rule.hide,
+        anchor: window_anchor(rule),
+    }
+}
+
+const fn default_window_entry(id: WindowId) -> WindowEntry {
+    WindowEntry {
+        id,
+        opacity: 1.0,
+        visible: true,
+        anchor: types::Anchor::Free,
+    }
+}
+
+fn field_matches(re: Option<&Pattern>, value: Option<&str>) -> bool {
+    match re {
+        None => true,
+        Some(Pattern(re)) => value.is_some_and(|v| re.is_match(v)),
+    }
+}
+
+impl WindowMatch {
+    fn is_match(&self, app_id: Option<&str>, title: Option<&str>) -> bool {
+        field_matches(self.app_id.as_ref(), app_id) && field_matches(self.title.as_ref(), title)
+    }
+}
+
+impl WindowRule {
+    fn applies(&self, app_id: Option<&str>, title: Option<&str>) -> bool {
+        self.matches.is_empty() || self.matches.iter().any(|m| m.is_match(app_id, title))
+    }
 }
 
 const fn to_wit_dim(d: &Dimensions) -> types::MirrorDim {
@@ -657,7 +854,7 @@ struct FlattenedScene {
     remaps: BTreeSet<RemapId>,
     mirrors: BTreeSet<MirrorId>,
     images: BTreeSet<ImageId>,
-    window_rules: BTreeSet<WindowRuleId>,
+    window_rules: Vec<WindowRuleId>,
 }
 
 impl FlattenedScene {
@@ -668,6 +865,7 @@ impl FlattenedScene {
         arenas: &mut EntityArenas,
     ) -> Self {
         let mut value = Self::default();
+        let mut parent_window_rules = Vec::new();
 
         for parent in lower {
             if let Some(v) = parent.theme.background {
@@ -702,9 +900,7 @@ impl FlattenedScene {
             value.remaps.extend(parent.remaps.iter().copied());
             value.mirrors.extend(parent.mirrors.iter().copied());
             value.images.extend(parent.images.iter().copied());
-            value
-                .window_rules
-                .extend(parent.window_rules.iter().copied());
+            parent_window_rules.push(parent.window_rules.as_slice());
         }
 
         if let Some(ref theme) = s.theme {
@@ -761,7 +957,10 @@ impl FlattenedScene {
         for rule in &s.window_rule {
             value
                 .window_rules
-                .insert(arenas.alloc_window_rule(Arc::clone(rule)));
+                .push(arenas.alloc_window_rule(Arc::clone(rule)));
+        }
+        for parent_rules in parent_window_rules.into_iter().rev() {
+            value.window_rules.extend_from_slice(parent_rules);
         }
 
         value

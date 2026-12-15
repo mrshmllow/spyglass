@@ -1,7 +1,5 @@
-use crate::bindings::spyglass::config::host::{
-    ConfigEvent, WindowEntry, WindowEvent, WindowId, emit, log,
-};
-use crate::bindings::spyglass::config::types::{AnchorPosition, WindowInfo};
+use crate::bindings::spyglass::config::host::WindowId;
+use crate::bindings::spyglass::config::types::WindowInfo;
 use crate::config::Config;
 use exports::spyglass::config::plugin::Guest;
 use std::cell::RefCell;
@@ -172,26 +170,20 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
     }
 
     fn window_opened(&self, id: WindowId, info: WindowInfo) -> Result<(), DiagnosticTree> {
-        if let Err(errors) = emit(&[ConfigEvent::Window(WindowEvent::Added(WindowEntry {
-            id,
-            opacity: 0.5,
-            visible: true,
-            anchor: types::Anchor::Anchored((AnchorPosition::TopRight, (10, 10))),
-        }))]) {
-            log(&format!("failed to add window {id}: {errors:?}"));
-        }
+        self.config.borrow_mut().window_opened(id, info);
 
-        log(&format!("opened {id:?}, {info:?}"));
         Ok(())
     }
 
     fn window_updated(&self, id: WindowId, info: WindowInfo) -> Result<(), DiagnosticTree> {
-        log(&format!("updated {id:?}, {info:?}"));
+        self.config.borrow_mut().window_updated(id, info);
+
         Ok(())
     }
 
     fn window_closed(&self, id: WindowId) -> Result<(), DiagnosticTree> {
-        log(&format!("closed {id:?}"));
+        self.config.borrow_mut().window_closed(id);
+
         Ok(())
     }
 }
