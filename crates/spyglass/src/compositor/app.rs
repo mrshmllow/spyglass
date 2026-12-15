@@ -2,11 +2,11 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     os::{fd::OwnedFd, unix::net::UnixStream},
-    path::PathBuf,
     sync::{Arc, mpsc},
     time::Duration,
 };
 
+use backend_kdl::types::Disposition;
 use calloop::{
     Interest, LoopHandle, Mode, PostAction,
     generic::Generic,
@@ -16,7 +16,7 @@ use calloop_wayland_source::WaylandSource;
 use rustix::net::sockopt::socket_peercred;
 use smithay::{
     reexports::wayland_server::Display,
-    utils::{Logical, Physical, Point, Rectangle, Size},
+    utils::{Logical, Physical, Point, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
 use tracing::{debug, error, trace};
@@ -36,7 +36,7 @@ use crate::{
         pointer::RelativeMotionScaler,
         satellite::Satellite,
     },
-    config::{ConfigEngine, spyglass::config::types::Disposition},
+    config::ConfigEngine,
     error::SpyglassError,
     image_thread::{ImageLoaderMsg, LoadImagesRequest},
     xkb_state::{Modifiers, PlainBinding},
@@ -59,15 +59,6 @@ const MODIFIER_KEYS: [(Modifiers, u32); 5] = [
 pub struct RemapHold {
     pub dst: u32,
     pub synthesized: Vec<u32>,
-}
-
-/// mirror source and destination
-pub type Mirror = (Rectangle<u32, Logical>, Rectangle<u32, Logical>);
-
-#[derive(Clone, Debug)]
-pub struct Image {
-    pub path: PathBuf,
-    pub dst: Rectangle<i32, Physical>,
 }
 
 /// host -> guest events (outer window -> minecraft)
@@ -286,7 +277,7 @@ impl App {
             return Ok(());
         }
 
-        let imgui_data = self.config.tick()?;
+        let imgui_data = self.config.tick();
 
         let guest_texture = self
             .guest
@@ -348,7 +339,7 @@ impl App {
     }
 
     fn apply_config_changes(&mut self) -> Result<(), SpyglassError> {
-        if self.config.take_dirty() {
+        if !self.config.take_dirty() {
             return Ok(());
         }
 
@@ -361,7 +352,7 @@ impl App {
             .send(ImageLoaderMsg::Cmd(LoadImagesRequest::SetImages(
                 self.config
                     .get_images()
-                    .values()
+                    .iter()
                     .map(|x| x.path.clone())
                     .collect(),
             )))?;
@@ -460,7 +451,7 @@ impl App {
                 time,
             } = ev
             {
-                let sens = *self.config.get_sensitivity();
+                let sens = self.config.get_sensitivity();
                 if let Some((delta, delta_unaccel)) =
                     self.motion_scaler.scale(delta, delta_unaccel, sens)
                 {
@@ -649,9 +640,7 @@ impl App {
         self.host.flush_pending_unlock();
 
         for event in std::mem::take(&mut self.guest.window_events) {
-            if let Err(err) = self.config.handle_window_event(event) {
-                error!(?err, "config engine failed to handle window event");
-            }
+            self.config.handle_window_event(event);
         }
 
         self.apply_config_changes()?;

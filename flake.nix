@@ -33,9 +33,7 @@
         ./nix/hooks.nix
         ./nix/fmt.nix
         ./nix/shells.nix
-        ./crates/backend-kdl
         ./crates/spyglass
-        ./crates/precompile-wasm
       ];
       systems = [ "x86_64-linux" ];
       perSystem =
@@ -49,7 +47,6 @@
         let
           rustToolchain = inputs'.fenix.packages.combine [
             inputs'.fenix.packages.complete.toolchain
-            inputs'.fenix.packages.targets.wasm32-wasip2.latest.rust-std
             inputs'.fenix.packages.targets.aarch64-unknown-linux-gnu.latest.rust-std
           ];
 
@@ -92,8 +89,6 @@
                   ./wit
                   (craneLib.fileset.commonCargoSources ./crates/backend-kdl)
                   (craneLib.fileset.commonCargoSources ./crates/spyglass)
-                  (craneLib.fileset.commonCargoSources ./crates/precompile-wasm)
-                  (craneLib.fileset.commonCargoSources ./crates/wasm-config)
                   (craneLib.fileset.commonCargoSources crate)
                   ./spyglass.webp
                 ];

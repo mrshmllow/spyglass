@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use backend_kdl::types::{CursorConfig, Image, Initial, Mirror, Window};
 use image::RgbaImage;
 use rgb::Rgb;
 use smithay::backend::allocator::format::FormatSet;
@@ -88,15 +89,11 @@ use xcursor::CursorTheme;
 use xcursor::parser::parse_xcursor;
 
 use crate::compositor::app::GuestRequest;
-use crate::compositor::app::Image;
-use crate::compositor::app::Mirror;
 use crate::compositor::app::SPYGLASS_CLIPBOARD_MIME;
 use crate::compositor::fit::Fit;
 use crate::compositor::guest::OverlayTextures;
 use crate::compositor::host::presenter::{CursorImage, HostPresenter};
 use crate::compositor::{APP_ID, app::HostEvent};
-use crate::config::spyglass::config::types::CursorConfig;
-use crate::config::spyglass::config::types::Initial;
 use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
 
@@ -355,7 +352,7 @@ impl Host {
             entered_output: None,
             viewport,
             // tearing_control,
-            bg_colour: initial.background.into(),
+            bg_colour: initial.background,
             presenter,
             seat,
             pointer: None,
@@ -549,12 +546,7 @@ impl Host {
             self.pending_configure_commit = false;
         } else if previous_physical.is_none() {
             // paint the background so the surface has something to show
-            self.present(
-                &HashMap::new(),
-                &HashMap::new(),
-                OverlayTextures::default(),
-                &[],
-            );
+            self.present(&[], &[], OverlayTextures::default(), &[]);
         } else {
             self.pending_configure_commit = true;
         }
@@ -792,10 +784,10 @@ impl Host {
 
     pub(crate) fn present(
         &mut self,
-        mirrors: &HashMap<u32, Mirror>,
-        images: &HashMap<u32, Image>,
+        mirrors: &[Mirror],
+        images: &[Image],
         textures: OverlayTextures,
-        imgui_data: &[crate::config::spyglass::config::types::Window],
+        imgui_data: &[Window],
     ) {
         let Phase::Mapped {
             physical, logical, ..

@@ -1,143 +1,70 @@
-use crate::bindings::spyglass::config::host::WindowId;
-use crate::bindings::spyglass::config::types::WindowInfo;
-use crate::config::Config;
-use exports::spyglass::config::plugin::Guest;
-use std::cell::RefCell;
-use std::default::Default;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{collections::HashMap, fs, path::PathBuf};
 
-use miette::{Context, Diagnostic as MietteDiagnostic, IntoDiagnostic};
+use rgb::Rgb;
+use smithay::utils::{Physical, Scale, Size};
 
-use crate::schema::KdlConfig;
-use crate::spyglass::config::types::{
-    self, Binding, BindingId, Diagnostic, DiagnosticTree, Disposition, Element, Initial, Keystate,
-    Label, Rgb, Severity, Window,
+use crate::{
+    config::Config,
+    schema::KdlConfig,
+    types::{
+        BindingId, ConfigError, CursorConfig, Disposition, Element, Image, Initial, Keystate,
+        Mirror, Window, WindowId, WindowInfo, WindowState,
+    },
 };
 
 mod config;
 mod schema;
+pub mod types;
 
-#[allow(clippy::collection_is_never_read, clippy::same_length_and_capacity)]
-mod bindings {
-    use crate::Component;
-
-    wit_bindgen::generate!({
-        world: "backend",
-        path: "../../wit",
-    });
-
-    export!(Component);
+fn get_config_dir() -> Result<PathBuf, ConfigError> {
+    let xdg_dirs = xdg::BaseDirectories::with_prefix("spyglass");
+    xdg_dirs.get_config_home().ok_or(ConfigError::HomeError)
 }
 
-use bindings::{exports, spyglass};
-
-fn to_wit(d: &dyn MietteDiagnostic, src: Option<(&str, &str)>, vec: &mut Vec<Diagnostic>) -> u32 {
-    let mut related_indexes = Vec::new();
-    if let Some(related) = d.related() {
-        for dr in related {
-            let inserted_index = to_wit(dr, None, vec);
-
-            related_indexes.push(inserted_index);
-        }
-    }
-
-    let new_inserted_at =
-        u32::try_from(vec.len()).expect("more diagnostics than fit into a `u32` index");
-
-    vec.push(Diagnostic {
-        message: d.to_string(),
-        code: d.code().map(|c| c.to_string()),
-        help: d.help().map(|h| h.to_string()),
-        url: d.url().map(|u| u.to_string()),
-        severity: d.severity().map(|sev| match sev {
-            miette::Severity::Error => Severity::Error,
-            miette::Severity::Advice => Severity::Advice,
-            miette::Severity::Warning => Severity::Warning,
-        }),
-        source_name: src.map(|(n, _)| n.to_owned()),
-        source_text: src.map(|(_, t)| t.to_owned()),
-        labels: d
-            .labels()
-            .into_iter()
-            .flatten()
-            .map(|l| Label {
-                text: l.label().map(str::to_owned),
-                offset: u32::try_from(l.offset()).unwrap_or(u32::MAX),
-                len: u32::try_from(l.len()).unwrap_or(u32::MAX),
-            })
-            .collect(),
-        related: related_indexes,
-    });
-
-    new_inserted_at
-}
-
-fn to_wit_tree(d: &dyn MietteDiagnostic, src: Option<(&str, &str)>) -> DiagnosticTree {
-    let mut diagnostics = Vec::new();
-    let top_level = to_wit(d, src, &mut diagnostics);
-
-    DiagnosticTree {
-        top_level,
-        diagnostics,
-    }
-}
-
-fn get_config_path() -> PathBuf {
-    Path::new("/config/config.kdl").to_path_buf()
-}
-
-// the real implementation is commented out below, which can fail
 #[expect(clippy::unnecessary_wraps)]
-fn write_default_kdl() -> miette::Result<KdlConfig> {
+fn write_default_kdl() -> Result<KdlConfig, ConfigError> {
     Ok(KdlConfig::default())
 }
 
-struct EngineImpl {
-    config: RefCell<Config>,
-
+pub struct KdlBackend {
+    config: Config,
     debug_enabled: bool,
 }
 
-impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
-    fn new() -> Result<Self, DiagnosticTree> {
-        let config_path = get_config_path();
+impl KdlBackend {
+    pub fn load() -> Result<Self, ConfigError> {
+        let config_dir = get_config_dir()?;
+        let config_path = config_dir.join("config.kdl");
         let name = config_path.to_string_lossy();
 
         let kdl_config = if config_path.exists() {
-            let string = fs::read_to_string(&config_path)
-                .into_diagnostic()
-                .wrap_err("could not read config.kdl")
-                .map_err(|err| to_wit_tree(err.as_ref(), None))?;
-
-            knus::parse(&name, &string).map_err(|err| to_wit_tree(&err, Some((&name, &string))))?
+            let string = fs::read_to_string(&config_path)?;
+            knus::parse(&name, &string)?
         } else {
-            write_default_kdl().map_err(|err| to_wit_tree(err.as_ref(), None))?
+            write_default_kdl()?
         };
 
         let debug_enabled = kdl_config.debug;
-
-        let config = Config::new(kdl_config).map_err(|err| to_wit_tree(err.as_ref(), None))?;
+        let config = Config::new(kdl_config, &config_dir)?;
 
         Ok(Self {
+            config,
             debug_enabled,
-            config: config.into(),
         })
     }
 
-    fn init(&self) -> ::core::result::Result<Initial, DiagnosticTree> {
-        self.config
-            .borrow_mut()
-            .init()
-            .map_err(|err| to_wit_tree(err.as_ref(), None))
+    #[must_use]
+    pub fn init(&self) -> Initial {
+        self.config.init()
     }
 
-    fn tick(&self) -> ::core::result::Result<Vec<Window>, DiagnosticTree> {
+    #[must_use]
+    pub fn tick(&self) -> Vec<Window> {
         if !self.debug_enabled {
-            return Ok(Vec::new());
+            return Vec::new();
         }
 
-        Ok(vec![Window {
+        vec![Window {
             title: "KDL Config Backend Debug".to_string(),
             size: (300.0, 200.0),
             elements: vec![
@@ -150,80 +77,81 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
                 Element::Text(format!("mirrors: {:?}", self.get_mirrors())),
                 Element::Text(format!("background: {:?}", self.get_background())),
                 Element::Text(format!("images: {:?}", self.get_images())),
-                Element::Text(format!(
-                    "sensitivity: {:?}",
-                    self.config.borrow().get_sensitivity()
-                )),
+                Element::Text(format!("sensitivity: {:?}", self.get_sensitivity())),
             ],
-        }])
+        }]
     }
 
-    fn action_callback(
-        &self,
+    pub fn action_callback(
+        &mut self,
         id: BindingId,
         s: Keystate,
-    ) -> ::core::result::Result<Disposition, DiagnosticTree> {
-        self.config
-            .borrow_mut()
-            .action_callback(id, s)
-            .map_err(|err| to_wit_tree(err.as_ref(), None))
+    ) -> Result<(Disposition, bool), ConfigError> {
+        self.config.action_callback(id, s)
     }
 
-    fn window_opened(&self, id: WindowId, info: WindowInfo) -> Result<(), DiagnosticTree> {
-        self.config.borrow_mut().window_opened(id, info);
-
-        Ok(())
+    pub fn window_opened(&mut self, id: WindowId, info: WindowInfo) -> bool {
+        self.config.window_opened(id, info)
     }
 
-    fn window_updated(&self, id: WindowId, info: WindowInfo) -> Result<(), DiagnosticTree> {
-        self.config.borrow_mut().window_updated(id, info);
-
-        Ok(())
+    pub fn window_updated(&mut self, id: WindowId, info: WindowInfo) -> bool {
+        self.config.window_updated(id, info)
     }
 
-    fn window_closed(&self, id: WindowId) -> Result<(), DiagnosticTree> {
-        self.config.borrow_mut().window_closed(id);
-
-        Ok(())
-    }
-}
-
-impl EngineImpl {
-    fn get_mirrors(&self) -> Vec<types::Mirror> {
-        self.config.borrow().get_mirrors()
+    pub fn window_closed(&mut self, id: WindowId) -> bool {
+        self.config.window_closed(id)
     }
 
-    fn get_background(&self) -> Rgb {
-        let bg = self.config.borrow().get_background();
-        Rgb {
-            r: bg.r,
-            g: bg.g,
-            b: bg.b,
-        }
+    #[must_use]
+    pub fn get_mirrors(&self) -> &[Mirror] {
+        self.config.get_mirrors()
     }
 
-    fn get_images(&self) -> Vec<types::Image> {
-        self.config.borrow().get_images()
+    #[must_use]
+    pub fn get_background(&self) -> Rgb<u8> {
+        self.config.get_background()
     }
 
-    fn get_remap_table(&self) -> Vec<exports::spyglass::config::plugin::RemapEntry> {
-        self.config.borrow().get_remap_table()
+    #[must_use]
+    pub fn get_images(&self) -> &[Image] {
+        self.config.get_images()
     }
 
-    fn get_resolution(&self) -> Option<(u32, u32)> {
-        self.config
-            .borrow()
-            .get_resolution()
-            .map(|res| (res.0, res.1))
+    #[must_use]
+    pub fn get_remap_table(&self) -> &[(String, String)] {
+        self.config.get_remap_table()
     }
 
-    fn get_actions(&self) -> Vec<Binding> {
-        self.config.borrow().get_actions()
+    #[must_use]
+    pub fn get_resolution(&self) -> Option<Size<i32, Physical>> {
+        self.config.get_resolution()
     }
-}
 
-struct Component;
+    #[must_use]
+    pub fn get_actions(&self) -> &[(BindingId, String)] {
+        self.config.get_actions()
+    }
 
-impl Guest for Component {
-    type Engine = EngineImpl;
+    #[must_use]
+    pub fn get_sensitivity(&self) -> Scale<f64> {
+        self.config.get_sensitivity()
+    }
+
+    #[must_use]
+    pub fn get_cursor_config(&self) -> CursorConfig {
+        self.config.get_cursor_config()
+    }
+
+    #[must_use]
+    pub const fn get_windows(&self) -> &HashMap<WindowId, WindowState> {
+        self.config.get_windows()
+    }
+
+    pub fn all_action_keys(&self) -> impl Iterator<Item = &str> {
+        self.config.all_action_keys()
+    }
+
+    pub fn all_remaps(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.config.all_remaps_keys()
+    }
 }

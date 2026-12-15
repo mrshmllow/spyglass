@@ -1,3 +1,4 @@
+use backend_kdl::types::{Image, Mirror, Window};
 use std::{collections::HashMap, ffi::c_void, path::PathBuf, sync::Arc};
 
 use fast_image_resize::MulDiv;
@@ -20,7 +21,6 @@ use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
 use wayland_egl::WlEglSurface;
 
 use crate::compositor::APP_ID;
-use crate::compositor::app::{Image, Mirror};
 use crate::compositor::colour::premultiply_alpha;
 use crate::compositor::fit::Fit;
 use crate::compositor::guest::{OverlayQuad, OverlayTextures};
@@ -163,11 +163,11 @@ impl HostPresenter {
         qh: &QueueHandle<super::Host>,
         request_frame: bool,
         host_size: (Size<i32, Physical>, Size<i32, Logical>),
-        mirrors: &HashMap<u32, Mirror>,
-        images: &HashMap<u32, Image>,
+        mirrors: &[Mirror],
+        images: &[Image],
         bg_colour: Rgb<u8>,
         textures: OverlayTextures,
-        imgui_data: &[crate::config::spyglass::config::types::Window],
+        imgui_data: &[Window],
         cursor_position: Option<Point<f64, Logical>>,
     ) -> Result<(), SpyglassError> {
         self.imgui_context
@@ -344,17 +344,25 @@ fn draw_main_guest_quad(
 fn draw_mirror_quads(
     frame: &mut GlowFrame,
     guest_texture: &GlesTexture,
-    mirrors: &HashMap<u32, Mirror>,
+    mirrors: &[Mirror],
 ) -> Result<(), SpyglassError> {
-    for (src, dst) in mirrors.values() {
+    for mirror in mirrors {
         let src_f = Rectangle::<f64, Buffer>::new(
-            (f64::from(src.loc.x), f64::from(src.loc.y)).into(),
-            (f64::from(src.size.w), f64::from(src.size.h)).into(),
+            (f64::from(mirror.src.loc.x), f64::from(mirror.src.loc.y)).into(),
+            (f64::from(mirror.src.size.w), f64::from(mirror.src.size.h)).into(),
         );
 
         let dst_p = Rectangle::<i32, Physical>::new(
-            (dst.loc.x.cast_signed(), dst.loc.y.cast_signed()).into(),
-            (dst.size.w.cast_signed(), dst.size.h.cast_signed()).into(),
+            (
+                mirror.dst.loc.x.cast_signed(),
+                mirror.dst.loc.y.cast_signed(),
+            )
+                .into(),
+            (
+                mirror.dst.size.w.cast_signed(),
+                mirror.dst.size.h.cast_signed(),
+            )
+                .into(),
         );
 
         frame.render_texture_from_to(
@@ -437,10 +445,10 @@ fn draw_cursor_quad(
 
 fn draw_image_quads(
     frame: &mut GlowFrame,
-    images: &HashMap<u32, Image>,
+    images: &[Image],
     image_textures: &HashMap<PathBuf, CachedImage>,
 ) -> Result<(), SpyglassError> {
-    for image in images.values() {
+    for image in images {
         let Some(cached) = image_textures.get(&image.path) else {
             continue;
         };

@@ -1,6 +1,7 @@
-use crate::{compositor::APP_ID, config::spyglass::config::types::Element};
+use crate::compositor::APP_ID;
 use std::time::{Duration, Instant};
 
+use backend_kdl::types::{Element, Window};
 use glow::{HasContext, NativeTexture};
 use imgui::{Condition, Key, MouseButton, StyleVar, TextureId, Textures, WindowFlags};
 use smithay::utils::{Logical, Physical, Point, Size};
@@ -192,7 +193,7 @@ impl ImguiContext {
     #[expect(clippy::tuple_array_conversions, clippy::cast_possible_truncation)]
     pub fn render_config_imgui(
         &mut self,
-        windows: &[crate::config::spyglass::config::types::Window],
+        windows: &[Window],
         has_guest_texture: bool,
         images_loading: Option<usize>,
         glow_context: &glow::Context,

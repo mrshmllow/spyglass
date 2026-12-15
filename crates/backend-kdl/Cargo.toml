@@ -3,9 +3,6 @@ name = "backend-kdl"
 edition.workspace = true
 version.workspace = true
 
-[lib]
-crate-type = ["cdylib"]
-
 [dependencies]
 hex_color = "3.0.0"
 knus = "3.4.1"
@@ -13,7 +10,11 @@ miette.workspace = true
 ordered-float = "5.5.1"
 petgraph = "0.8.3"
 regex = "1.13.2"
-wit-bindgen.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+rgb.workspace = true
+smithay.workspace = true
+xdg = "3.0.0"
 
 [lints]
 workspace = true
