@@ -1,5 +1,5 @@
 use clap::Parser;
-use tracing::{info, trace};
+use tracing::trace;
 
 use crate::{
     cli::{Cli, Commands},
@@ -28,15 +28,13 @@ fn main() -> miette::Result<()> {
 
     let Commands::Wrap {
         arguments,
-        config_plugin,
         // config,
         ..
     } = args.command;
 
-    info!(config_plugin = ?config_plugin);
     trace!(arguments = ?arguments);
 
-    let config = ConfigEngine::new(config_plugin)?;
+    let config = ConfigEngine::new()?;
 
     compositor::run(config, &arguments)?;
 

@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use backend_kdl::types::Anchor;
 use smithay::{
     backend::renderer::{
         ContextId, Texture,
@@ -21,7 +22,6 @@ use crate::{
         fit::{self, Align, retag},
         guest::{ConfiguredState, OverlayQuad},
     },
-    config::spyglass::config::host::Anchor,
     error::SpyglassError,
 };
 

@@ -11,6 +11,9 @@ use knus::{
 };
 use ordered_float::NotNan;
 use regex::Regex;
+use smithay::utils::{Point, Rectangle, Size};
+
+use crate::types;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct NotNanFloat(pub NotNan<f64>);
@@ -141,7 +144,7 @@ pub struct Theme {
     pub cursor_size: Option<u32>,
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode, Clone)]
+#[derive(Default, Copy, Debug, PartialEq, Eq, knus::Decode, Clone)]
 pub struct Dimensions {
     #[knus(property)]
     pub x: u32,
@@ -279,7 +282,7 @@ impl FromStr for Pattern {
     }
 }
 
-impl From<AnchorPosition> for crate::bindings::spyglass::config::types::AnchorPosition {
+impl From<AnchorPosition> for types::AnchorPosition {
     fn from(value: AnchorPosition) -> Self {
         match value {
             AnchorPosition::TopLeft => Self::TopLeft,
@@ -290,5 +293,20 @@ impl From<AnchorPosition> for crate::bindings::spyglass::config::types::AnchorPo
             AnchorPosition::BottomLeft => Self::BottomLeft,
             AnchorPosition::BottomRight => Self::BottomRight,
         }
+    }
+}
+
+impl<H> From<Dimensions> for Rectangle<u32, H> {
+    fn from(value: Dimensions) -> Self {
+        Self::new(Point::new(value.x, value.y), Size::new(value.w, value.h))
+    }
+}
+
+impl<H> From<Dimensions> for Rectangle<i32, H> {
+    fn from(value: Dimensions) -> Self {
+        Self::new(
+            Point::new(value.x.cast_signed(), value.y.cast_signed()),
+            Size::new(value.w.cast_signed(), value.h.cast_signed()),
+        )
     }
 }

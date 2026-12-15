@@ -80,6 +80,8 @@ use wayland_protocols::xdg::{
 };
 use xkbcommon::xkb::Keycode;
 
+use backend_kdl::types::WindowState;
+
 use crate::error::SpyglassError;
 use crate::{
     compositor::{
@@ -92,7 +94,7 @@ use crate::{
         },
         x11_bridge::X11Bridge,
     },
-    config::{GuestWindowEvent, WindowState},
+    config::GuestWindowEvent,
 };
 
 mod drag;

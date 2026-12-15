@@ -1,6 +1,5 @@
+use backend_kdl::types::{Anchor, AnchorPosition};
 use smithay::utils::{Point, Rectangle, Size};
-
-use crate::config::spyglass::config::{host::Anchor, types::AnchorPosition};
 
 pub struct Fit<T> {
     pub dst: Rectangle<i32, T>,
@@ -56,14 +55,14 @@ impl Align {
     /// Returns None when the anchor indicates this window should be free floating
     pub const fn from_anchor(anchor: Anchor) -> Option<(Self, Self)> {
         Some(match anchor {
-            Anchor::Anchored((AnchorPosition::TopLeft, _)) => (Self::Start, Self::Start),
-            Anchor::Anchored((AnchorPosition::Top, _)) => (Self::Center, Self::Start),
-            Anchor::Anchored((AnchorPosition::TopRight, _)) => (Self::End, Self::Start),
-            Anchor::Anchored((AnchorPosition::Left, _)) => (Self::Start, Self::Center),
-            Anchor::Anchored((AnchorPosition::Right, _)) => (Self::End, Self::Center),
-            Anchor::Anchored((AnchorPosition::BottomLeft, _)) => (Self::Start, Self::End),
-            Anchor::Anchored((AnchorPosition::BottomRight, _)) => (Self::Center, Self::End),
-            Anchor::Anchored((AnchorPosition::Bottom, _)) => (Self::End, Self::End),
+            Anchor::Anchored(AnchorPosition::TopLeft, _) => (Self::Start, Self::Start),
+            Anchor::Anchored(AnchorPosition::Top, _) => (Self::Center, Self::Start),
+            Anchor::Anchored(AnchorPosition::TopRight, _) => (Self::End, Self::Start),
+            Anchor::Anchored(AnchorPosition::Left, _) => (Self::Start, Self::Center),
+            Anchor::Anchored(AnchorPosition::Right, _) => (Self::End, Self::Center),
+            Anchor::Anchored(AnchorPosition::BottomLeft, _) => (Self::Start, Self::End),
+            Anchor::Anchored(AnchorPosition::BottomRight, _) => (Self::Center, Self::End),
+            Anchor::Anchored(AnchorPosition::Bottom, _) => (Self::End, Self::End),
             Anchor::Free => return None,
         })
     }

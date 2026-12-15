@@ -33,7 +33,7 @@ enum SessionType {
 
 // connect to the host compositor, and run the nested compositor
 #[expect(clippy::significant_drop_tightening)]
-pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(), SpyglassError> {
+pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), SpyglassError> {
     let mut event_loop: EventLoop<App> = EventLoop::try_new()?;
     let handle = event_loop.handle();
 
@@ -42,7 +42,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
     let qh = queue.handle();
 
     let display: Display<Guest> = Display::new()?;
-    let initial = config.init()?;
+    let initial = config.init();
     let xwayland_satellite = initial.xwayland_satellite.clone();
 
     let mut host = Host::new(&globals, &qh, conn, initial, config.xkb_state.clone())?;
@@ -61,11 +61,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
 
     let image_loader_sender = ImageLoader::create_loader_thread(&handle)?;
     image_loader_sender.send(ImageLoaderMsg::Cmd(LoadImagesRequest::SetImages(
-        config
-            .get_images()
-            .values()
-            .map(|x| x.path.clone())
-            .collect(),
+        config.get_images().iter().map(|x| x.path.clone()).collect(),
     )))?;
 
     let mut app = App {

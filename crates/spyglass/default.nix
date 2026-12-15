@@ -27,8 +27,6 @@
             pkgs.libxkbcommon
             pkgs.wayland
           ];
-
-          env.SPYGLASS_KDL_CWASM = self'.packages.backend-kdl;
         }
       );
 

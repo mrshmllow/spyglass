@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
+use backend_kdl::types::{ConfigError, CursorConfig};
 use miette::Diagnostic;
 use thiserror::Error;
 use x11rb::reexports::x11rb_protocol;
 
 use crate::{
-    config::spyglass::config::types::CursorConfig,
     image_thread::{ImageLoaderMsg, LoadImageResult},
     xkb_state::Binding,
 };
@@ -14,15 +14,11 @@ use crate::{
 pub enum SpyglassError {
     #[error(transparent)]
     #[diagnostic()]
-    WasmError(#[from] wasmtime::Error),
-
-    #[error(transparent)]
-    #[diagnostic()]
     CalloopError(#[from] calloop::error::Error),
 
-    #[error(transparent)]
-    #[diagnostic(transparent)]
-    ConfigPluginError(#[from] Box<crate::config::WitDiagnostic>),
+    #[error("errors loading config")]
+    #[diagnostic()]
+    ConfigPluginError(#[from] ConfigError),
 
     #[error(transparent)]
     #[diagnostic()]
@@ -122,6 +118,10 @@ pub enum SpyglassError {
     #[error("unexpected wildcard in binding: {0:?}")]
     #[diagnostic()]
     UnexpectedWildCardError(Binding),
+
+    #[error("unexpected wildcard in key string: {0:?}")]
+    #[diagnostic()]
+    UnexpectedWildCardStringError(String),
 
     #[error("could not find load suitable cursor icon with config {0:?}")]
     #[diagnostic()]
