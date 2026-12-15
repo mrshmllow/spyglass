@@ -11,6 +11,8 @@
       # inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    xwayland-satellite.url = "github:Supreeeme/xwayland-satellite/v0.8.3";
+
     advisory-db = {
       url = "github:rustsec/advisory-db";
       flake = false;
