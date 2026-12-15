@@ -228,7 +228,7 @@ impl EguiContext {
             });
     }
 
-    pub fn render_config_imgui(
+    pub fn render_config_egui(
         &mut self,
         logical: Size<f64, Logical>,
         physical: Size<i32, Physical>,

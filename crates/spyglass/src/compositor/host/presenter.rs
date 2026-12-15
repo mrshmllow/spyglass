@@ -24,7 +24,7 @@ use crate::compositor::APP_ID;
 use crate::compositor::colour::premultiply_alpha;
 use crate::compositor::fit::Fit;
 use crate::compositor::guest::{OverlayQuad, OverlayTextures};
-use crate::compositor::host::imgui_state::EguiContext;
+use crate::compositor::host::egui_state::EguiContext;
 use crate::error::SpyglassError;
 use crate::image_thread::LoadImageResult;
 
@@ -65,7 +65,7 @@ pub struct HostPresenter {
 
     cursor: CursorTexture,
 
-    pub imgui_context: EguiContext,
+    pub egui_context: EguiContext,
 }
 
 impl HostPresenter {
@@ -131,7 +131,7 @@ impl HostPresenter {
 
         let cursor = import_cursor_texture(&mut renderer, cursor)?;
 
-        let imgui_context = EguiContext::new(glow_context)?;
+        let egui_context = EguiContext::new(glow_context)?;
 
         Ok(Self {
             cursor,
@@ -140,7 +140,7 @@ impl HostPresenter {
             main_device,
             image_textures: HashMap::new(),
             pending: 0,
-            imgui_context,
+            egui_context,
         })
     }
 
@@ -165,7 +165,7 @@ impl HostPresenter {
         images: &[Image],
         bg_colour: Rgb<u8>,
         textures: OverlayTextures,
-        imgui_data: &[Window],
+        egui_data: &[Window],
         cursor_position: Option<Point<f64, Logical>>,
     ) -> Result<(), SpyglassError> {
         let num_images_lading = self.num_images_loading();
@@ -195,11 +195,11 @@ impl HostPresenter {
                 draw_overlay_guest_quad(&mut frame, overlay, host_size.0)?;
             }
 
-            if !imgui_data.is_empty() || num_images_lading.is_some() || !has_guest_texture {
-                self.imgui_context.render_config_imgui(
+            if !egui_data.is_empty() || num_images_lading.is_some() || !has_guest_texture {
+                self.egui_context.render_config_egui(
                     host_size.1.to_f64(),
                     host_size.0,
-                    imgui_data,
+                    egui_data,
                     has_guest_texture,
                     num_images_lading,
                 );

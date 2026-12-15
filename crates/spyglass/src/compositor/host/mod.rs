@@ -97,7 +97,7 @@ use crate::compositor::{APP_ID, app::HostEvent};
 use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
 
-mod imgui_state;
+mod egui_state;
 mod presenter;
 
 trait Global: Proxy + 'static {
@@ -787,7 +787,7 @@ impl Host {
         mirrors: &[Mirror],
         images: &[Image],
         textures: OverlayTextures,
-        imgui_data: &[Window],
+        egui_data: &[Window],
     ) {
         let Phase::Mapped {
             physical, logical, ..
@@ -806,7 +806,7 @@ impl Host {
             images,
             self.bg_colour,
             textures,
-            imgui_data,
+            egui_data,
             // only display cursor when we have a latest pos and it's not locked.
             self.latest_pointer_pos.filter(|_| !self.pointer_locked),
         ) {
@@ -1037,7 +1037,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
                 state
                     .presenter
-                    .imgui_context
+                    .egui_context
                     .set_pos(Some(Point::new(surface_x, surface_y)));
 
                 let (pos, host_size) = match state.window.phase {
@@ -1059,7 +1059,7 @@ impl Dispatch<WlPointer, ()> for Host {
             }
             wl_pointer::Event::Leave { .. } => {
                 state.events.push(HostEvent::PointerLeave);
-                state.presenter.imgui_context.set_pos(None);
+                state.presenter.egui_context.set_pos(None);
                 state.latest_pointer_pos = None;
                 if !state.pointer_locked {
                     state.dirty = true;
@@ -1073,7 +1073,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
                 state
                     .presenter
-                    .imgui_context
+                    .egui_context
                     .set_pos(Some(Point::new(surface_x, surface_y)));
 
                 let (pos, host_size) = match state.window.phase {
@@ -1109,7 +1109,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 });
                 state
                     .presenter
-                    .imgui_context
+                    .egui_context
                     .push_button((button, button_state == ButtonState::Pressed));
             }
             wl_pointer::Event::Axis {
@@ -1120,7 +1120,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 #[expect(clippy::cast_possible_truncation)]
                 state
                     .presenter
-                    .imgui_context
+                    .egui_context
                     .recieve_scroll(axis, value as f32);
 
                 state.events.push(HostEvent::PointerAxis {
@@ -1215,7 +1215,7 @@ impl Dispatch<WlKeyboard, ()> for Host {
 
                 state
                     .presenter
-                    .imgui_context
+                    .egui_context
                     .push_key((key, key_state == KeyState::Pressed));
             }
             wl_keyboard::Event::Modifiers {
