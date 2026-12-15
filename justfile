@@ -1,5 +1,3 @@
-set unstable
-
 set script-interpreter := ["/usr/bin/env", "nix", "shell", "nixpkgs#bash", "nixpkgs#uv", "nixpkgs#python3", "nixpkgs#git", "--command", "bash"]
 alias kdl := cargo-kdl
 
@@ -33,13 +31,16 @@ flatpak-build-aarch: flatpak-add-remote flatpak-refresh-cargo
         --arch=aarch64 \
         org.prismlauncher.PrismLauncher.Extension.spyglass.yml
 
-[cache(inputs="Cargo.lock", outputs="package/cargo-sources.json")]
 [group('flatpak')]
 [script]
 flatpak-refresh-cargo:
     uv run \
         https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py \
         Cargo.lock -o package/cargo-sources.json
+
+    uv run \
+        https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/master/cargo/flatpak-cargo-generator.py \
+        $XWAYLAND_SATELLITE_PATH/Cargo.lock -o package/cargo-sources-xwayland-satellite.json
 
 [group('flatpak')]
 flatpak-add-remote:
