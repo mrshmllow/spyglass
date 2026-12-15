@@ -19,7 +19,7 @@ little experimental minecraft compositor for speedrunning configured with KDL
 - [ ] WebP / GIF animated images
 - [x] Actions
 - [x] Sensitivity
-- [ ] Lua API
+- [ ] ~~Lua API~~
 - [ ] Ninjabrainbot
     - [x] XWayland support
     - [x] Multiple top-level guests
