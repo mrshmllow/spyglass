@@ -86,7 +86,6 @@
                 fileset = lib.fileset.unions [
                   ./Cargo.toml
                   ./Cargo.lock
-                  ./wit
                   (craneLib.fileset.commonCargoSources ./crates/backend-kdl)
                   (craneLib.fileset.commonCargoSources ./crates/spyglass)
                   (craneLib.fileset.commonCargoSources crate)
