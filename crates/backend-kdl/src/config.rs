@@ -620,7 +620,7 @@ impl FlattenedScene {
             &mirror_ids,
             &image_ids,
             config_dir,
-        );
+        )?;
 
         Ok(Self {
             raw_resolution,
@@ -824,12 +824,15 @@ fn collect_objects(
     mirror_ids: &BTreeSet<MirrorId>,
     image_ids: &BTreeSet<ImageId>,
     config_dir: &Path,
-) -> (
-    Vec<(u32, String)>,
-    Vec<(String, String)>,
-    Vec<Mirror>,
-    Vec<Image>,
-) {
+) -> Result<
+    (
+        Vec<(u32, String)>,
+        Vec<(String, String)>,
+        Vec<Mirror>,
+        Vec<Image>,
+    ),
+    ConfigError,
+> {
     let actions = action_ids
         .iter()
         .map(|&id| {
@@ -861,12 +864,12 @@ fn collect_objects(
         .iter()
         .map(|&id| {
             let img = arenas.image(id);
-            Image {
+            Ok(Image {
                 path: resolve_image_path(&img.path, config_dir),
-                dst: img.dst.into(),
-            }
+                dst: img.dst.try_into()?,
+            })
         })
-        .collect();
+        .collect::<Result<_, ConfigError>>()?;
 
-    (actions, remaps, mirrors, images)
+    Ok((actions, remaps, mirrors, images))
 }

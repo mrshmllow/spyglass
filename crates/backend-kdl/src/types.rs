@@ -162,4 +162,8 @@ pub enum ConfigError {
     #[error("could not get HOME")]
     #[diagnostic()]
     HomeError,
+
+    #[error("tried casting a value")]
+    #[diagnostic()]
+    TryFromIntError(#[from] std::num::TryFromIntError),
 }

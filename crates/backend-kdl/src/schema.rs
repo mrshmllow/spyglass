@@ -13,7 +13,7 @@ use ordered_float::NotNan;
 use regex::Regex;
 use smithay::utils::{Point, Rectangle, Size};
 
-use crate::types;
+use crate::types::{self, ConfigError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct NotNanFloat(pub NotNan<f64>);
@@ -302,11 +302,13 @@ impl<H> From<Dimensions> for Rectangle<u32, H> {
     }
 }
 
-impl<H> From<Dimensions> for Rectangle<i32, H> {
-    fn from(value: Dimensions) -> Self {
-        Self::new(
-            Point::new(value.x.cast_signed(), value.y.cast_signed()),
-            Size::new(value.w.cast_signed(), value.h.cast_signed()),
-        )
+impl<H> TryFrom<Dimensions> for Rectangle<i32, H> {
+    type Error = ConfigError;
+
+    fn try_from(value: Dimensions) -> Result<Self, Self::Error> {
+        Ok(Self::new(
+            Point::new(i32::try_from(value.x)?, i32::try_from(value.y)?),
+            Size::new(i32::try_from(value.w)?, i32::try_from(value.h)?),
+        ))
     }
 }
