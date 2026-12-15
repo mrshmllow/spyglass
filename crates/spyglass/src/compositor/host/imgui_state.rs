@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Instant};
 
 use backend_kdl::types::Window;
-use egui::RawInput;
+use egui::{FontData, FontDefinitions, FontFamily, RawInput};
 use egui_glow::Painter;
 use glow::HasContext;
 use smithay::utils::{Logical, Physical, Point, Size};
@@ -10,7 +10,10 @@ use wayland_client::protocol::wl_pointer::{self, Axis};
 
 use crate::error::SpyglassError;
 
-const SPYGLASS_ICON: &[u8; 198] = include_bytes!("../../../../../spyglass.webp");
+const SPYGLASS_ICON: &[u8; 198] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/spyglass.webp"
+));
 
 #[derive(Default)]
 pub struct EguiInputState {
@@ -70,19 +73,44 @@ impl EguiContext {
         };
 
         let painter = Painter::new(glow_context, "", None, false)?;
+        let context = egui::Context::default();
 
-        // context.set_ini_filename(None);
-        // let mut texture_map = Textures::<glow::Texture>::new();
-        //
-        // let renderer =
-        //     imgui_glow_renderer::Renderer::new(glow_context, &mut context, &mut texture_map, true)?;
-        //
-        // let icon_texture_id = texture_map.insert(icon_texture);
+        let mut fonts = FontDefinitions::default();
+
+        fonts.font_data.insert(
+            "adwaita-sans".to_owned(),
+            std::sync::Arc::new(FontData::from_static(include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../assets/fonts/adwaita/adwaita-sans/AdwaitaSans-Regular.ttf"
+            )))),
+        );
+
+        fonts.font_data.insert(
+            "adwaita-mono".to_owned(),
+            std::sync::Arc::new(FontData::from_static(include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../assets/fonts/adwaita/adwaita-mono/AdwaitaMono-Regular.ttf"
+            )))),
+        );
+
+        fonts
+            .families
+            .get_mut(&FontFamily::Proportional)
+            .unwrap()
+            .insert(0, "adwaita-sans".to_owned());
+
+        fonts
+            .families
+            .get_mut(&FontFamily::Monospace)
+            .unwrap()
+            .insert(0, "adwaita-mono".to_owned());
+
+        context.set_fonts(fonts);
 
         Ok(Self {
             painter,
             state: EguiInputState::default(),
-            context: egui::Context::default(),
+            context,
             last_frame: Instant::now(),
             start: Instant::now(),
         })

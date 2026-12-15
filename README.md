@@ -74,3 +74,4 @@ profile "hi" default-scene="default" {
 
 The source code is licensed under GNU General Public License GPL-3.0-only (see [COPYING](COPYING)).
 
+Adwaita Sans and Adwaita Mono, in `assets/fonts/`, are licensed separately under OFL-1.1 (see [LICENSE](assets/fonts/adwaita/LICENSE)).
