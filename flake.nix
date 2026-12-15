@@ -63,6 +63,13 @@
             buildInputs = [
               pkgs.wayland
             ];
+
+            preBuild = ''
+              mkdir -p "$CARGO_HOME/registry/src"
+              for d in "$cargoVendorDir"/*/; do
+                ln -sfn "''${d%/}" "$CARGO_HOME/registry/src/index.crates.io-$(basename "$d")"
+              done
+            '';
           };
 
           cargoArtifacts = craneLib.buildDepsOnly commonArgs;
