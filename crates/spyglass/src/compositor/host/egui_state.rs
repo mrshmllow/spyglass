@@ -213,31 +213,39 @@ impl EguiContext {
         raw_input
     }
 
-    fn render_ui(ui: &mut egui::Ui) {
+    fn render_ui(ui: &mut egui::Ui, windows: &[Window]) {
         #[cfg(debug_assertions)]
         ui.ctx().global_style_mut(|s| s.debug.debug_on_hover = true);
 
-        egui::Window::new("My Floating Window")
-            .open(&mut true) // Adds a close button tied to a bool
-            .default_size([300.0, 200.0]) //
-            .resizable(true)
-            .collapsible(true)
-            .movable(true)
-            .show(ui, |ui| {
-                ui.label("hello :3");
-            });
+        for window in windows {
+            egui::Window::new(&window.title)
+                .open(&mut true) // Adds a close button tied to a bool
+                .default_size([window.size.0, window.size.1]) //
+                .resizable(true)
+                .collapsible(true)
+                .movable(true)
+                .show(ui, |ui| {
+                    for element in &window.elements {
+                        match element {
+                            backend_kdl::types::Element::Text(string) => ui.label(string),
+                        };
+                    }
+                });
+        }
     }
 
     pub fn render_config_egui(
         &mut self,
         logical: Size<f64, Logical>,
         physical: Size<i32, Physical>,
-        _windows: &[Window],
+        windows: &[Window],
         _has_guest_texture: bool,
         _images_loading: Option<usize>,
     ) {
         let input = self.update_input(logical, physical.to_f64());
-        let mut full_output = self.context.run_ui(input, Self::render_ui);
+        let mut full_output = self
+            .context
+            .run_ui(input, |ui| Self::render_ui(ui, windows));
 
         let primitives = self
             .context
