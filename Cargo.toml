@@ -5,6 +5,9 @@ default-members = ["crates/spyglass"]
 resolver = "2"
 package.edition = "2024"
 package.version = "0.1.0"
+package.homepage = "https://github.com/mrshmllow/spyglass"
+package.repository = "https://github.com/mrshmllow/spyglass"
+package.authors = ["marshmallow <git@althaea.zone>"]
 
 [workspace.metadata.crane]
 name = "spyglass"

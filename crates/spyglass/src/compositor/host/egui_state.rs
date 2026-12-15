@@ -3,17 +3,11 @@ use std::{sync::Arc, time::Instant};
 use backend_kdl::types::Window;
 use egui::{FontData, FontDefinitions, FontFamily, RawInput};
 use egui_glow::Painter;
-use glow::HasContext;
 use smithay::utils::{Logical, Physical, Point, Size};
 use tracing::info;
 use wayland_client::protocol::wl_pointer::{self, Axis};
 
-use crate::{error::SpyglassError, ui::about::About};
-
-const SPYGLASS_ICON: &[u8; 198] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../assets/spyglass.webp"
-));
+use crate::{error::SpyglassError, ui::settings::Settings};
 
 #[derive(Default)]
 pub struct EguiInputState {
@@ -32,48 +26,11 @@ pub struct EguiContext {
     start: Instant,
     last_frame: Instant,
 
-    about: About,
+    settings: Settings,
 }
 
 impl EguiContext {
     pub fn new(glow_context: Arc<glow::Context>) -> Result<Self, SpyglassError> {
-        let icon = image::load_from_memory(SPYGLASS_ICON)
-            .expect("spyglass logo to load")
-            .into_rgba8();
-
-        let icon_texture_size = {
-            let (w, h) = icon.dimensions();
-            Size::<u32, Logical>::new(w, h)
-        };
-
-        let _icon_texture = unsafe {
-            let tex = glow_context.create_texture().unwrap();
-            glow_context.bind_texture(glow::TEXTURE_2D, Some(tex));
-            glow_context.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::SRGB8_ALPHA8.cast_signed(),
-                icon_texture_size.w.cast_signed(),
-                icon_texture_size.h.cast_signed(),
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(&icon)),
-            );
-            glow_context.tex_parameter_i32(
-                glow::TEXTURE_2D,
-                glow::TEXTURE_MIN_FILTER,
-                glow::NEAREST.cast_signed(),
-            );
-            glow_context.tex_parameter_i32(
-                glow::TEXTURE_2D,
-                glow::TEXTURE_MAG_FILTER,
-                glow::NEAREST.cast_signed(),
-            );
-            glow_context.bind_texture(glow::TEXTURE_2D, None);
-            tex
-        };
-
         let painter = Painter::new(glow_context, "", None, false)?;
         let context = egui::Context::default();
 
@@ -109,13 +66,15 @@ impl EguiContext {
 
         context.set_fonts(fonts);
 
+        egui_extras::install_image_loaders(&context);
+
         Ok(Self {
             painter,
             state: EguiInputState::default(),
             context,
             last_frame: Instant::now(),
             start: Instant::now(),
-            about: About {
+            settings: Settings {
                 open: true,
                 ..Default::default()
             },
@@ -223,7 +182,7 @@ impl EguiContext {
         // #[cfg(debug_assertions)]
         // ui.ctx().global_style_mut(|s| s.debug.debug_on_hover = true);
 
-        self.about.ui(ui);
+        self.settings.ui(ui);
 
         for window in windows {
             egui::Window::new(&window.title)

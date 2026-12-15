@@ -20,7 +20,6 @@ modules:
     build-commands:
       - mkdir -p "$CARGO_HOME/registry/src"
       - ln -sfn "$CARGO_HOME/vendor" "$CARGO_HOME/registry/src/index.crates.io-flatpak"
-
       - cargo --offline build -r -v
       - install -Dm755 target/release/spyglass /app/extensions/spyglass/bin/spyglass
       - install -Dm644 assets/fonts/adwaita/LICENSE /app/extensions/spyglass/share/licenses/spyglass/OFL-1.1.txt
