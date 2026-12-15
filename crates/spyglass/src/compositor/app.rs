@@ -139,6 +139,11 @@ pub enum HostEvent {
         mime_type: String,
         fd: OwnedFd,
     },
+
+    RepeatInfo {
+        rate: i32,
+        delay: i32,
+    },
 }
 
 /// guest -> host requests (minecraft -> outer window)
@@ -338,6 +343,11 @@ impl App {
         self.host.set_bg(self.config.get_background());
     }
 
+    /// Re-apply the configured repeat
+    fn sync_repeat_values(&self) {
+        self.guest.set_repeat(self.config.get_repeat_values());
+    }
+
     fn apply_config_changes(&mut self) -> Result<(), SpyglassError> {
         if !self.config.take_dirty() {
             return Ok(());
@@ -346,6 +356,7 @@ impl App {
         self.sync_resolution();
         self.sync_windows();
         self.sync_background();
+        self.sync_repeat_values();
         self.sync_cursor_shape()?;
 
         self.image_loader_sender

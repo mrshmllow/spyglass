@@ -80,7 +80,7 @@ use wayland_protocols::xdg::{
 };
 use xkbcommon::xkb::Keycode;
 
-use backend_kdl::types::WindowState;
+use backend_kdl::types::{RepeatValues, WindowState};
 
 use crate::error::SpyglassError;
 use crate::{
@@ -101,6 +101,8 @@ mod drag;
 mod window;
 
 const KEYCODE_OFFSET: u32 = 8;
+const DEFAULT_REPEAT_RATE: i32 = 50;
+const DEFAULT_REPEAT_DELAY: i32 = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfiguredState {
@@ -185,6 +187,9 @@ pub struct Guest {
     xtest_held: HashSet<u8>,
     xwayland_client: Option<Client>,
     xwayland_clipboard_dirty: bool,
+
+    // repeat rate values that are used as a default
+    host_repeat_values: RepeatValues,
 }
 
 impl Guest {
@@ -193,6 +198,7 @@ impl Guest {
         dmabuf_formats: &FormatSet,
         main_device: Option<u64>,
         advertise_pointer_warp: bool,
+        repeat_values: RepeatValues,
     ) -> Result<Self, SpyglassError> {
         let mode = Mode {
             size: (1, 1).into(),
@@ -240,7 +246,11 @@ impl Guest {
 
         let mut seat = seat_state.new_wl_seat(display, APP_ID);
 
-        let keyboard_handle = seat.add_keyboard(XkbConfig::default(), 200, 50)?;
+        let keyboard_handle = seat.add_keyboard(
+            XkbConfig::default(),
+            repeat_values.delay.unwrap_or(DEFAULT_REPEAT_DELAY),
+            repeat_values.rate.unwrap_or(DEFAULT_REPEAT_RATE),
+        )?;
         let pointer_handle = seat.add_pointer();
 
         // advertised so clients (minecraft) can lock the pointer for mouselook
@@ -299,6 +309,10 @@ impl Guest {
             activated: false,
             windows: Vec::new(),
             main: None,
+            host_repeat_values: RepeatValues {
+                rate: None,
+                delay: None,
+            },
         })
     }
 
@@ -716,6 +730,12 @@ impl Guest {
                     error!(?err, "failed to request data device client selection");
                 }
             }
+            HostEvent::RepeatInfo { rate, delay } => {
+                self.host_repeat_values = RepeatValues {
+                    rate: Some(rate),
+                    delay: Some(delay),
+                }
+            }
         }
     }
 
@@ -1047,6 +1067,19 @@ impl Guest {
                 .fake_key_detail(detail, false)
                 .inspect_err(|err| error!(?err, "failed to release held xtest key"));
         }
+    }
+
+    pub fn set_repeat(&self, values: RepeatValues) {
+        self.keyboard_handle.change_repeat_info(
+            values
+                .rate
+                .or(self.host_repeat_values.rate)
+                .unwrap_or(DEFAULT_REPEAT_RATE),
+            values
+                .delay
+                .or(self.host_repeat_values.delay)
+                .unwrap_or(DEFAULT_REPEAT_DELAY),
+        );
     }
 }
 

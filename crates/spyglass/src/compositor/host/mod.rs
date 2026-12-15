@@ -240,7 +240,7 @@ impl Host {
         globals: &GlobalList,
         qh: &QueueHandle<Self>,
         connection: Connection,
-        initial: Initial,
+        initial: &Initial,
         xkb_state: Rc<Mutex<XkbState>>,
     ) -> Result<Self, SpyglassError> {
         let compositor = bind::<WlCompositor>(globals, qh)?;
@@ -370,7 +370,7 @@ impl Host {
             xkb_state,
             fractional_scale_120: None,
             scale_120,
-            last_cursor_config: (initial.cursor, scale_120),
+            last_cursor_config: (initial.cursor.clone(), scale_120),
         })
     }
 
@@ -1244,9 +1244,10 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 }
                 state.events.push(HostEvent::KeyboardLeave);
             }
-            wl_keyboard::Event::RepeatInfo { rate: _, delay: _ } | _ => {
-                // todo
+            wl_keyboard::Event::RepeatInfo { rate, delay } => {
+                state.events.push(HostEvent::RepeatInfo { rate, delay });
             }
+            _ => {}
         }
     }
 }

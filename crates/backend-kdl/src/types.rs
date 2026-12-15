@@ -9,6 +9,12 @@ pub type BindingString = String;
 pub type BindingId = u32;
 pub type WindowId = u32;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepeatValues {
+    pub rate: Option<i32>,
+    pub delay: Option<i32>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Disposition {
     Consume,
@@ -39,6 +45,7 @@ pub struct Initial {
     pub cursor: CursorConfig,
     pub tearing: bool,
     pub xwayland_satellite: Option<String>,
+    pub repeat_values: RepeatValues,
 }
 
 #[derive(Debug, Clone, Default, Eq)]

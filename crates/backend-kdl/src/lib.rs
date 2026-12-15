@@ -8,7 +8,7 @@ use crate::{
     schema::KdlConfig,
     types::{
         BindingId, ConfigError, CursorConfig, Disposition, Element, Image, Initial, Keystate,
-        Mirror, Window, WindowId, WindowInfo, WindowState,
+        Mirror, RepeatValues, Window, WindowId, WindowInfo, WindowState,
     },
 };
 
@@ -78,6 +78,7 @@ impl KdlBackend {
                 Element::Text(format!("background: {:?}", self.get_background())),
                 Element::Text(format!("images: {:?}", self.get_images())),
                 Element::Text(format!("sensitivity: {:?}", self.get_sensitivity())),
+                Element::Text(format!("repeat: {:?}", self.get_repeat_values())),
             ],
         }]
     }
@@ -153,5 +154,11 @@ impl KdlBackend {
 
     pub fn all_remaps(&self) -> impl Iterator<Item = (&str, &str)> {
         self.config.all_remaps_keys()
+    }
+
+    /// returns the repeat delay and repeat rate
+    #[must_use]
+    pub fn get_repeat_values(&self) -> RepeatValues {
+        self.config.get_repeat_values()
     }
 }
