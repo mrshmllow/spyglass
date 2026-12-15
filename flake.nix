@@ -89,7 +89,7 @@
                   (craneLib.fileset.commonCargoSources ./crates/backend-kdl)
                   (craneLib.fileset.commonCargoSources ./crates/spyglass)
                   (craneLib.fileset.commonCargoSources crate)
-                  ./spyglass.webp
+                  ./assets
                 ];
               };
           };
