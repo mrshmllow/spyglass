@@ -1,10 +1,9 @@
 <p align="center">
-    <picture><img alt="webassembly" height="40" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/built-with/webassembly_vector.svg"></picture>
     <picture><img alt="wont support xserver" height="40" src="./docs/assets/xserver_vector.svg"></picture>
     <a href="https://github.com/sponsors/mrshmllow"><img alt="ghsponsors-singular" height="40" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/donate/ghsponsors-singular_vector.svg"></a>
 </p>
 
-little experimental minecraft compositor for speedrunning. currently, the plan is that you will be able to write the configuration in any language via wasm components, but we will vendor 2 builin config backends (KDL and Lua)
+little experimental minecraft compositor for speedrunning configured with KDL
 
 - [x] Remaps
 - [x] Actions
