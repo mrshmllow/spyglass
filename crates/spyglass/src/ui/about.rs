@@ -1,4 +1,4 @@
-use egui::{ScrollArea, TextStyle};
+use egui::{RichText, ScrollArea, TextStyle};
 use license_fetcher::read_package_list_from_out_dir;
 
 #[derive(Default, PartialEq, Eq)]
@@ -55,7 +55,7 @@ impl About {
                             |ui, row_range| {
                                 for line in &text[row_range] {
                                     ui.add(
-                                        egui::Label::new(line.as_str())
+                                        egui::Label::new(RichText::new(line).monospace())
                                             .wrap_mode(egui::TextWrapMode::Extend),
                                     );
                                 }
