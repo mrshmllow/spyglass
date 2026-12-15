@@ -7,10 +7,10 @@ use std::{
 use hex_color::HexColor;
 use miette::{Report, Result};
 use petgraph::{
-    Direction,
     algo::toposort,
     graph::{DiGraph, NodeIndex},
     visit::EdgeRef,
+    Direction,
 };
 
 use crate::{
@@ -20,8 +20,8 @@ use crate::{
     },
     spyglass::config::{
         host::{
-            self, ActionEvent, ConfigEvent, EmitError, EmitErrorKind, ImageEntry, ImageEvent,
-            MirrorEntry, MirrorEvent, RemapEntry, RemapEvent, log,
+            self, log, ActionEvent, ConfigEvent, EmitError, EmitErrorKind, ImageEntry, ImageEvent,
+            MirrorEntry, MirrorEvent, RemapEntry, RemapEvent,
         },
         types::{self, Binding, BindingId, CursorConfig, Disposition, Initial, Keystate, Rgb},
     },

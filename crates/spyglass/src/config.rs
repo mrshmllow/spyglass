@@ -22,8 +22,8 @@ use crate::config::spyglass::config::host::{
     RemapEvent, WindowEvent,
 };
 use crate::config::spyglass::config::types::{
-    CursorConfig, Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
-    WindowInfo,
+    CursorConfig, Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim,
+    Severity, Window, WindowInfo,
 };
 use crate::xkb_state::{Modifiers, PlainBinding, WildCardBinding};
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
@@ -1073,6 +1073,15 @@ impl<K> From<MirrorDim> for Rectangle<u32, K> {
 impl PartialEq for CursorConfig {
     fn eq(&self, other: &Self) -> bool {
         self.theme == other.theme && self.icon == other.icon && self.size == other.size
+    }
+}
+
+impl<H> From<Anchor> for Point<i32, H> {
+    fn from(value: Anchor) -> Self {
+        match value {
+            Anchor::Anchored((_, offset)) => Self::from(offset),
+            Anchor::Free => Self::new(0, 0),
+        }
     }
 }
 
