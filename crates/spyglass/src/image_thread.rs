@@ -13,8 +13,7 @@ use std::{
 use calloop::LoopHandle;
 use fast_image_resize::MulDiv;
 use image::{RgbaImage, codecs::webp::WebPDecoder};
-use notify::Watcher;
-use tracing::{error, info, trace};
+use tracing::{error, trace};
 
 use crate::{
     compositor::{app::App, colour::premultiply_alpha},
@@ -40,7 +39,6 @@ pub enum LoadImageResult {
 
 pub enum ImageLoaderMsg {
     Cmd(LoadImagesRequest),
-    Fs(notify::Result<notify::Event>),
 }
 
 struct CachedImage {
@@ -62,7 +60,6 @@ pub struct ImageLoader {
 impl ImageLoader {
     pub fn create_loader_thread(
         loop_handle: &LoopHandle<App>,
-        config_directory: &Path,
     ) -> Result<Sender<ImageLoaderMsg>, SpyglassError> {
         let (to_worker, rx) = mpsc::channel::<ImageLoaderMsg>();
         let (tx, from_worker) = calloop::channel::channel::<LoadImageResult>();
@@ -94,17 +91,6 @@ impl ImageLoader {
             }
         })?;
 
-        let fs_tx = to_worker.clone();
-        let mut watcher = notify::recommended_watcher(move |ev| {
-            let _ = fs_tx.send(ImageLoaderMsg::Fs(ev));
-        })?;
-
-        watcher.watch(config_directory, notify::RecursiveMode::Recursive)?;
-
-        // very dirty but this thread lives for the entire app so i think it's ok to leak it.
-        // if that ever changed we should keep the watcher in the app state
-        Box::leak(Box::new(watcher));
-
         Ok(to_worker)
     }
 
@@ -114,35 +100,6 @@ impl ImageLoader {
                 ImageLoaderMsg::Cmd(request) => {
                     if let Err(err) = self.image_load_request(request) {
                         error!(?err, "image load request failed");
-                    }
-                }
-                ImageLoaderMsg::Fs(Result::Err(err)) => {
-                    error!(?err, "notify failed");
-                }
-                ImageLoaderMsg::Fs(Result::Ok(event)) => {
-                    // ignore non mutating event
-                    if event.kind.is_access() {
-                        continue;
-                    }
-
-                    info!(?event, "fs event");
-
-                    let paths = event.paths.iter().collect::<HashSet<_>>();
-                    let cached_paths = self.cache.keys().collect::<HashSet<_>>();
-
-                    let relevant_paths = paths
-                        .intersection(&cached_paths)
-                        .map(|path| (**path).clone())
-                        .collect::<HashSet<PathBuf>>();
-
-                    for path in &relevant_paths {
-                        if let Err(err) = self.mark_dirty(path) {
-                            error!(?err, ?path, "failed to queue image load");
-                        }
-                    }
-
-                    if let Err(err) = self.set_images() {
-                        error!(?err, ?event, "image load after notify event failed");
                     }
                 }
             }

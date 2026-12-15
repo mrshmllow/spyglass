@@ -59,7 +59,7 @@ pub fn run(mut config: ConfigEngine, arguments: &[String]) -> miette::Result<(),
         return Err(SpyglassError::MissingCommand);
     };
 
-    let image_loader_sender = ImageLoader::create_loader_thread(&handle, &config.host_config_path)?;
+    let image_loader_sender = ImageLoader::create_loader_thread(&handle)?;
     image_loader_sender.send(ImageLoaderMsg::Cmd(LoadImagesRequest::SetImages(
         config
             .get_images()

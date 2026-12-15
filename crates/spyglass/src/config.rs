@@ -48,7 +48,6 @@ pub struct ConfigEngine {
     store: Store<ConfigEngineState>,
     engine: ResourceAny,
     bindings: Backend,
-    pub host_config_path: PathBuf,
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
 }
 
@@ -773,7 +772,6 @@ impl ConfigEngine {
             store,
             engine,
             bindings,
-            host_config_path,
             xkb_state,
         })
     }
