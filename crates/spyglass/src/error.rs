@@ -17,7 +17,7 @@ pub enum SpyglassError {
     CalloopError(#[from] calloop::error::Error),
 
     #[error("errors loading config")]
-    #[diagnostic()]
+    #[diagnostic(transparent)]
     ConfigPluginError(#[from] ConfigError),
 
     #[error(transparent)]
