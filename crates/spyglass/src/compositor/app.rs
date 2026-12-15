@@ -282,7 +282,7 @@ impl App {
             return Ok(());
         }
 
-        let imgui_data = self.config.tick();
+        let egui_data = self.config.tick();
 
         let guest_texture = self
             .guest
@@ -292,7 +292,7 @@ impl App {
             self.config.get_mirrors(),
             self.config.get_images(),
             guest_texture,
-            &imgui_data,
+            &egui_data,
         );
 
         Ok(())
