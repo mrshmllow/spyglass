@@ -11,6 +11,7 @@ mod compositor;
 mod config;
 mod error;
 mod image_thread;
+mod ui;
 mod xkb_state;
 
 fn init_tracing() {

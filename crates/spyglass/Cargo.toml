@@ -46,6 +46,10 @@ fast_image_resize = { version = "6.2.0", features = ["image"] }
 backend-kdl.path = "../backend-kdl"
 egui = { version = "0.38.0", features = ["callstack"] }
 egui_glow = "0.38.0"
+license-fetcher = "0.10.2"
 
 [lints]
 workspace = true
+
+[build-dependencies]
+license-fetcher = { version = "0.10.2", features = ["build"] }

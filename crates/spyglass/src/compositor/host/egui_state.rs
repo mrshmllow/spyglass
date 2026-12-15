@@ -8,7 +8,7 @@ use smithay::utils::{Logical, Physical, Point, Size};
 use tracing::info;
 use wayland_client::protocol::wl_pointer::{self, Axis};
 
-use crate::error::SpyglassError;
+use crate::{error::SpyglassError, ui::about::About};
 
 const SPYGLASS_ICON: &[u8; 198] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -31,6 +31,8 @@ pub struct EguiContext {
     // icon_texture_size: Size<f64, Logical>,
     start: Instant,
     last_frame: Instant,
+
+    about: About,
 }
 
 impl EguiContext {
@@ -113,6 +115,10 @@ impl EguiContext {
             context,
             last_frame: Instant::now(),
             start: Instant::now(),
+            about: About {
+                open: true,
+                ..Default::default()
+            },
         })
     }
 
@@ -213,14 +219,16 @@ impl EguiContext {
         raw_input
     }
 
-    fn render_ui(ui: &mut egui::Ui, windows: &[Window]) {
-        #[cfg(debug_assertions)]
-        ui.ctx().global_style_mut(|s| s.debug.debug_on_hover = true);
+    fn render_ui(&mut self, ui: &mut egui::Ui, windows: &[Window]) {
+        // #[cfg(debug_assertions)]
+        // ui.ctx().global_style_mut(|s| s.debug.debug_on_hover = true);
+
+        self.about.ui(ui);
 
         for window in windows {
             egui::Window::new(&window.title)
                 .open(&mut true) // Adds a close button tied to a bool
-                .default_size([window.size.0, window.size.1]) //
+                .default_size(window.size) //
                 .resizable(true)
                 .collapsible(true)
                 .movable(true)
@@ -243,9 +251,9 @@ impl EguiContext {
         _images_loading: Option<usize>,
     ) {
         let input = self.update_input(logical, physical.to_f64());
-        let mut full_output = self
-            .context
-            .run_ui(input, |ui| Self::render_ui(ui, windows));
+        let context = self.context.clone();
+
+        let mut full_output = context.run_ui(input, |ui| self.render_ui(ui, windows));
 
         let primitives = self
             .context
