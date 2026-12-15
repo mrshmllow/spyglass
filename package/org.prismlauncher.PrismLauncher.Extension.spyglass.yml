@@ -5,6 +5,7 @@ branch: stable
 sdk: org.kde.Sdk//6.11
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
+  - org.freedesktop.Sdk.Extension.llvm20
 build-extension: true
 build-options:
   prefix: /app/extensions/spyglass
@@ -15,6 +16,100 @@ build-options:
   env:
     CARGO_HOME: /run/build/spyglass/cargo
 modules:
+   # xwayland dep
+  - name: libfontenc
+    buildsystem: autotools
+    sources:
+      - type: archive
+        url: https://www.x.org/archive/individual/lib/libfontenc-1.1.9.tar.xz
+        sha256: 9d8392705cb10803d5fe1d27d236cbab3f664e26841ce01916bbbe430cf273e2
+    cleanup:
+      - /include
+
+  # xwayland dep
+  - name: libxcvt
+    buildsystem: meson
+    sources:
+      - type: archive
+        url: https://www.x.org/archive/individual/lib/libxcvt-0.1.3.tar.xz
+        sha256: a929998a8767de7dfa36d6da4751cdbeef34ed630714f2f4a767b351f2442e01
+    cleanup:
+      - /share/man
+      - /include
+
+  # xwayland dep
+  - name: libxfont2
+    buildsystem: autotools
+    sources:
+      - type: archive
+        url: https://www.x.org/archive/individual/lib/libXfont2-2.0.9.tar.xz
+        sha256: f042a370666815e7b941e9b7019024755bd1c6c2954afbfa515af378251799e2
+    cleanup:
+      - /include
+
+  # xwayland dep
+  - name: wayland
+    buildsystem: meson
+    config-opts:
+      - -Ddocumentation=false
+    sources:
+      - type: git
+        url: https://gitlab.freedesktop.org/wayland/wayland.git
+        tag: '1.26.0'
+        commit: 5f430e41167dd359b70fb5e9f584ba2dc058e4cc
+    cleanup:
+      - /include
+      - /share/aclocal
+      - /share/man
+
+  # xwayland deps
+  - name: wayland-protocols
+    buildsystem: meson
+    sources:
+      - type: git
+        url: https://gitlab.freedesktop.org/wayland/wayland-protocols.git
+        tag: '1.49'
+        commit: a8d65d7f121497ddd0d10f620f4284896ab80aff
+    cleanup:
+      - /share/pkgconfig
+
+  - name: xwayland
+    buildsystem: meson
+    config-opts:
+      - -Dxvfb=false
+      - -Dxwayland_ei=false
+      - -Dlibdecor=false
+      - -Ddocs=false
+      - -Dsecure-rpc=false
+      - -Dxkb_output_dir=/var/tmp
+    sources:
+      - type: archive
+        url: https://www.x.org/pub/individual/xserver/xwayland-24.1.12.tar.xz
+        sha256: 6df02c511b92c1b9848734d9d1b03a4c24f8375ba3cada44e9684a21b5f78e21
+    cleanup:
+      - /include
+      - /lib/pkgconfig
+      - /share/man
+
+  - name: xwayland-satellite
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm20/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm20/lib
+      env:
+        CARGO_HOME: /run/build/xwayland-satellite/cargo
+        LIBCLANG_PATH: /usr/lib/sdk/llvm20/lib
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml
+      - cargo --offline build --release
+      - install -Dm755 target/release/xwayland-satellite -t /app/extensions/spyglass/bin
+
+    sources:
+      - type: git
+        url: https://github.com/Supreeeme/xwayland-satellite.git
+        tag: v0.8.3
+      - cargo-sources-xwayland-satellite.json
+
   - name: spyglass
     buildsystem: simple
     build-commands:
