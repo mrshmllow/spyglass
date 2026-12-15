@@ -24,7 +24,7 @@ use crate::compositor::APP_ID;
 use crate::compositor::colour::premultiply_alpha;
 use crate::compositor::fit::Fit;
 use crate::compositor::guest::{OverlayQuad, OverlayTextures};
-use crate::compositor::host::imgui_state::ImguiContext;
+use crate::compositor::host::imgui_state::EguiContext;
 use crate::error::SpyglassError;
 use crate::image_thread::LoadImageResult;
 
@@ -55,7 +55,6 @@ struct CursorTexture {
 pub struct HostPresenter {
     pub egl_surface: EGLSurface,
     pub renderer: GlowRenderer,
-    glow_context: glow::Context,
     /// device the renderer allocates on
     pub(crate) main_device: Option<u64>,
 
@@ -66,7 +65,7 @@ pub struct HostPresenter {
 
     cursor: CursorTexture,
 
-    pub imgui_context: ImguiContext,
+    pub imgui_context: EguiContext,
 }
 
 impl HostPresenter {
@@ -124,19 +123,18 @@ impl HostPresenter {
             }
         }
 
-        let glow_context = unsafe {
+        let glow_context = Arc::new(unsafe {
             glow::Context::from_loader_function(|s| {
                 smithay::backend::egl::get_proc_address(s).cast()
             })
-        };
+        });
 
         let cursor = import_cursor_texture(&mut renderer, cursor)?;
 
-        let imgui_context = ImguiContext::new(&glow_context)?;
+        let imgui_context = EguiContext::new(glow_context)?;
 
         Ok(Self {
             cursor,
-            glow_context,
             egl_surface,
             renderer,
             main_device,
@@ -170,8 +168,6 @@ impl HostPresenter {
         imgui_data: &[Window],
         cursor_position: Option<Point<f64, Logical>>,
     ) -> Result<(), SpyglassError> {
-        self.imgui_context
-            .update_imgui_io(host_size.1.to_f64(), host_size.0.to_f64());
         let num_images_lading = self.num_images_loading();
 
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
@@ -201,11 +197,12 @@ impl HostPresenter {
 
             if !imgui_data.is_empty() || num_images_lading.is_some() || !has_guest_texture {
                 self.imgui_context.render_config_imgui(
+                    host_size.1.to_f64(),
+                    host_size.0,
                     imgui_data,
                     has_guest_texture,
                     num_images_lading,
-                    &self.glow_context,
-                )?;
+                );
             }
 
             if let Some(cursor_pos) = cursor_position {
