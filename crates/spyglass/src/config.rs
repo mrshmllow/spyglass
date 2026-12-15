@@ -4,8 +4,8 @@ use std::sync::Mutex;
 
 use backend_kdl::KdlBackend;
 use backend_kdl::types::{
-    CursorConfig, Disposition, Image, Initial, Keystate, Mirror, Window, WindowId, WindowInfo,
-    WindowState,
+    CursorConfig, Disposition, Image, Initial, Keystate, Mirror, RepeatValues, Window, WindowId,
+    WindowInfo, WindowState,
 };
 use rgb::Rgb;
 use smithay::utils::{Physical, Scale, Size};
@@ -228,6 +228,11 @@ impl ConfigEngine {
 
     pub(crate) fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
+    }
+
+    /// returns the repeat delay and repeat rate
+    pub(crate) fn get_repeat_values(&self) -> RepeatValues {
+        self.backend.get_repeat_values()
     }
 }
 

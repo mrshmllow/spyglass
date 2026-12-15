@@ -45,12 +45,13 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
     let initial = config.init();
     let xwayland_satellite = initial.xwayland_satellite.clone();
 
-    let mut host = Host::new(&globals, &qh, conn, initial, config.xkb_state.clone())?;
+    let mut host = Host::new(&globals, &qh, conn, &initial, config.xkb_state.clone())?;
     let guest = Guest::new(
         &display.handle(),
         &host.dmabuf_formats(),
         host.main_device(),
         host.pointer_warp.is_some(),
+        initial.repeat_values,
     )?;
 
     host.show();

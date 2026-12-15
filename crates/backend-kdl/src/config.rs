@@ -22,7 +22,7 @@ use crate::{
     },
     types::{
         Anchor, BindingId, ConfigError, CursorConfig, Disposition, Image, Initial, Keystate,
-        Mirror, WindowId, WindowInfo, WindowState,
+        Mirror, RepeatValues, WindowId, WindowInfo, WindowState,
     },
 };
 
@@ -271,6 +271,7 @@ impl Config {
             cursor: self.get_cursor_config(),
             background: self.get_background(),
             xwayland_satellite: self.compiled.xwayland_satellite.clone(),
+            repeat_values: self.get_repeat_values(),
         }
     }
 
@@ -396,6 +397,14 @@ impl Config {
             .remaps
             .iter()
             .map(|r| (r.original.as_str(), r.remapped.as_str()))
+    }
+
+    /// returns the repeat delay and repeat rate
+    pub fn get_repeat_values(&self) -> RepeatValues {
+        RepeatValues {
+            rate: self.current_scene().raw_input.repeat_rate,
+            delay: self.current_scene().raw_input.repeat_delay,
+        }
     }
 }
 
@@ -567,7 +576,7 @@ impl FlattenedScene {
             inherit_theme(theme, &mut raw_theme);
         }
 
-        inherit_input(s, &mut raw_input);
+        inherit_input(s, &mut raw_input)?;
 
         if let Some(ref v) = s.resolution {
             raw_resolution = Some(v.clone());
@@ -758,19 +767,21 @@ fn inherit_theme(theme: &Theme, raw_theme: &mut FlattenedTheme) {
     }
 }
 
-fn inherit_input(s: &Scene, raw_input: &mut FlattenedInput) {
+fn inherit_input(s: &Scene, raw_input: &mut FlattenedInput) -> Result<(), ConfigError> {
     if let Some(ref v) = s.input.layout {
         raw_input.layout = Some(Arc::clone(v));
     }
     if let Some(v) = s.input.repeat_rate {
-        raw_input.repeat_rate = Some(v);
+        raw_input.repeat_rate = Some(v.try_into()?);
     }
     if let Some(v) = s.input.repeat_delay {
-        raw_input.repeat_delay = Some(v);
+        raw_input.repeat_delay = Some(v.try_into()?);
     }
     if let Some(ref v) = s.input.sensitivity {
         raw_input.sensitivity = v.clone();
     }
+
+    Ok(())
 }
 
 #[expect(clippy::too_many_arguments)]

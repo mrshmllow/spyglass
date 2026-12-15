@@ -42,10 +42,10 @@ pub struct Input {
     pub layout: Option<Arc<String>>,
     /// Will override the parent wayland session's value.
     #[knus(child, unwrap(argument))]
-    pub repeat_rate: Option<i32>,
+    pub repeat_rate: Option<u32>,
     /// Will override the parent wayland session's value.
     #[knus(child, unwrap(argument))]
-    pub repeat_delay: Option<i32>,
+    pub repeat_delay: Option<u32>,
 
     #[knus(child)]
     pub sensitivity: Option<Sensitivity>,
