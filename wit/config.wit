@@ -99,7 +99,7 @@ interface types {
         elements: list<element>
     }
 
-    enum anchor {
+    enum anchor-position {
         top-left,
         top,
         top-right,
@@ -107,7 +107,11 @@ interface types {
         right,
         bottom-left,
         bottom-right,
-        bottom,
+        bottom
+    }
+
+    variant anchor {
+        anchored(tuple<anchor-position, tuple<s32, s32>>),
         free
     }
 

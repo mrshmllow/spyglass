@@ -1,7 +1,7 @@
 use crate::bindings::spyglass::config::host::{
     ConfigEvent, WindowEntry, WindowEvent, WindowId, emit, log,
 };
-use crate::bindings::spyglass::config::types::WindowInfo;
+use crate::bindings::spyglass::config::types::{AnchorPosition, WindowInfo};
 use crate::config::Config;
 use exports::spyglass::config::plugin::Guest;
 use std::cell::RefCell;
@@ -176,7 +176,7 @@ impl exports::spyglass::config::plugin::GuestEngine for EngineImpl {
             id,
             opacity: 0.5,
             visible: true,
-            anchor: types::Anchor::Top,
+            anchor: types::Anchor::Anchored((AnchorPosition::TopRight, (10, 10))),
         }))]) {
             log(&format!("failed to add window {id}: {errors:?}"));
         }

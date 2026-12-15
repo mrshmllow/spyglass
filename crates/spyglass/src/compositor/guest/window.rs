@@ -191,13 +191,19 @@ impl GuestWindow {
         Ok(quad)
     }
 
+    // resolves the window position taking into account anchoring and anchor offsets.
     fn resolve_position(
         &self,
         host: Option<Size<i32, Physical>>,
         size: Size<i32, Physical>,
     ) -> Point<i32, Physical> {
         match (self.anchor.and_then(Align::from_anchor), host) {
-            (Some(pair), Some(host)) => fit::anchor(pair, Rectangle::from_size(host), size).loc,
+            (Some(alignment_pair), Some(host)) => {
+                fit::anchor(alignment_pair, Rectangle::from_size(host), size).loc
+                    // offset with + operator
+                    + self
+                        .anchor.map_or_else(|| Point::new(0, 0), Point::from)
+            }
             _ => self.position,
         }
     }
