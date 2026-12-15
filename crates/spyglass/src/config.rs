@@ -22,8 +22,8 @@ use crate::config::spyglass::config::host::{
     RemapEvent, WindowEvent,
 };
 use crate::config::spyglass::config::types::{
-    CursorConfig, Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim,
-    Severity, Window, WindowInfo,
+    CursorConfig, Diagnostic, DiagnosticTree, Disposition, Initial, MirrorDim, Severity, Window,
+    WindowInfo,
 };
 use crate::xkb_state::{Modifiers, PlainBinding, WildCardBinding};
 use crate::{cli::ConfigPlugin, error::SpyglassError, xkb_state::XkbState};
@@ -107,6 +107,16 @@ pub struct WindowState {
     pub visible: bool,
     pub opacity: f32,
     pub anchor: Anchor,
+}
+
+impl Default for WindowState {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            opacity: 1.0,
+            anchor: Anchor::Free,
+        }
+    }
 }
 
 fn validate_opacity(opacity: f32) -> Result<f32, EmitErrorKind> {
@@ -525,12 +535,9 @@ impl ConfigEngineState {
         transaction: &mut CurrentConfig,
     ) -> Result<(), EmitErrorKind> {
         match ev {
-            WindowEvent::Added(entry) => {
+            WindowEvent::Set(entry) => {
                 if !self.live_windows.contains(&entry.id) {
                     return Err(EmitErrorKind::UnknownId(entry.id));
-                }
-                if transaction.windows.contains_key(&entry.id) {
-                    return Err(EmitErrorKind::DuplicateId(entry.id));
                 }
 
                 transaction.windows.insert(
@@ -541,23 +548,6 @@ impl ConfigEngineState {
                         anchor: entry.anchor,
                     },
                 );
-            }
-            WindowEvent::Updated(window_patch) => {
-                let Some(window) = transaction.windows.get_mut(&window_patch.id) else {
-                    return Err(EmitErrorKind::UnknownId(window_patch.id));
-                };
-
-                if let Some(opacity) = window_patch.opacity {
-                    window.opacity = validate_opacity(opacity)?;
-                }
-
-                if let Some(visible) = window_patch.visible {
-                    window.visible = visible;
-                }
-
-                if let Some(anchor) = window_patch.anchor {
-                    window.anchor = anchor;
-                }
             }
         }
 
@@ -915,7 +905,9 @@ impl ConfigEngine {
     pub fn handle_window_event(&mut self, ev: GuestWindowEvent) -> Result<(), SpyglassError> {
         match ev {
             GuestWindowEvent::Opened { id, app_id, title } => {
-                self.store.data_mut().live_windows.insert(id);
+                let state = self.store.data_mut();
+                state.live_windows.insert(id);
+                state.current.windows.insert(id, WindowState::default());
 
                 self.bindings
                     .spyglass_config_plugin()

@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, str::FromStr, sync::Arc};
 
 use hex_color::HexColor;
 use knus::{
@@ -10,9 +10,13 @@ use knus::{
     traits::ErrorSpan,
 };
 use ordered_float::NotNan;
+use regex::Regex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct NotNanFloat(pub NotNan<f64>);
+
+#[derive(Debug, Clone)]
+pub struct Pattern(pub Regex);
 
 #[derive(Clone, Debug, PartialEq, knus::Decode, Eq)]
 pub struct Sensitivity {
@@ -45,7 +49,7 @@ pub struct Input {
 }
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::DecodeScalar)]
-pub enum Anchor {
+pub enum AnchorPosition {
     TopLeft,
     Top,
     TopRight,
@@ -57,12 +61,24 @@ pub enum Anchor {
 }
 
 #[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
+pub struct Anchor {
+    #[knus(argument)]
+    pub position: AnchorPosition,
+
+    #[knus(property)]
+    pub x: Option<i32>,
+
+    #[knus(property)]
+    pub y: Option<i32>,
+}
+
+#[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
 pub struct WindowMatch {
     #[knus(property, str)]
-    pub title: Option<String>,
+    pub title: Option<Pattern>,
 
     #[knus(property, str)]
-    pub app_id: Option<String>,
+    pub app_id: Option<Pattern>,
 }
 
 #[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
@@ -73,8 +89,11 @@ pub struct WindowRule {
     #[knus(child, unwrap(argument))]
     pub opacity: NotNanFloat,
 
-    #[knus(child, unwrap(argument))]
-    pub anchor: Anchor,
+    #[knus(child)]
+    pub anchor: Option<Anchor>,
+
+    #[knus(child)]
+    pub hide: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq, knus::DecodeScalar, Clone, Hash, Copy)]
@@ -241,5 +260,35 @@ impl<S: ErrorSpan> DecodeScalar<S> for NotNanFloat {
         NotNan::new(f)
             .map(NotNanFloat)
             .map_err(|e| DecodeError::conversion(value, e))
+    }
+}
+
+impl Eq for Pattern {}
+
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_str() == other.0.as_str()
+    }
+}
+
+impl FromStr for Pattern {
+    type Err = regex::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Regex::new(s).map(Pattern)
+    }
+}
+
+impl From<AnchorPosition> for crate::bindings::spyglass::config::types::AnchorPosition {
+    fn from(value: AnchorPosition) -> Self {
+        match value {
+            AnchorPosition::TopLeft => Self::TopLeft,
+            AnchorPosition::Top => Self::Top,
+            AnchorPosition::TopRight => Self::TopRight,
+            AnchorPosition::Left => Self::Left,
+            AnchorPosition::Right => Self::Right,
+            AnchorPosition::BottomLeft => Self::BottomLeft,
+            AnchorPosition::BottomRight => Self::BottomRight,
+        }
     }
 }
