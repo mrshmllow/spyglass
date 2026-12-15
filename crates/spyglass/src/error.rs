@@ -101,12 +101,11 @@ pub enum SpyglassError {
 
     #[error(transparent)]
     #[diagnostic()]
-    ImguiGlowInitError(#[from] imgui_glow_renderer::InitError),
+    EGuiPainterError(#[from] egui_glow::PainterError),
 
-    #[error("failed to render imgui: {0}")]
-    #[diagnostic()]
-    ImguiRenderError(imgui_glow_renderer::RenderError),
-
+    // #[error("failed to render imgui: {0}")]
+    // #[diagnostic()]
+    // ImguiRenderError(imgui_glow_renderer::RenderError),
     #[error(transparent)]
     #[diagnostic()]
     SmithayEglMakeCurrentError(#[from] smithay::backend::egl::MakeCurrentError),

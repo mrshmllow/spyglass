@@ -1117,7 +1117,11 @@ impl Dispatch<WlPointer, ()> for Host {
                 axis: WEnum::Value(axis),
                 value,
             } => {
-                state.presenter.imgui_context.recieve_scroll(axis, value);
+                #[expect(clippy::cast_possible_truncation)]
+                state
+                    .presenter
+                    .imgui_context
+                    .recieve_scroll(axis, value as f32);
 
                 state.events.push(HostEvent::PointerAxis {
                     axis,
