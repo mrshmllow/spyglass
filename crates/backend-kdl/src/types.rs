@@ -130,7 +130,7 @@ pub enum ConfigError {
     IoError(#[from] std::io::Error),
 
     #[error(transparent)]
-    #[diagnostic()]
+    #[diagnostic(transparent)]
     KDLError(#[from] knus::errors::Error),
 
     #[error("default-profile {0:} not found")]
