@@ -1,7 +1,15 @@
 use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
-#[command(version, about, long_about = None)]
+#[command(
+    about,
+    long_about = None,
+    long_version = concat!(
+        env!("CARGO_PKG_VERSION"),
+        "\nLicense: ",
+        env!("CARGO_PKG_LICENSE")
+    )
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub(crate) command: Commands,

@@ -3,6 +3,7 @@
 name = "spyglass"
 edition.workspace = true
 version.workspace = true
+license = "GPL-3.0-only"
 
 [dependencies]
 calloop = "0.14"

@@ -1,7 +1,11 @@
+# Spyglass
+
 <p align="center">
     <picture><img alt="wont support xserver" height="40" src="./docs/assets/xserver_vector.svg"></picture>
     <a href="https://github.com/sponsors/mrshmllow"><img alt="ghsponsors-singular" height="40" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/donate/ghsponsors-singular_vector.svg"></a>
 </p>
+
+## Introduction
 
 little experimental minecraft compositor for speedrunning configured with KDL
 
@@ -65,3 +69,8 @@ profile "hi" default-scene="default" {
 	}
 }
 ```
+
+## License
+
+The source code is licensed under GNU General Public License GPL-3.0-only (see [COPYING](COPYING)).
+
