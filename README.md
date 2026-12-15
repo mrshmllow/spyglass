@@ -20,7 +20,7 @@ little experimental minecraft compositor for speedrunning configured with KDL
 - [x] Actions
 - [x] Sensitivity
 - [ ] ~~Lua API~~
-- [ ] Ninjabrainbot
+- [x] Ninjabrainbot
     - [x] XWayland support
     - [x] Multiple top-level guests
     - [x] Clipboard Sharing
