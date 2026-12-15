@@ -51,7 +51,7 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
         &host.dmabuf_formats(),
         host.main_device(),
         host.pointer_warp.is_some(),
-        initial.repeat_values,
+        &initial.repeat_values,
     )?;
 
     host.show();

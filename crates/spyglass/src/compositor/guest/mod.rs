@@ -193,12 +193,13 @@ pub struct Guest {
 }
 
 impl Guest {
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn new(
         display: &DisplayHandle,
         dmabuf_formats: &FormatSet,
         main_device: Option<u64>,
         advertise_pointer_warp: bool,
-        repeat_values: RepeatValues,
+        repeat_values: &RepeatValues,
     ) -> Result<Self, SpyglassError> {
         let mode = Mode {
             size: (1, 1).into(),
@@ -1069,7 +1070,7 @@ impl Guest {
         }
     }
 
-    pub fn set_repeat(&self, values: RepeatValues) {
+    pub fn set_repeat(&self, values: &RepeatValues) {
         self.keyboard_handle.change_repeat_info(
             values
                 .rate

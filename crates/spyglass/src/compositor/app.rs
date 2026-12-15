@@ -345,7 +345,7 @@ impl App {
 
     /// Re-apply the configured repeat
     fn sync_repeat_values(&self) {
-        self.guest.set_repeat(self.config.get_repeat_values());
+        self.guest.set_repeat(&self.config.get_repeat_values());
     }
 
     fn apply_config_changes(&mut self) -> Result<(), SpyglassError> {
