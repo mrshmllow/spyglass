@@ -116,13 +116,22 @@ modules:
       - mkdir -p "$CARGO_HOME/registry/src"
       - ln -sfn "$CARGO_HOME/vendor" "$CARGO_HOME/registry/src/index.crates.io-flatpak"
       - cargo --offline build -r -v
-      - install -Dm755 target/release/spyglass /app/extensions/spyglass/bin/spyglass
+      - install -Dm755 target/release/spyglass /app/extensions/spyglass/libexec/spyglass
+      - install -d /app/extensions/spyglass/bin
+      - |
+        cat <<'EOF' > /app/extensions/spyglass/bin/spyglass
+        #!/bin/sh
+        export PATH="/app/extensions/spyglass/bin:${PATH:-/bin:/usr/bin}"
+        exec /app/extensions/spyglass/libexec/spyglass "$@"
+        EOF
+      - chmod 755 /app/extensions/spyglass/bin/spyglass
       - install -Dm644 assets/fonts/adwaita/LICENSE /app/extensions/spyglass/share/licenses/spyglass/OFL-1.1.txt
       - install -Dm644 COPYING /app/extensions/spyglass/share/licenses/spyglass/COPYING
     sources:
       - type: dir
         path: ../.
         skip:
+          - .git
           - package
           - target
       - cargo-sources.json
