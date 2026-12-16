@@ -8,6 +8,7 @@ repository.workspace = true
 license = "GPL-3.0-only AND OFL-1.1"
 
 [dependencies]
+hermes.path = "../hermes"
 calloop = "0.14"
 calloop-wayland-source = "0.4"
 clap = { version = "4.6.10", features = ["derive"] }
@@ -50,6 +51,7 @@ egui = { version = "0.38.0", features = ["callstack"] }
 egui_glow = "0.38.0"
 license-fetcher = "0.10.2"
 egui_extras = { version = "0.38.1", features = ["image"] }
+notify = { version = "9.0.0", default-features = false }
 
 [lints]
 workspace = true

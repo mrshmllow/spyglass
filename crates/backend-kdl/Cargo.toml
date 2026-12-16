@@ -14,7 +14,7 @@ thiserror.workspace = true
 tracing.workspace = true
 rgb.workspace = true
 smithay.workspace = true
-xdg = "3.0.0"
+xdg.workspace = true
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 #:schema https://json.schemastore.org/cargo.json
 [workspace]
-members = ["crates/backend-kdl", "crates/spyglass"]
+members = ["crates/backend-kdl", "crates/hermes", "crates/spyglass"]
 default-members = ["crates/spyglass"]
 resolver = "2"
 package.edition = "2024"
@@ -25,6 +25,7 @@ miette = "7.6.0"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 rgb = "0.8.53"
+xdg = "3.0.0"
 
 [profile.release]
 opt-level = 3

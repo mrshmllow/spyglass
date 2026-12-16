@@ -10,6 +10,7 @@ mod cli;
 mod compositor;
 mod config;
 mod error;
+mod hermes_watcher;
 mod image_thread;
 mod ui;
 mod xkb_state;

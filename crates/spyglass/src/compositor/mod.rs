@@ -76,6 +76,8 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
         image_loader_sender,
         motion_scaler: RelativeMotionScaler::default(),
         satellite: None,
+        minecraft_pid: None,
+        hermes_watcher: None,
     };
 
     let socket_name = app.init(display, queue, &handle)?;
@@ -113,6 +115,8 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
     }
 
     let mut child = command.spawn()?;
+
+    app.set_minecraft_pid(child.id(), &handle)?;
 
     let (ping, ping_source) = calloop::ping::make_ping()?;
     let signal = event_loop.get_signal();

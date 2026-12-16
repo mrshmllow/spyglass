@@ -38,6 +38,7 @@ use crate::{
     },
     config::ConfigEngine,
     error::SpyglassError,
+    hermes_watcher::HermesWatcher,
     image_thread::{ImageLoaderMsg, LoadImagesRequest},
     xkb_state::{Modifiers, PlainBinding},
 };
@@ -173,6 +174,9 @@ pub struct App {
     pub(crate) host: Host,
     pub(crate) guest: Guest,
     pub(crate) config: ConfigEngine,
+
+    pub(crate) hermes_watcher: Option<HermesWatcher>,
+    pub(crate) minecraft_pid: Option<u32>,
 
     pub(crate) ui_active: bool,
 
@@ -329,6 +333,18 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    pub fn set_minecraft_pid(
+        &mut self,
+        pid: u32,
+        handle: &LoopHandle<Self>,
+    ) -> Result<(), SpyglassError> {
+        self.minecraft_pid = Some(pid);
+
+        self.hermes_watcher = HermesWatcher::new(pid, handle)?;
+
+        Ok(())
     }
 
     /// Re-apply the configured cursor shape

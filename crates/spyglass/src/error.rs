@@ -12,6 +12,10 @@ use crate::{
 
 #[derive(Error, Diagnostic, Debug)]
 pub enum SpyglassError {
+    #[error("attempting to load hermes state")]
+    #[diagnostic()]
+    HermesError(#[from] hermes::error::HermesError),
+
     #[error(transparent)]
     #[diagnostic()]
     CalloopError(#[from] calloop::error::Error),
@@ -166,6 +170,10 @@ pub enum SpyglassError {
     #[error(transparent)]
     #[diagnostic()]
     X11rbProtocolConnectError(#[from] x11rb_protocol::errors::ConnectError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    NotifyError(#[from] notify::Error),
 
     #[error("could not connect to the x11 server after {tries} retries")]
     #[diagnostic()]
