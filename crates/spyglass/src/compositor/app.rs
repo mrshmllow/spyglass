@@ -670,20 +670,20 @@ impl App {
 }
 
 impl HostEvent {
-    fn is_pointer(&self) -> bool {
+    const fn is_pointer(&self) -> bool {
         matches!(
             self,
-            HostEvent::PointerLeave
-                | HostEvent::PointerFrame
-                | HostEvent::PointerAxis { .. }
-                | HostEvent::PointerEnter { .. }
-                | HostEvent::PointerMotion { .. }
-                | HostEvent::PointerButton { .. }
-                | HostEvent::PointerAxisStop { .. }
-                | HostEvent::PointerUnlocked { .. }
-                | HostEvent::PointerAxisSource { .. }
-                | HostEvent::PointerRelativeMotion { .. }
-                | HostEvent::PointerAxisRelativeDirection { .. }
+            Self::PointerLeave
+                | Self::PointerFrame
+                | Self::PointerAxis { .. }
+                | Self::PointerEnter { .. }
+                | Self::PointerMotion { .. }
+                | Self::PointerButton { .. }
+                | Self::PointerAxisStop { .. }
+                | Self::PointerUnlocked
+                | Self::PointerAxisSource { .. }
+                | Self::PointerRelativeMotion { .. }
+                | Self::PointerAxisRelativeDirection { .. }
         )
     }
 }

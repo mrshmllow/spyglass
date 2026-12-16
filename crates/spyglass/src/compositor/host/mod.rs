@@ -1245,7 +1245,9 @@ impl Dispatch<WlKeyboard, ()> for Host {
                     group,
                 });
 
-                if let Some(mods) = state.xkb_state.lock().unwrap().held_modifiers() {
+                let xkb_state = state.xkb_state.lock().unwrap();
+
+                if let Some(mods) = xkb_state.held_modifiers() {
                     state.presenter.egui_context.set_modifiers(mods);
                 }
             }

@@ -5,7 +5,6 @@ use std::{
 };
 
 use backend_kdl::types::Window;
-use bitflags::Flags;
 use egui::{FontData, FontDefinitions, FontFamily, Key, RawInput};
 use egui_glow::Painter;
 use smithay::utils::{Logical, Physical, Point, Size};
@@ -124,7 +123,7 @@ impl EguiContext {
                 pos: egui::pos2(pos.x as f32, pos.y as f32),
                 button,
                 pressed: button_pair.1,
-                modifiers: modifiers.map(Into::into).unwrap_or_default(),
+                modifiers: modifiers.map_or_default(Into::into),
             });
         }
     }
@@ -149,7 +148,7 @@ impl EguiContext {
             physical_key: None,
             pressed: key_pair.1,
             repeat: false,
-            modifiers: modifiers.map(Into::into).unwrap_or_default(),
+            modifiers: modifiers.map_or_default(Into::into),
         });
     }
 

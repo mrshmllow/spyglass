@@ -1,4 +1,4 @@
-use bitflags::{Flags, bitflags};
+use bitflags::bitflags;
 use nom::Parser;
 use nom::bytes::complete::tag;
 use nom::character::complete::char;
@@ -9,7 +9,7 @@ use nom::sequence::terminated;
 use nom::{IResult, branch::alt, bytes::complete::tag_no_case, combinator::value};
 use std::fmt::{self, Debug};
 
-use xkbcommon::xkb::{self, Keycode};
+use xkbcommon::xkb::{self};
 
 use crate::error::SpyglassError;
 
@@ -156,7 +156,7 @@ impl XkbState {
             .as_ref()
             .map(|x| x.key_get_utf8((key + 8).into()))?;
 
-        if text.is_empty() || text.chars().all(|c| c.is_control()) {
+        if text.is_empty() || text.chars().all(char::is_control) {
             return None;
         }
 
@@ -431,7 +431,7 @@ fn binding_spec(input: &str) -> IResult<&str, (bool, Modifiers, KeySpec<'_>)> {
 
 impl From<Modifiers> for egui::Modifiers {
     fn from(value: Modifiers) -> Self {
-        egui::Modifiers {
+        Self {
             alt: value.contains(Modifiers::ALT),
             ctrl: value.contains(Modifiers::CTRL),
             shift: value.contains(Modifiers::SHIFT),
