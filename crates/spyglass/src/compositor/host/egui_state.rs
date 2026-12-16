@@ -1,4 +1,8 @@
-use std::{sync::Arc, time::Instant};
+use std::{
+    process::{Command, Stdio},
+    sync::Arc,
+    time::Instant,
+};
 
 use backend_kdl::types::Window;
 use egui::{FontData, FontDefinitions, FontFamily, RawInput};
@@ -214,6 +218,17 @@ impl EguiContext {
         let context = self.context.clone();
 
         let mut full_output = context.run_ui(input, |ui| self.render_ui(ui, windows));
+
+        for command in full_output.platform_output.commands {
+            if let egui::OutputCommand::OpenUrl(open_url) = command {
+                let _ = Command::new("xdg-open")
+                    .arg(&open_url.url)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+            }
+        }
 
         let primitives = self
             .context
