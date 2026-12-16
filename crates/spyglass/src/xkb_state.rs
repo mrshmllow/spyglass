@@ -1,4 +1,4 @@
-use bitflags::bitflags;
+use bitflags::{Flags, bitflags};
 use nom::Parser;
 use nom::bytes::complete::tag;
 use nom::character::complete::char;
@@ -9,7 +9,7 @@ use nom::sequence::terminated;
 use nom::{IResult, branch::alt, bytes::complete::tag_no_case, combinator::value};
 use std::fmt::{self, Debug};
 
-use xkbcommon::xkb::{self};
+use xkbcommon::xkb::{self, Keycode};
 
 use crate::error::SpyglassError;
 
@@ -148,6 +148,19 @@ impl XkbState {
             evdev_key,
             modifiers: self.held_modifiers()?,
         })
+    }
+
+    pub fn key_get_utf8(&self, key: u32) -> Option<String> {
+        let text = self
+            .state
+            .as_ref()
+            .map(|x| x.key_get_utf8((key + 8).into()))?;
+
+        if text.is_empty() || text.chars().all(|c| c.is_control()) {
+            return None;
+        }
+
+        Some(text)
     }
 
     /// Create a keymap-aware `Binding`
@@ -414,6 +427,18 @@ fn binding_spec(input: &str) -> IResult<&str, (bool, Modifiers, KeySpec<'_>)> {
     .parse(input)?;
 
     Ok((input, (wildcard, modifiers, key)))
+}
+
+impl From<Modifiers> for egui::Modifiers {
+    fn from(value: Modifiers) -> Self {
+        egui::Modifiers {
+            alt: value.contains(Modifiers::ALT),
+            ctrl: value.contains(Modifiers::CTRL),
+            shift: value.contains(Modifiers::SHIFT),
+            command: value.contains(Modifiers::CTRL),
+            mac_cmd: false,
+        }
+    }
 }
 
 #[cfg(test)]

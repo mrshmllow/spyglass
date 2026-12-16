@@ -1107,10 +1107,10 @@ impl Dispatch<WlPointer, ()> for Host {
                     button,
                     state: button_state,
                 });
-                state
-                    .presenter
-                    .egui_context
-                    .push_button((button, button_state == ButtonState::Pressed));
+                state.presenter.egui_context.push_button(
+                    (button, button_state == ButtonState::Pressed),
+                    state.xkb_state.lock().unwrap().held_modifiers(),
+                );
             }
             wl_pointer::Event::Axis {
                 time,
@@ -1213,10 +1213,16 @@ impl Dispatch<WlKeyboard, ()> for Host {
                     time,
                 });
 
-                state
-                    .presenter
-                    .egui_context
-                    .push_key((key, key_state == KeyState::Pressed));
+                state.presenter.egui_context.push_key(
+                    (key, key_state == KeyState::Pressed),
+                    state.xkb_state.lock().unwrap().held_modifiers(),
+                );
+
+                if key_state == KeyState::Pressed
+                    && let Some(text) = state.xkb_state.lock().unwrap().key_get_utf8(key)
+                {
+                    state.presenter.egui_context.push_text(text);
+                }
             }
             wl_keyboard::Event::Modifiers {
                 mods_depressed,
@@ -1238,6 +1244,10 @@ impl Dispatch<WlKeyboard, ()> for Host {
                     mods_locked,
                     group,
                 });
+
+                if let Some(mods) = state.xkb_state.lock().unwrap().held_modifiers() {
+                    state.presenter.egui_context.set_modifiers(mods);
+                }
             }
             wl_keyboard::Event::Leave {
                 serial: _,
