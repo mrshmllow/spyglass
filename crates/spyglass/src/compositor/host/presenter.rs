@@ -12,7 +12,9 @@ use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatf
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
 use smithay::backend::renderer::gles::GlesTexture;
 use smithay::backend::renderer::glow::{GlowFrame, GlowRenderer};
-use smithay::backend::renderer::{Bind, Color32F, Frame, ImportMem, Renderer, Texture};
+use smithay::backend::renderer::{
+    Bind, Color32F, Frame, ImportMem, Renderer, Texture, TextureFilter,
+};
 use smithay::egl_platform;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform};
 use tracing::{trace, warn};
@@ -108,6 +110,9 @@ impl HostPresenter {
             .map(|node| node.dev_id());
 
         let mut renderer = unsafe { GlowRenderer::new(context)? };
+
+        renderer.downscale_filter(TextureFilter::Nearest)?;
+        renderer.upscale_filter(TextureFilter::Nearest)?;
 
         // `GlowRenderer::new` unbinds the EGL context? To construct `glow::Context` we
         // need to re-bind it
