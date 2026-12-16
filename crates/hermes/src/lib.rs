@@ -16,7 +16,7 @@ pub mod error;
 pub struct Screen {
     // WhichFabricVariantAmIOn
     #[serde(rename = "wfvaio")]
-    fabric_variant: String,
+    fabric_variant: Option<String>,
 
     is_pause: bool,
 
