@@ -1,3 +1,4 @@
+use std::env;
 use std::ffi::OsStr;
 use std::io::Write;
 use std::os::linux::net::SocketAddrExt;
@@ -54,6 +55,19 @@ impl Satellite {
             provided_path.map_or_else(|| PathBuf::from(DEFAULT_PROGRAM_NAME), PathBuf::from),
         );
 
+        // this block inherits the parent exe path so flatpak can access xwayland's binary
+        let exe = env::current_exe()?;
+        let exe_dir = exe
+            .parent()
+            .ok_or_else(|| std::io::Error::other("executable has no parent directory"))?;
+
+        let old_path = env::var_os("PATH");
+        let new_path = env::join_paths(
+            std::iter::once(exe_dir.to_path_buf())
+                .chain(old_path.iter().flat_map(env::split_paths)),
+        )
+        .map_err(std::io::Error::other)?;
+
         process
             .args([
                 display_arg.as_str(),
@@ -65,6 +79,7 @@ impl Satellite {
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
+            .env("PATH", new_path)
             .env_remove("WAYLAND_SOCKET")
             .env_remove("DISPLAY")
             .env("WAYLAND_DISPLAY", wayland_display);

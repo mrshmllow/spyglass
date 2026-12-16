@@ -123,6 +123,7 @@ modules:
       - type: dir
         path: ../.
         skip:
+          - .git
           - package
           - target
       - cargo-sources.json
