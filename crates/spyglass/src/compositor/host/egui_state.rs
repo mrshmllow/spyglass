@@ -241,4 +241,8 @@ impl EguiContext {
             &mut full_output.textures_delta,
         );
     }
+
+    pub fn wants_pointer_input(&self) -> bool {
+        self.context.egui_wants_pointer_input()
+    }
 }

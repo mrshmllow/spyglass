@@ -456,6 +456,11 @@ impl App {
     #[expect(clippy::too_many_lines)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         for ev in self.host.drain_events() {
+            // egui heats pointer
+            if self.host.presenter.egui_context.wants_pointer_input() && ev.is_pointer() {
+                continue;
+            }
+
             if let HostEvent::PointerRelativeMotion {
                 delta,
                 delta_unaccel,
@@ -661,5 +666,24 @@ impl App {
         let _ = self.host.connection.flush();
 
         redraw_result
+    }
+}
+
+impl HostEvent {
+    fn is_pointer(&self) -> bool {
+        matches!(
+            self,
+            HostEvent::PointerLeave
+                | HostEvent::PointerFrame
+                | HostEvent::PointerAxis { .. }
+                | HostEvent::PointerEnter { .. }
+                | HostEvent::PointerMotion { .. }
+                | HostEvent::PointerButton { .. }
+                | HostEvent::PointerAxisStop { .. }
+                | HostEvent::PointerUnlocked { .. }
+                | HostEvent::PointerAxisSource { .. }
+                | HostEvent::PointerRelativeMotion { .. }
+                | HostEvent::PointerAxisRelativeDirection { .. }
+        )
     }
 }
