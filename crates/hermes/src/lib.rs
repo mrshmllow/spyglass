@@ -16,21 +16,21 @@ pub mod error;
 pub struct Screen {
     // WhichFabricVariantAmIOn
     #[serde(rename = "wfvaio")]
-    fabric_variant: Option<String>,
+    pub fabric_variant: Option<String>,
 
-    is_pause: bool,
+    pub is_pause: bool,
 
-    class: Option<String>,
+    pub class: Option<String>,
 
-    title: Option<serde_json::Value>,
+    pub title: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct State {
-    last_world_joined: Option<PathRef>,
-    world: Option<PathRef>,
-    open_to_lan: Option<bool>,
-    screen: Screen,
+    pub last_world_joined: Option<PathRef>,
+    pub world: Option<PathRef>,
+    pub open_to_lan: Option<bool>,
+    pub screen: Screen,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

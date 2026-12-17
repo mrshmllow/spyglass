@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use backend_kdl::types::Anchor;
+use backend_kdl::schema::Position;
 use smithay::{
     backend::renderer::{
         ContextId, Texture,
@@ -54,7 +54,7 @@ pub struct GuestWindow {
     /// the last handed out texture size
     last_rect: Option<Rectangle<i32, Physical>>,
 
-    anchor: Option<Anchor>,
+    anchor: Option<Position>,
 }
 
 impl GuestWindow {
@@ -197,21 +197,20 @@ impl GuestWindow {
         host: Option<Size<i32, Physical>>,
         size: Size<i32, Physical>,
     ) -> Point<i32, Physical> {
-        match (self.anchor.and_then(Align::from_anchor), host) {
-            (Some(alignment_pair), Some(host)) => {
-                fit::anchor(alignment_pair, Rectangle::from_size(host), size).loc
-                    // offset with + operator
-                    + self
-                        .anchor.map_or_else(|| Point::new(0, 0), Point::from)
+        match (self.anchor, host) {
+            (Some(pos), Some(host)) => {
+                let align = Align::from_anchor(pos.anchor.unwrap_or_default());
+                fit::anchor(align, Rectangle::from_size(host), size).loc + Point::new(pos.x, pos.y)
             }
-            _ => self.position,
+            (Some(pos), None) => Point::new(pos.x, pos.y),
+            (None, _) => self.position,
         }
     }
 
     /// sets the position of the window.
     /// discards the request if it has been configured with some anchor
-    pub(crate) fn set_position(&mut self, position: Point<i32, Physical>) {
-        if self.anchor.and_then(Align::from_anchor).is_some() {
+    pub(crate) const fn set_position(&mut self, position: Point<i32, Physical>) {
+        if self.anchor.is_some() {
             return;
         }
 
@@ -221,7 +220,7 @@ impl GuestWindow {
         }
     }
 
-    pub(crate) const fn set_anchor(&mut self, anchor: Option<Anchor>) {
+    pub(crate) const fn set_anchor(&mut self, anchor: Option<Position>) {
         self.anchor = anchor;
     }
 

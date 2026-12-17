@@ -1,314 +1,1332 @@
-use std::{path::PathBuf, str::FromStr, sync::Arc};
+use std::collections::HashMap;
+use std::ops::RangeInclusive;
+use std::str::FromStr;
+use std::sync::Arc;
+use std::{path::PathBuf, time::Duration};
 
 use hex_color::HexColor;
-use knus::{
-    DecodeScalar,
-    ast::{Literal, TypeName},
-    decode::Context,
-    errors::DecodeError,
-    span::Spanned,
-    traits::ErrorSpan,
-};
-use ordered_float::NotNan;
+use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use regex::Regex;
-use smithay::utils::{Point, Rectangle, Size};
+use typed_floats::NonNaNFinite;
 
-use crate::types::{self, ConfigError};
+use crate::binding::{KeyTarget, PlainBindingSpec, WildCardBindingSpec};
+use crate::de::{
+    FromKdlValue, NodeReader, decode_value, from_kdl_str, missing_child, parse_flag_node,
+    parse_scalar_node, set_once, undefined_layer, undefined_uses, unknown_node,
+};
+use crate::types::LocatedError;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct NotNanFloat(pub NotNan<f64>);
+const OPACITY_RANGE: RangeInclusive<f32> = 0.0..=1.0;
 
-#[derive(Debug, Clone)]
-pub struct Pattern(pub Regex);
-
-#[derive(Clone, Debug, PartialEq, knus::Decode, Eq)]
-pub struct Sensitivity {
-    #[knus(argument)]
-    pub value: NotNanFloat,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    InMenu,
+    InGame,
 }
 
-impl Default for Sensitivity {
-    fn default() -> Self {
-        Self {
-            value: NotNanFloat(NotNan::new(1.0).unwrap()),
+impl FromStr for State {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "in-menu" => Ok(Self::InMenu),
+            "in-game" => Ok(Self::InGame),
+            _ => Err(format!("unknown state `{s}`")),
         }
     }
 }
 
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
-pub struct Input {
-    /// Will override the parent wayland session's value.
-    #[knus(child, unwrap(argument))]
-    pub layout: Option<Arc<String>>,
-    /// Will override the parent wayland session's value.
-    #[knus(child, unwrap(argument))]
-    pub repeat_rate: Option<u32>,
-    /// Will override the parent wayland session's value.
-    #[knus(child, unwrap(argument))]
-    pub repeat_delay: Option<u32>,
-
-    #[knus(child)]
-    pub sensitivity: Option<Sensitivity>,
+impl FromKdlValue for State {
+    fn from_kdl_value(value: &KdlValue) -> Result<Self, String> {
+        from_kdl_str(value)
+    }
 }
 
-#[derive(Default, Copy, Clone, Debug, PartialEq, Eq, knus::DecodeScalar)]
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct XkbLayout {
+    pub layout: String,
+    pub options: Option<String>,
+}
+
+impl Default for XkbLayout {
+    fn default() -> Self {
+        Self {
+            layout: "default".into(),
+            options: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Input {
+    pub layout: Arc<XkbLayout>,
+    pub repeat_rate: u32,
+    pub repeat_delay: u32,
+    pub sensitivity: NonNaNFinite,
+}
+
+impl Default for Input {
+    fn default() -> Self {
+        Self {
+            layout: XkbLayout::default().into(),
+            repeat_rate: 40,
+            repeat_delay: 300,
+            sensitivity: 1.0.try_into().unwrap(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Theme {
+    pub background: HexColor,
+    pub cursor_theme: Option<String>,
+    pub cursor_icon: Option<String>,
+    pub cursor_size: Option<u32>,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            background: HexColor {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 0,
+            },
+            cursor_theme: None,
+            cursor_icon: None,
+            cursor_size: None,
+        }
+    }
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnchorPosition {
     TopLeft,
     Top,
     TopRight,
-    #[default]
     Left,
     Right,
     BottomLeft,
     BottomRight,
-}
-
-#[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
-pub struct Anchor {
-    #[knus(argument)]
-    pub position: AnchorPosition,
-
-    #[knus(property)]
-    pub x: Option<i32>,
-
-    #[knus(property)]
-    pub y: Option<i32>,
-}
-
-#[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
-pub struct WindowMatch {
-    #[knus(property, str)]
-    pub title: Option<Pattern>,
-
-    #[knus(property, str)]
-    pub app_id: Option<Pattern>,
-}
-
-#[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
-pub struct WindowRule {
-    #[knus(children(name = "match"))]
-    pub matches: Vec<WindowMatch>,
-
-    #[knus(child, unwrap(argument))]
-    pub opacity: NotNanFloat,
-
-    #[knus(child)]
-    pub anchor: Option<Anchor>,
-
-    #[knus(child)]
-    pub hide: bool,
-}
-
-#[derive(Debug, Default, PartialEq, Eq, knus::DecodeScalar, Clone, Hash, Copy)]
-pub enum Gamestate {
+    Bottom,
     #[default]
-    Always,
-    InGame,
+    Center,
 }
 
-#[derive(Debug, PartialEq, Eq, knus::Decode, Clone)]
-pub struct Bind {
-    #[knus(argument)]
-    pub key: Arc<String>,
-
-    /// Only apply when game is in given state
-    #[knus(property, default)]
-    pub when: Gamestate,
-
-    #[knus(property)]
-    pub toggle_scene: Option<Arc<String>>,
-
-    #[knus(property, default)]
-    pub toggle_floating: bool,
-}
-
-#[derive(Debug, PartialEq, Eq, knus::Decode)]
-pub struct Remap {
-    #[knus(argument, str)]
-    pub original: String,
-    #[knus(argument, str)]
-    pub remapped: String,
-}
-
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
-#[expect(clippy::struct_field_names)]
-pub struct Theme {
-    #[knus(property, str)]
-    pub background: Option<HexColor>,
-
-    #[knus(property)]
-    pub cursor_theme: Option<Arc<String>>,
-    #[knus(property)]
-    pub cursor_icon: Option<Arc<String>>,
-    #[knus(property)]
-    pub cursor_size: Option<u32>,
-}
-
-#[derive(Default, Copy, Debug, PartialEq, Eq, knus::Decode, Clone)]
-pub struct Dimensions {
-    #[knus(property)]
-    pub x: u32,
-    #[knus(property)]
-    pub y: u32,
-    #[knus(property)]
-    pub w: u32,
-    #[knus(property)]
-    pub h: u32,
-}
-
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode, Clone)]
-pub struct ColourKey {
-    #[knus(argument, str)]
-    pub input: HexColor,
-    #[knus(argument, str)]
-    pub output: HexColor,
-}
-
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode)]
-pub struct Image {
-    #[knus(argument)]
-    pub path: PathBuf,
-
-    #[knus(child)]
-    pub dst: Dimensions,
-}
-
-#[derive(Default, Debug, PartialEq, Eq, knus::Decode, Clone)]
-pub struct Mirror {
-    #[knus(child)]
-    pub src: Dimensions,
-    #[knus(child)]
-    pub dst: Dimensions,
-
-    #[knus(children(name = "colour-key"))]
-    pub colour_keys: Vec<ColourKey>,
-}
-
-#[derive(Debug, Hash, PartialEq, Eq, Default, knus::Decode, Clone)]
-pub struct Resolution(#[knus(argument)] pub u32, #[knus(argument)] pub u32);
-
-#[derive(Debug, PartialEq, Eq, Default, knus::Decode)]
-pub struct Scene {
-    #[knus(argument)]
-    pub name: Arc<String>,
-
-    #[knus(child)]
-    pub resolution: Option<Resolution>,
-
-    #[knus(children(name = "extend"), unwrap(argument))]
-    pub extends: Vec<Arc<String>>,
-
-    #[knus(child, default)]
-    pub input: Input,
-
-    #[knus(child)]
-    pub theme: Option<Theme>,
-
-    #[knus(children(name = "action"))]
-    pub actions: Vec<Arc<Bind>>,
-    #[knus(children(name = "remap"))]
-    pub remaps: Vec<Arc<Remap>>,
-    #[knus(children(name = "mirror"))]
-    pub mirrors: Vec<Arc<Mirror>>,
-    #[knus(children(name = "image"))]
-    pub images: Vec<Arc<Image>>,
-    #[knus(children(name = "window-rule"))]
-    pub window_rule: Vec<Arc<WindowRule>>,
-}
-
-#[derive(Debug, PartialEq, Eq, Default, knus::Decode)]
-pub struct Profile {
-    #[knus(argument)]
-    pub name: Arc<String>,
-
-    #[knus(property)]
-    pub default_scene: Arc<String>,
-
-    #[knus(children(name = "scene"))]
-    pub scenes: Vec<Arc<Scene>>,
-
-    #[knus(child, default)]
-    pub input: Input,
-}
-
-#[derive(Debug, PartialEq, Eq, Default, knus::Decode)]
-pub struct KdlConfig {
-    #[knus(children(name = "profile"))]
-    pub profiles: Vec<Arc<Profile>>,
-
-    #[knus(child, unwrap(argument))]
-    pub default_profile: Arc<String>,
-
-    #[knus(child, default = false)]
-    pub debug: bool,
-
-    #[knus(child, default = false)]
-    pub tearing: bool,
-
-    #[knus(child, unwrap(argument))]
-    pub xwayland_satellite: Option<String>,
-}
-
-impl<S: ErrorSpan> DecodeScalar<S> for NotNanFloat {
-    fn type_check(type_name: &Option<Spanned<TypeName, S>>, ctx: &mut Context<S>) {
-        <f64 as DecodeScalar<S>>::type_check(type_name, ctx);
-    }
-
-    fn raw_decode(
-        value: &Spanned<Literal, S>,
-        ctx: &mut Context<S>,
-    ) -> Result<Self, DecodeError<S>> {
-        let f = <f64 as DecodeScalar<S>>::raw_decode(value, ctx)?;
-
-        NotNan::new(f)
-            .map(NotNanFloat)
-            .map_err(|e| DecodeError::conversion(value, e))
-    }
-}
-
-impl Eq for Pattern {}
-
-impl PartialEq for Pattern {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.as_str() == other.0.as_str()
-    }
-}
-
-impl FromStr for Pattern {
-    type Err = regex::Error;
+impl FromStr for AnchorPosition {
+    type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Regex::new(s).map(Pattern)
-    }
-}
-
-impl From<AnchorPosition> for types::AnchorPosition {
-    fn from(value: AnchorPosition) -> Self {
-        match value {
-            AnchorPosition::TopLeft => Self::TopLeft,
-            AnchorPosition::Top => Self::Top,
-            AnchorPosition::TopRight => Self::TopRight,
-            AnchorPosition::Left => Self::Left,
-            AnchorPosition::Right => Self::Right,
-            AnchorPosition::BottomLeft => Self::BottomLeft,
-            AnchorPosition::BottomRight => Self::BottomRight,
+        match s {
+            "top-left" => Ok(Self::TopLeft),
+            "top" => Ok(Self::Top),
+            "top-right" => Ok(Self::TopRight),
+            "left" => Ok(Self::Left),
+            "right" => Ok(Self::Right),
+            "bottom-left" => Ok(Self::BottomLeft),
+            "bottom-right" => Ok(Self::BottomRight),
+            "bottom" => Ok(Self::Bottom),
+            "center" => Ok(Self::Center),
+            _ => Err(format!("unknown anchor position `{s}`")),
         }
     }
 }
 
-impl<H> From<Dimensions> for Rectangle<u32, H> {
-    fn from(value: Dimensions) -> Self {
-        Self::new(Point::new(value.x, value.y), Size::new(value.w, value.h))
+impl FromKdlValue for AnchorPosition {
+    fn from_kdl_value(value: &KdlValue) -> Result<Self, String> {
+        from_kdl_str(value)
     }
 }
 
-impl<H> TryFrom<Dimensions> for Rectangle<i32, H> {
-    type Error = ConfigError;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    pub anchor: Option<AnchorPosition>,
+    pub x: i32,
+    pub y: i32,
+}
 
-    fn try_from(value: Dimensions) -> Result<Self, Self::Error> {
-        Ok(Self::new(
-            Point::new(i32::try_from(value.x)?, i32::try_from(value.y)?),
-            Size::new(i32::try_from(value.w)?, i32::try_from(value.h)?),
+#[derive(Debug, Clone)]
+pub struct Rect<S = (ScalarKind, u32)> {
+    pub anchor: Option<AnchorPosition>,
+    pub x: (ScalarKind, i32),
+    pub y: (ScalarKind, i32),
+    pub w: S,
+    pub h: S,
+}
+
+#[derive(Debug, Clone)]
+pub struct Mirror {
+    pub name: Arc<String>,
+    pub depth: i32,
+    pub src: Rect,
+    pub dst: Rect<Option<(ScalarKind, u32)>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Image {
+    pub name: Arc<String>,
+    pub depth: i32,
+    pub path: PathBuf,
+    pub dst: Rect<Option<(ScalarKind, u32)>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WindowMatch {
+    pub title: Regex,
+    pub app_id: Regex,
+}
+
+#[derive(Debug, Clone)]
+pub struct WindowRule {
+    pub name: Arc<String>,
+    pub r#match: WindowMatch,
+    pub place: Position,
+    pub opacity: f32,
+    pub depth: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Remap {
+    pub original: PlainBindingSpec,
+    pub remapped: PlainBindingSpec,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ScalarKind {
+    #[default]
+    Px,
+    WPercent,
+    HPercent,
+}
+
+impl FromStr for ScalarKind {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "px" => Ok(Self::Px),
+            "w%" => Ok(Self::WPercent),
+            "h%" => Ok(Self::HPercent),
+            _ => Err(format!("unknown unit `{s}`")),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Resolution {
+    pub w: (ScalarKind, u32),
+    pub h: (ScalarKind, u32),
+}
+
+impl Default for Resolution {
+    fn default() -> Self {
+        Self {
+            w: (ScalarKind::WPercent, 100),
+            h: (ScalarKind::HPercent, 100),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum ActionStatement {
+    EnableLayer {
+        layer: LayerId,
+        duration: Option<Duration>,
+    },
+    DisableLayer {
+        layer: LayerId,
+    },
+    ToggleLayer {
+        layer: LayerId,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct Action {
+    pub source: WildCardBindingSpec,
+    pub r#while: Option<State>,
+    pub unless_held: Option<KeyTarget>,
+    pub when_held: Option<KeyTarget>,
+    pub passthrough: Option<bool>,
+    pub statements: Vec<ActionStatement>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct LayerProps {
+    pub uses: Vec<ComponentId>,
+    pub input: Option<Input>,
+    pub theme: Option<Theme>,
+    pub resolution: Option<Resolution>,
+    pub clear_remaps: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Layer {
+    pub name: Arc<String>,
+    pub group: Option<Arc<String>>,
+    pub props: LayerProps,
+}
+
+#[derive(Debug, Clone)]
+pub enum Component {
+    Image(Image),
+    Mirror(Mirror),
+    WindowRule(WindowRule),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ComponentId(pub usize);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LayerId(pub usize);
+
+pub type GroupId = Arc<String>;
+
+#[derive(Debug, Default, Clone)]
+pub struct ConfigDoc {
+    pub base: LayerProps,
+    pub xwayland_satellite: Option<PathBuf>,
+    pub debug: bool,
+    pub tearing: bool,
+    pub remaps: Vec<Remap>,
+    pub layers: Vec<Layer>,
+    pub while_layers: Vec<(State, LayerProps)>,
+    pub actions: Vec<Action>,
+    pub components: Vec<Component>,
+}
+
+fn parse_xkb_layout(node: &KdlNode) -> Result<XkbLayout, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let layout = r.opt_arg()?.unwrap_or_else(|| XkbLayout::default().layout);
+    let options = r.opt_prop("options")?;
+    r.finish()?;
+    Ok(XkbLayout { layout, options })
+}
+
+fn parse_partial_input(node: &KdlNode, upper: &Input) -> Result<Input, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let mut layout = None;
+    let mut repeat_rate = None;
+    let mut repeat_delay = None;
+    let mut sensitivity = None;
+
+    for child in r.children() {
+        match child.name().value() {
+            "layout" => set_once(&mut layout, child, parse_xkb_layout(child)?)?,
+            "repeat-rate" => set_once(&mut repeat_rate, child, parse_scalar_node(child, "rate")?)?,
+            "repeat-delay" => {
+                set_once(&mut repeat_delay, child, parse_scalar_node(child, "delay")?)?;
+            }
+            "sensitivity" => set_once(
+                &mut sensitivity,
+                child,
+                parse_scalar_node(child, "sensitivity")?,
+            )?,
+            _ => return Err(unknown_node(child)),
+        }
+    }
+
+    r.finish()?;
+    Ok(Input {
+        layout: layout.map_or_else(|| upper.layout.clone(), Arc::new),
+        repeat_rate: repeat_rate.unwrap_or(upper.repeat_rate),
+        repeat_delay: repeat_delay.unwrap_or(upper.repeat_delay),
+        sensitivity: sensitivity.unwrap_or(upper.sensitivity),
+    })
+}
+
+fn parse_theme(node: &KdlNode) -> Result<Theme, LocatedError> {
+    parse_partial_theme(node, &Theme::default())
+}
+
+fn parse_partial_theme(node: &KdlNode, upper: &Theme) -> Result<Theme, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let background = r.opt_prop("background")?.unwrap_or(upper.background);
+    let cursor_theme = r
+        .opt_prop("cursor-theme")?
+        .or_else(|| upper.cursor_theme.clone());
+    let cursor_icon = r
+        .opt_prop("cursor-icon")?
+        .or_else(|| upper.cursor_icon.clone());
+    let cursor_size = r.opt_prop("cursor-size")?.or(upper.cursor_size);
+    r.finish()?;
+
+    Ok(Theme {
+        background,
+        cursor_theme,
+        cursor_icon,
+        cursor_size,
+    })
+}
+
+fn parse_position(node: &KdlNode) -> Result<Position, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let anchor = r.opt_prop("anchor")?;
+    let x = r.prop("x")?;
+    let y = r.prop("y")?;
+
+    r.finish()?;
+    Ok(Position { anchor, x, y })
+}
+
+trait RectSize: Sized {
+    fn parse_w_h(r: &mut NodeReader<'_>) -> Result<(Self, Self), LocatedError>;
+}
+
+impl RectSize for (ScalarKind, u32) {
+    fn parse_w_h(r: &mut NodeReader<'_>) -> Result<(Self, Self), LocatedError> {
+        Ok((
+            parse_dimension(r.prop_entry("w")?)?,
+            parse_dimension(r.prop_entry("h")?)?,
         ))
+    }
+}
+
+impl RectSize for Option<(ScalarKind, u32)> {
+    fn parse_w_h(r: &mut NodeReader<'_>) -> Result<(Self, Self), LocatedError> {
+        Ok((
+            r.opt_prop_entry("w").map(parse_dimension).transpose()?,
+            r.opt_prop_entry("h").map(parse_dimension).transpose()?,
+        ))
+    }
+}
+
+fn parse_rect<S: RectSize>(node: &KdlNode) -> Result<Rect<S>, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let anchor = r.opt_prop("anchor")?;
+    let x = parse_dimension(r.prop_entry("x")?)?;
+    let y = parse_dimension(r.prop_entry("y")?)?;
+    let (width, height) = S::parse_w_h(&mut r)?;
+
+    r.finish()?;
+    Ok(Rect {
+        anchor,
+        x,
+        y,
+        w: width,
+        h: height,
+    })
+}
+
+fn parse_mirror(node: &KdlNode) -> Result<Mirror, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let name = r.arg("name")?;
+    let depth = r.opt_prop("depth")?.unwrap_or(0);
+    let mut src = None;
+    let mut dst = None;
+
+    for child in r.children() {
+        match child.name().value() {
+            "src" => set_once(&mut src, child, parse_rect(child)?)?,
+            "dst" => set_once(&mut dst, child, parse_rect(child)?)?,
+            _ => return Err(unknown_node(child)),
+        }
+    }
+
+    r.finish()?;
+    Ok(Mirror {
+        name,
+        depth,
+        src: src.ok_or_else(|| missing_child(node, "src"))?,
+        dst: dst.ok_or_else(|| missing_child(node, "dst"))?,
+    })
+}
+
+fn parse_image(node: &KdlNode) -> Result<Image, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let name = r.arg("name")?;
+    let depth = r.opt_prop("depth")?;
+    let mut path = None;
+    let mut dst = None;
+
+    for child in r.children() {
+        match child.name().value() {
+            "path" => set_once(&mut path, child, parse_scalar_node(child, "path")?)?,
+            "dst" => set_once(&mut dst, child, parse_rect(child)?)?,
+            _ => return Err(unknown_node(child)),
+        }
+    }
+
+    r.finish()?;
+    Ok(Image {
+        name,
+        depth: depth.unwrap_or(0),
+        path: path.ok_or_else(|| missing_child(node, "path"))?,
+        dst: dst.ok_or_else(|| missing_child(node, "dst"))?,
+    })
+}
+
+fn parse_window_match(node: &KdlNode) -> Result<WindowMatch, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let title = r.prop("title")?;
+    let app_id = r.prop("app-id")?;
+
+    r.finish()?;
+    Ok(WindowMatch { title, app_id })
+}
+
+fn parse_window_rule(node: &KdlNode) -> Result<WindowRule, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let name = r.arg("name")?;
+    let depth = r.opt_prop("depth")?.unwrap_or(0);
+    let mut r#match = None;
+    let mut anchor = None;
+    let mut opacity = None;
+
+    for child in r.children() {
+        match child.name().value() {
+            "match" => set_once(&mut r#match, child, parse_window_match(child)?)?,
+            "place" => set_once(&mut anchor, child, parse_position(child)?)?,
+            "opacity" => {
+                let value: f32 = parse_scalar_node(child, "opacity")?;
+
+                if !OPACITY_RANGE.contains(&value) {
+                    return Err(LocatedError::new(
+                        format!("{value:?} was not within range {OPACITY_RANGE:?}"),
+                        node.name().span(),
+                    ));
+                }
+
+                set_once(&mut opacity, child, value)?;
+            }
+            _ => return Err(unknown_node(child)),
+        }
+    }
+
+    r.finish()?;
+    Ok(WindowRule {
+        name,
+        depth,
+        r#match: r#match.ok_or_else(|| missing_child(node, "match"))?,
+        place: anchor.ok_or_else(|| missing_child(node, "place"))?,
+        opacity: opacity.unwrap_or(1.0),
+    })
+}
+
+fn parse_remap(node: &KdlNode) -> Result<Remap, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let original = r.arg("original")?;
+    let remapped = r.arg("remapped")?;
+    r.finish()?;
+    Ok(Remap { original, remapped })
+}
+
+fn parse_dimension<T: FromKdlValue>(entry: &KdlEntry) -> Result<(ScalarKind, T), LocatedError> {
+    let value = decode_value::<T>(entry)?;
+    let kind = match entry.ty() {
+        Some(ty) => ty
+            .value()
+            .parse()
+            .map_err(|msg| LocatedError::new(msg, ty.span()))?,
+        None => ScalarKind::Px,
+    };
+    Ok((kind, value))
+}
+
+fn parse_resolution(node: &KdlNode) -> Result<Resolution, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let mut res = Resolution::default();
+
+    if let Some(entry) = r.opt_prop_entry("w") {
+        res.w = parse_dimension(entry)?;
+    }
+
+    if let Some(entry) = r.opt_prop_entry("h") {
+        res.h = parse_dimension(entry)?;
+    }
+
+    r.finish()?;
+    Ok(res)
+}
+
+fn parse_layer_ref(
+    r: &mut NodeReader<'_>,
+    node: &KdlNode,
+    layer_ids: &HashMap<Arc<String>, LayerId>,
+) -> Result<LayerId, LocatedError> {
+    let name: Arc<String> = r.arg("layer")?;
+    layer_ids
+        .get(&name)
+        .copied()
+        .ok_or_else(|| undefined_layer(node, &name))
+}
+
+fn parse_enable_layer(
+    node: &KdlNode,
+    layer_ids: &HashMap<Arc<String>, LayerId>,
+) -> Result<ActionStatement, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let layer = parse_layer_ref(&mut r, node, layer_ids)?;
+    let duration = r.opt_prop("duration")?;
+    r.finish()?;
+    Ok(ActionStatement::EnableLayer { layer, duration })
+}
+
+fn parse_disable_layer(
+    node: &KdlNode,
+    layer_ids: &HashMap<Arc<String>, LayerId>,
+) -> Result<ActionStatement, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let layer = parse_layer_ref(&mut r, node, layer_ids)?;
+    r.finish()?;
+    Ok(ActionStatement::DisableLayer { layer })
+}
+
+fn parse_toggle_layer(
+    node: &KdlNode,
+    layer_ids: &HashMap<Arc<String>, LayerId>,
+) -> Result<ActionStatement, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let layer = parse_layer_ref(&mut r, node, layer_ids)?;
+    r.finish()?;
+    Ok(ActionStatement::ToggleLayer { layer })
+}
+
+fn parse_action(
+    node: &KdlNode,
+    layer_ids: &HashMap<Arc<String>, LayerId>,
+) -> Result<Action, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let source = r.arg("source")?;
+    let r#while = r.opt_prop("while")?;
+    let unless_held = r.opt_prop("unless-held")?;
+    let when_held = r.opt_prop("when-held")?;
+    let passthrough = r.opt_prop("passthrough")?;
+    let mut statements = Vec::new();
+
+    for child in r.children() {
+        match child.name().value() {
+            "enable-layer" => statements.push(parse_enable_layer(child, layer_ids)?),
+            "disable-layer" => statements.push(parse_disable_layer(child, layer_ids)?),
+            "toggle-layer" => statements.push(parse_toggle_layer(child, layer_ids)?),
+            _ => return Err(unknown_node(child)),
+        }
+    }
+
+    r.finish()?;
+    Ok(Action {
+        source,
+        r#while,
+        unless_held,
+        when_held,
+        passthrough,
+        statements,
+    })
+}
+
+fn parse_layer_props(
+    children: &[KdlNode],
+    component_ids: &HashMap<Arc<String>, ComponentId>,
+    upper_input: &Input,
+    upper_theme: &Theme,
+) -> Result<LayerProps, LocatedError> {
+    let mut uses = Vec::new();
+    let mut input = None;
+    let mut theme = None;
+    let mut resolution = None;
+    let mut clear_remaps = None;
+
+    for child in children {
+        match child.name().value() {
+            "use" => {
+                let name: String = parse_scalar_node(child, "use")?;
+
+                let Some(id) = component_ids.get(&name) else {
+                    return Err(undefined_uses(child, &name));
+                };
+
+                uses.push(*id);
+            }
+            "input" => set_once(&mut input, child, parse_partial_input(child, upper_input)?)?,
+            "theme" => set_once(&mut theme, child, parse_partial_theme(child, upper_theme)?)?,
+            "resolution" => set_once(&mut resolution, child, parse_resolution(child)?)?,
+            "clear-remaps" => set_once(&mut clear_remaps, child, parse_flag_node(child)?)?,
+            _ => return Err(unknown_node(child)),
+        }
+    }
+
+    Ok(LayerProps {
+        uses,
+        input,
+        theme,
+        resolution,
+        clear_remaps: clear_remaps.unwrap_or(false),
+    })
+}
+
+fn parse_layer(
+    node: &KdlNode,
+    component_ids: &HashMap<Arc<String>, ComponentId>,
+    upper_input: &Input,
+    upper_theme: &Theme,
+) -> Result<Layer, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let name = r.arg("name")?;
+    let group = r.opt_prop("group")?;
+    let props = parse_layer_props(r.children(), component_ids, upper_input, upper_theme)?;
+
+    r.finish()?;
+    Ok(Layer { name, group, props })
+}
+
+fn parse_while(
+    node: &KdlNode,
+    component_ids: &HashMap<Arc<String>, ComponentId>,
+    upper_input: &Input,
+    upper_theme: &Theme,
+) -> Result<(State, LayerProps), LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let state = r.arg("state")?;
+    let props = parse_layer_props(r.children(), component_ids, upper_input, upper_theme)?;
+
+    r.finish()?;
+    Ok((state, props))
+}
+
+fn insert_unique<K: Eq + std::hash::Hash + std::fmt::Display, V>(
+    map: &mut HashMap<K, V>,
+    key: K,
+    value: V,
+    kind: &str,
+    node: &KdlNode,
+) -> Result<(), LocatedError> {
+    if map.contains_key(&key) {
+        return Err(LocatedError::new(
+            format!("duplicate {kind} `{key}`"),
+            node.name().span(),
+        ));
+    }
+    map.insert(key, value);
+    Ok(())
+}
+
+#[derive(Default)]
+struct TopLevelNodes<'a> {
+    input: Option<Input>,
+    theme: Option<Theme>,
+    resolution: Option<Resolution>,
+    xwayland_satellite: Option<PathBuf>,
+    debug: Option<bool>,
+    tearing: Option<bool>,
+    remaps: Vec<Remap>,
+    components: Vec<Component>,
+    component_ids: HashMap<Arc<String>, ComponentId>,
+    layer_nodes: Vec<&'a KdlNode>,
+    while_nodes: Vec<&'a KdlNode>,
+    use_nodes: Vec<&'a KdlNode>,
+    action_nodes: Vec<&'a KdlNode>,
+}
+
+fn collect_top_level_nodes(doc: &KdlDocument) -> Result<TopLevelNodes<'_>, LocatedError> {
+    let mut top = TopLevelNodes::default();
+    let mut push_component = |name: Arc<String>, component: Component, node: &KdlNode| {
+        insert_unique(
+            &mut top.component_ids,
+            name,
+            ComponentId(top.components.len()),
+            "component",
+            node,
+        )?;
+        top.components.push(component);
+        Ok::<_, LocatedError>(())
+    };
+
+    for node in doc.nodes() {
+        match node.name().value() {
+            "input" => set_once(
+                &mut top.input,
+                node,
+                parse_partial_input(node, &Input::default())?,
+            )?,
+            "theme" => set_once(&mut top.theme, node, parse_theme(node)?)?,
+            "resolution" => set_once(&mut top.resolution, node, parse_resolution(node)?)?,
+            "xwayland-satellite" => {
+                set_once(
+                    &mut top.xwayland_satellite,
+                    node,
+                    parse_scalar_node::<PathBuf>(node, "path")?,
+                )?;
+            }
+            "debug" => set_once(&mut top.debug, node, parse_flag_node(node)?)?,
+            "tearing" => set_once(&mut top.tearing, node, parse_flag_node(node)?)?,
+            "remap" => top.remaps.push(parse_remap(node)?),
+            "image" => {
+                let image = parse_image(node)?;
+                push_component(image.name.clone(), Component::Image(image), node)?;
+            }
+            "mirror" => {
+                let mirror = parse_mirror(node)?;
+                push_component(mirror.name.clone(), Component::Mirror(mirror), node)?;
+            }
+            "window-rule" => {
+                let rule = parse_window_rule(node)?;
+                push_component(rule.name.clone(), Component::WindowRule(rule), node)?;
+            }
+            "layer" => top.layer_nodes.push(node),
+            "while" => top.while_nodes.push(node),
+            "use" => top.use_nodes.push(node),
+            "action" => top.action_nodes.push(node),
+            _ => return Err(unknown_node(node)),
+        }
+    }
+
+    Ok(top)
+}
+
+pub fn parse_config_doc(doc: &KdlDocument) -> Result<ConfigDoc, LocatedError> {
+    let top = collect_top_level_nodes(doc)?;
+
+    let default_input = Input::default();
+    let default_theme = Theme::default();
+    let upper_input = top.input.as_ref().unwrap_or(&default_input);
+    let upper_theme = top.theme.as_ref().unwrap_or(&default_theme);
+
+    let mut layers = Vec::with_capacity(top.layer_nodes.len());
+    let mut layer_ids = HashMap::<Arc<String>, LayerId>::new();
+    for node in top.layer_nodes {
+        let layer = parse_layer(node, &top.component_ids, upper_input, upper_theme)?;
+        insert_unique(
+            &mut layer_ids,
+            layer.name.clone(),
+            LayerId(layers.len()),
+            "layer",
+            node,
+        )?;
+        layers.push(layer);
+    }
+
+    let while_layers = top
+        .while_nodes
+        .into_iter()
+        .map(|node| parse_while(node, &top.component_ids, upper_input, upper_theme))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut uses = Vec::with_capacity(top.use_nodes.len());
+    for node in top.use_nodes {
+        let name: String = parse_scalar_node(node, "use")?;
+        let Some(id) = top.component_ids.get(&name) else {
+            return Err(undefined_uses(node, &name));
+        };
+        uses.push(*id);
+    }
+
+    let actions = top
+        .action_nodes
+        .into_iter()
+        .map(|node| parse_action(node, &layer_ids))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(ConfigDoc {
+        base: LayerProps {
+            uses,
+            input: top.input,
+            theme: top.theme,
+            resolution: top.resolution,
+            clear_remaps: false,
+        },
+        xwayland_satellite: top.xwayland_satellite,
+        debug: top.debug.unwrap_or(false),
+        tearing: top.tearing.unwrap_or(false),
+        remaps: top.remaps,
+        layers,
+        while_layers,
+        actions,
+        components: top.components,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::assert_matches;
+
+    use super::*;
+    use crate::de::parse_config;
+    use crate::types::ConfigError;
+
+    #[test]
+    fn single_layer_with_resolution_types_and_flags() {
+        let src = r#"
+xwayland-satellite "/nix/store/qca7r00kckvdjyklfiabs4wi7k5gqa99-xwayland-satellite-0.8.3/bin/xwayland-satellite"
+
+debug
+
+tearing
+
+layer "thin" group="mode" {
+    resolution h=(h%)28 w=(w%)100
+}
+"#;
+
+        let doc: ConfigDoc = parse_config(src, "config.kdl".into()).unwrap();
+        assert_matches!(
+            doc.xwayland_satellite.as_ref(),
+            Some(path) if path == &PathBuf::from("/nix/store/qca7r00kckvdjyklfiabs4wi7k5gqa99-xwayland-satellite-0.8.3/bin/xwayland-satellite")
+        );
+        assert!(doc.debug);
+        assert!(doc.tearing);
+        assert_matches!(
+            doc.layers.as_slice(),
+            [Layer {
+                name,
+                group: Some(group),
+                props: LayerProps {
+                    resolution: Some(Resolution {
+                        w: (ScalarKind::WPercent, 100),
+                        h: (ScalarKind::HPercent, 28),
+                    }),
+                    ..
+                },
+            }] if **name == "thin" && **group == "mode"
+        );
+    }
+
+    #[test]
+    fn multiple_layers_uses_clear_remaps_and_nested_input() {
+        let src = r#"
+layer "base" {
+    input {
+        layout "us"
+        sensitivity 1
+    }
+}
+
+image "pie-hud" {
+    path "/tmp/a.png"
+    dst anchor="bottom-left" x=0 y=0 w=100 h=200
+}
+image "background" {
+    path "/tmp/a.png"
+    dst anchor="bottom-left" x=0 y=0 w=100 h=200
+}
+
+layer "one-use" {
+    use "pie-hud"
+    clear-remaps
+}
+
+layer "two-uses" group="mode" {
+    use "pie-hud"
+    use "background"
+    resolution w=(px)1920 h=1080
+    input {
+        sensitivity 0.08
+    }
+}
+"#;
+
+        let doc: ConfigDoc = parse_config(src, "config.kdl".into()).unwrap();
+        assert_matches!(
+            doc.layers.as_slice(),
+            [
+                Layer {
+                    name: n0,
+                    group: None,
+                    props: LayerProps {
+                        input: Some(Input { layout, .. }),
+                        clear_remaps: false,
+                        ..
+                    },
+                },
+                Layer {
+                    name: n1,
+                    group: None,
+                    props: LayerProps {
+                        uses: u1,
+                        clear_remaps: true,
+                        ..
+                    },
+                },
+                Layer {
+                    name: n2,
+                    group: Some(g2),
+                    props: LayerProps {
+                        uses: u2,
+                        input: Some(_),
+                        resolution: Some(Resolution {
+                            w: (ScalarKind::Px, 1920),
+                            h: (ScalarKind::Px, 1080),
+                        }),
+                        clear_remaps: false,
+                        ..
+                    },
+                },
+            ] if **n0 == "base"
+                && **layout == XkbLayout { layout: "us".to_string(), options: None }
+                && **n1 == "one-use"
+                && **n2 == "two-uses"
+                && **g2 == "mode"
+                && u1.as_slice() == [ComponentId(0)]
+                && u2.as_slice() == [ComponentId(0), ComponentId(1)]
+        );
+    }
+
+    #[test]
+    fn defaults_partial_input_false_flag_and_single_remap() {
+        let empty: ConfigDoc = parse_config("", "empty.kdl".into()).unwrap();
+        assert_matches!(
+            &empty,
+            ConfigDoc {
+                base: LayerProps {
+                    input: None,
+                    theme: None,
+                    resolution: None,
+                    uses,
+                    clear_remaps: false,
+                },
+                xwayland_satellite: None,
+                debug: false,
+                tearing: false,
+                remaps,
+                layers,
+                while_layers,
+                actions,
+                components
+            } if remaps.is_empty()
+                && layers.is_empty()
+                && while_layers.is_empty()
+                && actions.is_empty()
+                && uses.is_empty()
+                && components.is_empty()
+        );
+
+        let src = r#"
+debug #false
+input {
+    layout options="caps:none"
+    repeat-rate 60
+}
+remap "MB5" "F3"
+"#;
+
+        let doc: ConfigDoc = parse_config(src, "partial.kdl".into()).unwrap();
+        assert!(!doc.debug);
+        assert_matches!(
+            &doc.base.input,
+            Some(Input {
+                layout,
+                repeat_rate: 60,
+                repeat_delay: 300,
+                ..
+            }) if **layout == XkbLayout { layout: "default".into(), options: Some("caps:none".to_string()) }
+        );
+        assert_matches!(
+            doc.remaps.as_slice(),
+            [Remap { original, remapped }]
+                if *original == crate::binding::parse_binding("MB5").unwrap().inner
+                    && *remapped == crate::binding::parse_binding("F3").unwrap().inner
+        );
+    }
+
+    #[test]
+    fn theme_mirror_and_image() {
+        let src = r##"
+theme background="#11223344" cursor-theme="Adwaita" cursor-icon="crosshair" cursor-size=32
+
+mirror "eye" depth=2 {
+    src x=1 y=2 w=3 h=4
+    dst anchor="top-right" x=-10 y=5
+}
+
+image "overlay" {
+    path "/tmp/a.png"
+    dst anchor="bottom-left" x=0 y=0 w=100 h=200
+}
+"##;
+
+        let doc: ConfigDoc = parse_config(src, "media.kdl".into()).unwrap();
+
+        assert_matches!(
+            &doc.base.theme,
+            Some(Theme {
+                background: HexColor {
+                    r: 0x11,
+                    g: 0x22,
+                    b: 0x33,
+                    a: 0x44
+                },
+                cursor_theme: Some(ct),
+                cursor_icon: Some(ci),
+                cursor_size: Some(32),
+            }) if ct == "Adwaita" && ci == "crosshair"
+        );
+
+        assert_matches!(
+            doc.components.as_slice(),
+            [
+                Component::Mirror(Mirror {
+                    name: m_name,
+                    depth: 2,
+                    src: Rect { anchor: None, x: (ScalarKind::Px, 1), y: (ScalarKind::Px, 2), w: (ScalarKind::Px, 3), h: (ScalarKind::Px, 4) },
+                    dst: Rect {
+                        anchor: Some(AnchorPosition::TopRight),
+                        x: (ScalarKind::Px, -10),
+                        y: (ScalarKind::Px, 5),
+                        w: None,
+                        h: None,
+                    },
+                }),
+                Component::Image(Image {
+                    name: i_name,
+                    depth: 0,
+                    path,
+                    dst: Rect {
+                        anchor: Some(AnchorPosition::BottomLeft),
+                        x: (ScalarKind::Px, 0),
+                        y: (ScalarKind::Px, 0),
+                        w: Some((ScalarKind::Px, 100)),
+                        h: Some((ScalarKind::Px, 200)),
+                    },
+                }),
+            ] if **m_name == "eye" && **i_name == "overlay" && path == &PathBuf::from("/tmp/a.png")
+        );
+    }
+
+    #[test]
+    fn window_rule_and_placement() {
+        let anchors: Vec<_> = [
+            "top-left",
+            "top",
+            "top-right",
+            "left",
+            "right",
+            "bottom-left",
+            "bottom-right",
+        ]
+        .into_iter()
+        .map(str::parse::<AnchorPosition>)
+        .collect::<Result<_, _>>()
+        .unwrap();
+        assert_matches!(
+            anchors.as_slice(),
+            [
+                AnchorPosition::TopLeft,
+                AnchorPosition::Top,
+                AnchorPosition::TopRight,
+                AnchorPosition::Left,
+                AnchorPosition::Right,
+                AnchorPosition::BottomLeft,
+                AnchorPosition::BottomRight,
+            ]
+        );
+
+        let rule_doc: KdlDocument = r#"
+window-rule "ninb" depth=10 {
+    match title="^Ninjabrain" app-id="java$"
+    place anchor="bottom-right" x=-10 y=-20
+    opacity 0.9
+}
+"#
+        .parse()
+        .unwrap();
+        let rule = parse_window_rule(&rule_doc.nodes()[0]).unwrap();
+        assert_matches!(
+            &rule,
+            WindowRule {
+                name,
+                r#match: WindowMatch { title, app_id },
+                place: Position {
+                    anchor: Some(AnchorPosition::BottomRight),
+                    x: -10,
+                    y: -20,
+                },
+                opacity: 0.9,
+                depth: 10
+            } if **name == *"ninb"
+                && title.is_match("Ninjabrain Bot")
+                && app_id.is_match("foojava")
+        );
+    }
+
+    #[test]
+    fn action_with_layer_statements() {
+        let src = r#"
+action "a" { }
+action "b" while="in-game" unless-held="F3" { toggle-layer "thin" }
+action "c" when-held="F3" passthrough=#true {
+    enable-layer "ninb" duration=10
+    disable-layer "wide"
+    enable-layer "thin"
+}
+
+layer "thin" { }
+layer "ninb" { }
+layer "wide" { }
+"#;
+
+        let doc: ConfigDoc = parse_config(src, "actions.kdl".into()).unwrap();
+
+        assert_matches!(
+            doc.actions.as_slice(),
+            [
+                Action {
+                    source: s0,
+                    r#while: None,
+                    unless_held: None,
+                    when_held: None,
+                    passthrough: None,
+                    ..
+                },
+                Action {
+                    source: s1,
+                    r#while: Some(State::InGame),
+                    unless_held: Some(uh1),
+                    when_held: None,
+                    passthrough: None,
+                    ..
+                },
+                Action {
+                    source: s2,
+                    r#while: None,
+                    unless_held: None,
+                    when_held: Some(wh2),
+                    passthrough: Some(true),
+                    ..
+                },
+            ] if *s0 == crate::binding::parse_binding("a").unwrap()
+                && *s1 == crate::binding::parse_binding("b").unwrap()
+                && *uh1 == crate::binding::parse_binding("F3").unwrap().inner.key
+                && *s2 == crate::binding::parse_binding("c").unwrap()
+                && *wh2 == crate::binding::parse_binding("F3").unwrap().inner.key
+        );
+
+        assert_matches!(doc.actions[0].statements.as_slice(), []);
+        assert_matches!(
+            doc.actions[1].statements.as_slice(),
+            [ActionStatement::ToggleLayer { layer: LayerId(0) }]
+        );
+        assert_matches!(
+            doc.actions[2].statements.as_slice(),
+            [
+                ActionStatement::EnableLayer { layer: LayerId(1), duration: Some(d) },
+                ActionStatement::DisableLayer { layer: LayerId(2) },
+                ActionStatement::EnableLayer { layer: LayerId(0), duration: None },
+            ] if *d == Duration::from_secs(10)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_configs_with_located_error() {
+        let cases = [
+            "bogus",
+            r#"layer "thin" bogus=1"#,
+            r#"layer "thin" group="a" group="b""#,
+            r#"remap "a" "b" "c""#,
+            r#"remap "a" "b" { child }"#,
+            "debug\ndebug",
+            "layer {}",
+            r#"mirror "m" {}"#,
+            r#"layer "thin" { resolution h=(bad)10 }"#,
+            r#"action "a" while="hi" { }"#,
+            r#"remap "*-a" "b""#,
+            r#"remap "not_a_real_key_xyz" "b""#,
+            r#"action "a" when-held="Ctrl-F3" { }"#,
+            r#"action "a" unless-held="Shift-F3" { }"#,
+            "layer \"thin\" {}\naction \"a\" { toggle-layer \"thin\" duration=5 }",
+            "layer \"thin\" {}\naction \"a\" { disable-layer \"thin\" duration=5 }",
+            "layer \"thin\" {}\naction \"a\" { activate-layer \"thin\" }",
+            r#"while "hi" { }"#,
+            r"while { }",
+            "layer \"thin\" {}\nlayer \"thin\" {}",
+            "image \"dup\" {\n    path \"/tmp/a.png\"\n    dst x=0 y=0\n}\nmirror \"dup\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n}",
+        ];
+
+        for src in cases {
+            assert_matches!(
+                parse_config(src, "err.kdl".into()),
+                Err(ConfigError::LocError(_)),
+                "expected error for input:\n{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn layer_ids_track() {
+        let config = parse_config(
+            r#"
+layer "thin" { }
+layer "ninb" { }
+layer "wide" { }
+
+action "a" { toggle-layer "thin" }
+action "b" { enable-layer "ninb" }
+action "c" { disable-layer "wide"; toggle-layer "thin"; }
+"#,
+            "err.kdl".into(),
+        )
+        .unwrap();
+
+        let id = |name: &str| {
+            LayerId(
+                config
+                    .layers
+                    .iter()
+                    .enumerate()
+                    .find_map(|(id, x)| (*x.name == name).then_some(id))
+                    .unwrap(),
+            )
+        };
+
+        assert_matches!(
+            config.actions.as_slice(),
+            [a, b, c]
+                if a.statements == vec![ActionStatement::ToggleLayer { layer: id("thin") }]
+                    && b.statements == vec![ActionStatement::EnableLayer { layer: id("ninb"), duration: None }]
+                    && c.statements == vec![
+                        ActionStatement::DisableLayer { layer: id("wide") },
+                        ActionStatement::ToggleLayer { layer: id("thin") },
+                    ]
+        );
+    }
+
+    #[test]
+    fn while_layers() {
+        let doc = parse_config(
+            r#"
+image "hud" {
+    path "/tmp/hud.png"
+    dst x=0 y=0
+}
+
+while "in-game" {
+    use "hud"
+    resolution w=384 h=16384
+}
+
+while "in-menu" {
+    input { layout "us" }
+    clear-remaps
+}
+"#,
+            "while.kdl".into(),
+        )
+        .unwrap();
+
+        assert_matches!(
+            doc.while_layers.as_slice(),
+            [
+                (
+                    State::InGame,
+                    LayerProps {
+                        uses,
+                        resolution: Some(Resolution {
+                            w: (ScalarKind::Px, 384),
+                            h: (ScalarKind::Px, 16384),
+                        }),
+                        clear_remaps: false,
+                        ..
+                    },
+                ),
+                (
+                    State::InMenu,
+                    LayerProps {
+                        input: Some(Input { layout, .. }),
+                        clear_remaps: true,
+                        ..
+                    },
+                ),
+            ] if uses.as_slice() == [ComponentId(0)]
+                && **layout == XkbLayout { layout: "us".to_string(), options: None }
+        );
     }
 }
