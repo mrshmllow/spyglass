@@ -13,7 +13,22 @@ edit_uri = "edit/trunk/docs/"
 nav = [
   { "Welcome" = "index.md" },
   { "Installation" = "installation.md" },
-  { "KDL Configuration" = "kdl-configuration.md" },
+  { "KDL Configuration" = [
+    "configuration/kdl-intro.md",
+    "configuration/kdl-components.md",
+    "configuration/kdl-remaps.md",
+    "configuration/kdl-misc.md",
+    { "Actions and Triggers" = [
+      "configuration/kdl-actions.md",
+      "configuration/kdl-keybindings.md",
+      "configuration/kdl-events.md",
+    ] },
+    { "Scene Children" = [
+      "configuration/kdl-scene-properties.md",
+      "configuration/kdl-layers.md",
+      "configuration/kdl-state-layers.md",
+    ] },
+  ] },
 ]
 
 # extra_css = ["stylesheets/extra.css"]
@@ -40,11 +55,11 @@ features = [
   "navigation.indexes",
   "navigation.instant",
   "navigation.instant.prefetch",
-  # "navigation.instant.progress",
+  "navigation.instant.progress",
   "navigation.path",
   # "navigation.prune",
   "navigation.sections",
-  # "navigation.tabs",
+  "navigation.tabs",
   # "navigation.tabs.sticky",
   "navigation.top",
   "navigation.tracking",
@@ -110,6 +125,7 @@ pymdownx.magiclink = {}
 pymdownx.mark = {}
 pymdownx.smartsymbols = {}
 # pymdownx.snippets.base_path = "includes"
+pymdownx.snippets.auto_append = ["assets/abbreviations.md"]
 pymdownx.superfences.custom_fences = [
   { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
 ]
