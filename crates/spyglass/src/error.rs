@@ -1,13 +1,13 @@
 use std::path::PathBuf;
 
-use backend_kdl::types::{ConfigError, CursorConfig};
+use backend_kdl::types::ConfigError;
 use miette::Diagnostic;
 use thiserror::Error;
 use x11rb::reexports::x11rb_protocol;
 
 use crate::{
+    config::CursorConfig,
     image_thread::{ImageLoaderMsg, LoadImageResult},
-    xkb_state::Binding,
 };
 
 #[derive(Error, Diagnostic, Debug)]
@@ -114,14 +114,6 @@ pub enum SpyglassError {
     #[error("failed to parse {string:?}: {error:?}")]
     #[diagnostic()]
     BindingParseError { string: String, error: String },
-
-    #[error("unexpected wildcard in binding: {0:?}")]
-    #[diagnostic()]
-    UnexpectedWildCardError(Binding),
-
-    #[error("unexpected wildcard in key string: {0:?}")]
-    #[diagnostic()]
-    UnexpectedWildCardStringError(String),
 
     #[error("could not find load suitable cursor icon with config {0:?}")]
     #[diagnostic()]

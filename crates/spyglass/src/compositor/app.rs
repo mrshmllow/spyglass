@@ -1,18 +1,19 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     os::{fd::OwnedFd, unix::net::UnixStream},
+    path::PathBuf,
     sync::{Arc, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use backend_kdl::types::Disposition;
 use calloop::{
-    Interest, LoopHandle, Mode, PostAction,
+    Interest, LoopHandle, Mode, PostAction, RegistrationToken,
     generic::Generic,
     timer::{TimeoutAction, Timer},
 };
 use calloop_wayland_source::WaylandSource;
+use rgb::Rgb;
 use rustix::net::sockopt::socket_peercred;
 use smithay::{
     reexports::wayland_server::Display,
@@ -36,10 +37,10 @@ use crate::{
         pointer::RelativeMotionScaler,
         satellite::Satellite,
     },
-    config::ConfigEngine,
+    config::{ConfigEngine, Disposition, RepeatValues},
     error::SpyglassError,
     hermes_watcher::HermesWatcher,
-    image_thread::{ImageLoaderMsg, LoadImagesRequest},
+    image_thread::{ImageLoaderMsg, LoadImageResult, LoadImagesRequest},
     xkb_state::{Modifiers, PlainBinding},
 };
 
@@ -170,10 +171,17 @@ pub enum GuestRequest {
     },
 }
 
+pub const fn is_pointer_button(code: u32) -> bool {
+    code >= input_event_codes::BTN_MOUSE!() && code <= input_event_codes::BTN_TASK!()
+}
+
 pub struct App {
     pub(crate) host: Host,
     pub(crate) guest: Guest,
     pub(crate) config: ConfigEngine,
+    pub(crate) loop_handle: LoopHandle<'static, Self>,
+    pub(crate) wakeup_timer: Option<RegistrationToken>,
+    pub(crate) wakeup_deadline: Option<Instant>,
 
     pub(crate) hermes_watcher: Option<HermesWatcher>,
     pub(crate) minecraft_pid: Option<u32>,
@@ -187,6 +195,12 @@ pub struct App {
 
     /// remaps resolved by held keys
     pub(crate) remap_holds: HashMap<u32, RemapHold>,
+    pub(crate) active_actions: HashMap<u32, (u32, Disposition)>,
+    pub(crate) egui_swallowed: HashSet<u32>,
+
+    pub(crate) last_background: Rgb<u8>,
+    pub(crate) last_repeat_values: RepeatValues,
+    pub(crate) last_images: HashSet<PathBuf>,
 
     pub(crate) image_loader_sender: mpsc::Sender<ImageLoaderMsg>,
 
@@ -276,6 +290,96 @@ impl App {
         Ok(socket_name)
     }
 
+    pub(crate) fn startup(&mut self) -> Result<(), SpyglassError> {
+        self.config.on_startup(Instant::now());
+        self.schedule_wakeup(self.config.next_wakeup())?;
+        self.apply_config_changes()
+    }
+
+    fn schedule_wakeup(&mut self, deadline: Option<Instant>) -> Result<(), SpyglassError> {
+        if self.wakeup_deadline == deadline {
+            return Ok(());
+        }
+
+        if let Some(token) = self.wakeup_timer.take() {
+            self.loop_handle.remove(token);
+        }
+
+        self.wakeup_deadline = deadline;
+
+        if let Some(deadline) = deadline {
+            let delay = deadline.saturating_duration_since(Instant::now());
+            let token = self.loop_handle.insert_source(
+                Timer::from_duration(delay),
+                move |_, (), app: &mut Self| {
+                    app.wakeup_timer = None;
+                    app.wakeup_deadline = None;
+                    if let Err(err) = app.handle_timer_tick(Instant::now().max(deadline)) {
+                        error!(?err, "failed to handle layer timer tick");
+                    }
+                    TimeoutAction::Drop
+                },
+            )?;
+            self.wakeup_timer = Some(token);
+        }
+
+        Ok(())
+    }
+
+    fn finish_config_event(&mut self) -> Result<(), SpyglassError> {
+        self.apply_config_changes()?;
+        let redraw_result = self.redraw();
+        let _ = self.guest.display.flush_clients();
+        let _ = self.host.connection.flush();
+        redraw_result
+    }
+
+    fn handle_timer_tick(&mut self, now: Instant) -> Result<(), SpyglassError> {
+        self.config.expire_timers(now);
+        self.schedule_wakeup(self.config.next_wakeup())?;
+        self.finish_config_event()
+    }
+
+    pub(crate) fn handle_hermes_state(
+        &mut self,
+        state: &hermes::State,
+    ) -> Result<(), SpyglassError> {
+        let mut mapped = backend_kdl::schema::State::empty();
+
+        if state.world.is_some() && !state.screen.is_pause {
+            if state.screen.class.is_some() {
+                mapped |= backend_kdl::schema::State::IN_GUI
+            } else {
+                mapped |= backend_kdl::schema::State::IN_GAME
+            }
+        }
+
+        if state.world.is_some() && state.screen.is_pause {
+            mapped |= backend_kdl::schema::State::PAUSED
+        }
+
+        if state.world.is_none() {
+            mapped |= backend_kdl::schema::State::NO_WORLD
+        }
+
+        self.config.set_game_state(mapped, Instant::now());
+        self.schedule_wakeup(self.config.next_wakeup())?;
+        self.finish_config_event()
+    }
+
+    pub(crate) fn handle_image_load_event(&mut self, msg: &LoadImageResult) {
+        if let Err(err) = self.host.presenter.handle_image_load_event(msg) {
+            error!(?err, ?msg, "error loading image from event");
+        }
+
+        self.host.dirty = true;
+        if let Err(err) = self.redraw() {
+            error!(?err, "failed to redraw after image load event");
+        }
+        let _ = self.guest.display.flush_clients();
+        let _ = self.host.connection.flush();
+    }
+
     /// Presents a new host frame if it is needed
     pub(crate) fn redraw(&mut self) -> Result<(), SpyglassError> {
         if self.guest.take_dirty() {
@@ -292,27 +396,19 @@ impl App {
             .guest
             .surface_textures(&mut self.host.presenter.renderer, self.config.get_windows())?;
 
-        self.host.present(
-            self.config.get_mirrors(),
-            self.config.get_images(),
-            guest_texture,
-            &egui_data,
-        );
+        self.host
+            .present(self.config.objects(), &guest_texture, &egui_data);
 
         Ok(())
     }
 
     fn sync_windows(&mut self) {
-        for (id, state) in self.config.get_windows() {
-            if let Some(window) = self.guest.windows.iter_mut().find(|x| x.id == *id) {
-                window.set_anchor(Some(state.anchor));
-            }
-        }
+        self.guest.apply_window_states(self.config.get_windows());
     }
 
     /// Re-apply the configured resolution override to the guest if it changed.
     fn sync_resolution(&mut self) {
-        let resolution_override = self.config.get_resolution();
+        let resolution_override = self.config.get_resolution_override();
         if resolution_override == self.resolution_override {
             return;
         }
@@ -354,16 +450,6 @@ impl App {
         Ok(())
     }
 
-    /// Re-apply the configured cursor shape
-    fn sync_background(&mut self) {
-        self.host.set_bg(self.config.get_background());
-    }
-
-    /// Re-apply the configured repeat
-    fn sync_repeat_values(&self) {
-        self.guest.set_repeat(&self.config.get_repeat_values());
-    }
-
     fn apply_config_changes(&mut self) -> Result<(), SpyglassError> {
         if !self.config.take_dirty() {
             return Ok(());
@@ -371,37 +457,55 @@ impl App {
 
         self.sync_resolution();
         self.sync_windows();
-        self.sync_background();
-        self.sync_repeat_values();
+
+        let bg = self.config.get_background();
+        if bg != self.last_background {
+            self.last_background = bg;
+            self.host.set_bg(bg);
+        }
+
+        let repeat = self.config.get_repeat_values();
+        if repeat != self.last_repeat_values {
+            self.last_repeat_values = repeat;
+            self.guest.set_repeat(&repeat);
+        }
+
         self.sync_cursor_shape()?;
 
-        self.image_loader_sender
-            .send(ImageLoaderMsg::Cmd(LoadImagesRequest::SetImages(
-                self.config
-                    .get_images()
-                    .iter()
-                    .map(|x| x.path.clone())
-                    .collect(),
-            )))?;
+        let images = self.config.image_paths();
+        if images != self.last_images {
+            self.last_images.clone_from(&images);
+            self.image_loader_sender
+                .send(ImageLoaderMsg::Cmd(LoadImagesRequest::SetImages(images)))?;
+        }
 
-        self.host.dirty = true;
+        if self.config.take_visual_dirty() || self.config.debug_enabled() {
+            self.host.dirty = true;
+        }
 
         Ok(())
     }
 
-    /// Send a remapped key to the guest.
-    ///
-    /// We store the held key so we can release the hold correctly once the user stops holding the
-    /// source `evdev_key`.
-    fn send_remapped_key(
-        &mut self,
-        source: &PlainBinding,
-        remap: &PlainBinding,
-        state: KeyState,
-        time: u32,
-    ) {
-        let held_modifiers = self.config.xkb_state.lock().unwrap().held_modifiers();
+    fn press_remapped_input(&mut self, source: &PlainBinding, remap: &PlainBinding, time: u32) {
+        trace!(?source, ?remap, "applying remap");
 
+        if is_pointer_button(remap.evdev_key) {
+            self.guest.handle(HostEvent::PointerButton {
+                button: remap.evdev_key,
+                time,
+                state: ButtonState::Pressed,
+            });
+            self.remap_holds.insert(
+                source.evdev_key,
+                RemapHold {
+                    dst: remap.evdev_key,
+                    synthesized: Vec::new(),
+                },
+            );
+            return;
+        }
+
+        let held_modifiers = self.config.xkb_state.lock().unwrap().held_modifiers();
         // modifiers the host holds are left alone, so we use a bitmask operation to clear the held
         // keys
         let synth_modifiers =
@@ -410,257 +514,326 @@ impl App {
         debug!(
             source = ?source,
             lookup = ?remap,
-            ?state,
             ?held_modifiers,
             ?synth_modifiers,
-            "dispatching remapped key"
+            "dispatching remapped key press"
         );
 
-        let guest = &mut self.guest;
-        let mut key = |key: u32, state: KeyState| {
-            debug!(key, ?state, "remap -> guest key");
-            guest.handle(HostEvent::KeyboardKey { key, state, time });
-        };
-
-        match state {
-            KeyState::Pressed => {
-                let mut synthesized = Vec::new();
-                for (mods, keycode) in MODIFIER_KEYS {
-                    if synth_modifiers.contains(mods) {
-                        key(keycode, KeyState::Pressed);
-                        synthesized.push(keycode);
-                    }
-                }
-
-                key(remap.evdev_key, state);
-
-                self.remap_holds.insert(
-                    source.evdev_key,
-                    RemapHold {
-                        dst: remap.evdev_key,
-                        synthesized,
-                    },
-                );
+        let mut synthesized = Vec::new();
+        for (mods, keycode) in MODIFIER_KEYS {
+            if synth_modifiers.contains(mods) {
+                debug!(key = keycode, "remap -> guest key pressed");
+                self.guest.handle(HostEvent::KeyboardKey {
+                    key: keycode,
+                    state: KeyState::Pressed,
+                    time,
+                });
+                synthesized.push(keycode);
             }
-            KeyState::Released => {
-                // reuse the press-time destination when one was recorded, falling back to
-                // the current lookup for releases without a matching press
-                let (dst, synthesized) = self
-                    .remap_holds
-                    .remove(&source.evdev_key)
-                    .map_or((remap.evdev_key, Vec::new()), |hold| {
-                        (hold.dst, hold.synthesized)
-                    });
-
-                key(dst, state);
-
-                for keycode in synthesized {
-                    // another held remap may still be using the same modifier key
-                    if !self
-                        .remap_holds
-                        .values()
-                        .any(|hold| hold.synthesized.contains(&keycode))
-                    {
-                        key(keycode, KeyState::Released);
-                    }
-                }
-            }
-            _ => key(remap.evdev_key, state),
         }
+
+        self.guest.handle(HostEvent::KeyboardKey {
+            key: remap.evdev_key,
+            state: KeyState::Pressed,
+            time,
+        });
+
+        self.remap_holds.insert(
+            source.evdev_key,
+            RemapHold {
+                dst: remap.evdev_key,
+                synthesized,
+            },
+        );
     }
 
-    #[expect(clippy::too_many_lines)]
-    pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
-        for ev in self.host.drain_events() {
-            // egui heats pointer
-            if self.host.presenter.egui_context.wants_pointer_input() && ev.is_pointer() {
-                continue;
-            }
+    fn release_remap_hold(&mut self, code: u32, time: u32) -> bool {
+        let Some(hold) = self.remap_holds.remove(&code) else {
+            return false;
+        };
 
-            if let HostEvent::PointerRelativeMotion {
-                delta,
-                delta_unaccel,
+        if is_pointer_button(hold.dst) {
+            self.guest.handle(HostEvent::PointerButton {
+                button: hold.dst,
                 time,
-            } = ev
+                state: ButtonState::Released,
+            });
+            return true;
+        }
+
+        self.guest.handle(HostEvent::KeyboardKey {
+            key: hold.dst,
+            state: KeyState::Released,
+            time,
+        });
+
+        for keycode in hold.synthesized {
+            // another held remap may still be using the same modifier key
+            if !self
+                .remap_holds
+                .values()
+                .any(|active| active.synthesized.contains(&keycode))
             {
-                let sens = self.config.get_sensitivity();
-                if let Some((delta, delta_unaccel)) =
-                    self.motion_scaler.scale(delta, delta_unaccel, sens)
-                {
-                    self.guest.handle(HostEvent::PointerRelativeMotion {
-                        delta,
-                        delta_unaccel,
-                        time,
-                    });
-                }
-                continue;
+                self.guest.handle(HostEvent::KeyboardKey {
+                    key: keycode,
+                    state: KeyState::Released,
+                    time,
+                });
             }
-            if let HostEvent::Configure { size, ref states } = ev {
-                self.host_size = Some(size);
+        }
 
-                // a scale in the reconfigure change can affect the cursor size selection
-                self.sync_cursor_shape()?;
+        true
+    }
 
-                let resolution_override = self.config.get_resolution();
-                self.resolution_override = resolution_override;
+    fn handle_action_and_held(
+        &mut self,
+        code: u32,
+        pressed: bool,
+        now: Instant,
+    ) -> Result<bool, SpyglassError> {
+        let consumed = if pressed {
+            let binding = {
+                let xkb = self.config.xkb_state.lock().unwrap();
+                xkb.event_binding(code)
+            };
 
-                if let Some(size) = resolution_override {
+            if let Some(binding) = binding
+                && let Some(action_id) = self.config.lookup_action(&binding)
+            {
+                let dispposition = self.config.on_action_pressed(action_id, now);
+                self.schedule_wakeup(self.config.next_wakeup())?;
+
+                self.active_actions.insert(code, (action_id, dispposition));
+                dispposition == Disposition::Consume
+            } else {
+                false
+            }
+        } else {
+            self.active_actions
+                .remove(&code)
+                .is_some_and(|(_, disp)| disp == Disposition::Consume)
+        };
+
+        self.config.set_key_held(code, pressed);
+
+        Ok(consumed)
+    }
+
+    fn handle_pointer_button(
+        &mut self,
+        time: u32,
+        button: u32,
+        state: ButtonState,
+        now: Instant,
+    ) -> Result<(), SpyglassError> {
+        let pressed = match state {
+            ButtonState::Pressed => true,
+            ButtonState::Released => false,
+            _ => return Ok(()),
+        };
+
+        if pressed
+            && !self.host.is_pointer_locked()
+            && self.host.presenter.egui_context.wants_pointer_input()
+        {
+            self.egui_swallowed.insert(button);
+            return Ok(());
+        }
+        if !pressed && self.egui_swallowed.remove(&button) {
+            return Ok(());
+        }
+
+        if self.handle_action_and_held(button, pressed, now)? {
+            self.apply_config_changes()?;
+            return Ok(());
+        }
+        self.apply_config_changes()?;
+
+        if !pressed && self.release_remap_hold(button, time) {
+            return Ok(());
+        }
+
+        if pressed {
+            let binding = {
+                let xkb = self.config.xkb_state.lock().unwrap();
+                xkb.event_binding(button)
+            };
+            if let Some(binding) = binding
+                && let Some(remap) = self.config.lookup_remap(&binding).cloned()
+            {
+                self.press_remapped_input(&binding, &remap, time);
+                return Ok(());
+            }
+        }
+
+        self.guest.handle(HostEvent::PointerButton {
+            time,
+            button,
+            state,
+        });
+        Ok(())
+    }
+
+    fn handle_keyboard_key(
+        &mut self,
+        key: u32,
+        state: KeyState,
+        time: u32,
+        now: Instant,
+    ) -> Result<(), SpyglassError> {
+        let pressed = match state {
+            KeyState::Pressed => true,
+            KeyState::Released => false,
+            _ => return Ok(()),
+        };
+
+        if pressed
+            && !self.host.is_pointer_locked()
+            && self.host.presenter.egui_context.wants_keyboard_input()
+        {
+            self.egui_swallowed.insert(key);
+            return Ok(());
+        }
+        if !pressed && self.egui_swallowed.remove(&key) {
+            return Ok(());
+        }
+
+        if self.handle_action_and_held(key, pressed, now)? {
+            self.apply_config_changes()?;
+            return Ok(());
+        }
+        self.apply_config_changes()?;
+
+        self.guest.mirror_x11_key(key, state);
+
+        if !pressed && self.release_remap_hold(key, time) {
+            return Ok(());
+        }
+
+        if pressed && self.guest.focused_is_minecraft() {
+            let binding = {
+                let xkb = self.config.xkb_state.lock().unwrap();
+                xkb.event_binding(key)
+            };
+            if let Some(binding) = binding
+                && let Some(remap) = self.config.lookup_remap(&binding).cloned()
+            {
+                self.press_remapped_input(&binding, &remap, time);
+                return Ok(());
+            }
+        }
+
+        // a real key press supersedes any synthesized key with the same keycode: the
+        // host's own release event then owns clearing it
+        if pressed {
+            debug!(key, "plain-forwarding key press");
+            for hold in self.remap_holds.values_mut() {
+                let before = hold.synthesized.len();
+                hold.synthesized.retain(|&synthetic| synthetic != key);
+                if hold.synthesized.len() != before {
+                    debug!(key, "real key press supersedes synthesized modifier");
+                }
+            }
+        }
+
+        self.guest
+            .handle(HostEvent::KeyboardKey { key, state, time });
+        Ok(())
+    }
+
+    fn handle_keyboard_leave(&mut self) {
+        let released_buttons: Vec<u32> = self
+            .remap_holds
+            .extract_if(|&src, _| !is_pointer_button(src))
+            .filter_map(|(_, hold)| is_pointer_button(hold.dst).then_some(hold.dst))
+            .collect();
+
+        for button in released_buttons {
+            self.guest.handle(HostEvent::PointerButton {
+                time: 0,
+                button,
+                state: ButtonState::Released,
+            });
+        }
+
+        self.active_actions
+            .retain(|&code, _| is_pointer_button(code));
+        self.egui_swallowed.retain(|&code| is_pointer_button(code));
+        self.config.clear_keyboard_held();
+        self.guest.handle(HostEvent::KeyboardLeave);
+    }
+
+    pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
+        let now = Instant::now();
+
+        for ev in self.host.drain_events() {
+            match ev {
+                HostEvent::Configure { size, ref states } => {
+                    self.host_size = Some(size);
+                    self.config.set_canvas_size(size);
+
+                    // a scale in the reconfigure change can affect the cursor size selection
+                    self.sync_cursor_shape()?;
+
+                    let resolution_override = self.config.get_resolution_override();
+                    self.resolution_override = resolution_override;
+
                     self.guest.handle(HostEvent::Configure {
-                        size,
+                        size: resolution_override.unwrap_or(size),
                         states: states.clone(),
                     });
-                    continue;
                 }
-            }
-            if let HostEvent::PointerButton {
-                time,
-                button,
-                state,
-            } = ev
-            {
-                let binding = {
-                    let xkb = self.config.xkb_state.lock().unwrap();
-                    xkb.event_binding(button)
-                };
-
-                let key_state = match state {
-                    ButtonState::Released => KeyState::Released,
-                    ButtonState::Pressed => KeyState::Pressed,
-                    _ => continue,
-                };
-
-                if let Some(ref binding) = binding
-                    && let Some(action_id) = self.config.lookup_action(binding)
-                {
-                    let should_consume = matches!(
-                        self.config.action_callback(*action_id, key_state)?,
-                        Disposition::Consume
-                    );
-
-                    self.apply_config_changes()?;
-
-                    if should_consume {
-                        continue;
-                    }
-                }
-
-                if let Some(binding) = binding
-                    && let Some(remap) = self.config.lookup_remap(&binding)
-                {
-                    trace!(?binding, ?remap, "applying remap");
-
-                    if (input_event_codes::BTN_MOUSE!()..=input_event_codes::BTN_TASK!())
-                        .contains(&remap.evdev_key)
-                    {
-                        self.guest.handle(HostEvent::PointerButton {
-                            button: remap.evdev_key,
-                            time,
-                            state,
-                        });
-
-                        continue;
-                    }
-
-                    self.send_remapped_key(&binding, &remap.clone(), key_state, time);
-                    continue;
-                }
-            }
-
-            if let HostEvent::KeyboardKey {
-                key, state, time, ..
-            } = ev
-            {
-                let binding = {
-                    let xkb = self.config.xkb_state.lock().unwrap();
-
-                    xkb.event_binding(key)
-                };
-
-                if let Some(ref binding) = binding
-                    && let Some(action_id) = self.config.lookup_action(binding)
-                {
-                    let should_consume = matches!(
-                        self.config.action_callback(*action_id, state)?,
-                        Disposition::Consume
-                    );
-
-                    self.apply_config_changes()?;
-
-                    if should_consume {
-                        continue;
-                    }
-                }
-
-                self.guest.mirror_x11_key(key, state);
-
-                if let Some(binding) = binding
-                    && self.guest.focused_is_minecraft()
-                    && let Some(remap) = self.config.lookup_remap(&binding)
-                {
-                    trace!(?binding, ?remap, "applying remap");
-
-                    if (input_event_codes::BTN_MOUSE!()..=input_event_codes::BTN_TASK!())
-                        .contains(&remap.evdev_key)
-                    {
-                        self.guest.handle(HostEvent::PointerButton {
-                            button: remap.evdev_key,
-                            state: match state {
-                                KeyState::Released => ButtonState::Released,
-                                KeyState::Pressed => ButtonState::Pressed,
-                                _ => {
-                                    continue;
-                                }
-                            },
-                            time,
-                        });
-
-                        continue;
-                    }
-
-                    self.send_remapped_key(&binding, &remap.clone(), state, time);
-                    continue;
-                }
-
-                // a real key press supersedes any synthesized key with the same keycode: the
-                // host's own release event then owns clearing it
-                if let HostEvent::KeyboardKey {
-                    key,
-                    state: KeyState::Pressed,
-                    ..
-                } = ev
-                {
-                    debug!(key, "plain-forwarding key press");
-                    for hold in self.remap_holds.values_mut() {
-                        let before = hold.synthesized.len();
-                        hold.synthesized.retain(|&synthetic| synthetic != key);
-                        if hold.synthesized.len() != before {
-                            debug!(key, "real key press supersedes synthesized modifier");
-                        }
-                    }
-                }
-
-                self.guest.handle(ev);
-                continue;
-            }
-
-            match ev {
                 HostEvent::PointerUnlocked => {
                     self.ui_active = true;
                     self.motion_scaler.reset();
-                }
-                HostEvent::PointerLeave => {
-                    self.motion_scaler.reset();
+                    self.guest.handle(ev);
                 }
                 HostEvent::PointerLocked => {
                     self.ui_active = false;
+                    self.guest.handle(ev);
+                }
+                HostEvent::PointerLeave => {
+                    self.motion_scaler.reset();
+                    self.guest.handle(ev);
                 }
                 HostEvent::KeyboardKeymap(_) => {
                     self.config.rebuild_bindings()?;
+                    self.guest.handle(ev);
                 }
-                _ => {}
+                HostEvent::KeyboardLeave => {
+                    self.handle_keyboard_leave();
+                }
+                HostEvent::PointerButton {
+                    time,
+                    button,
+                    state,
+                } => {
+                    self.handle_pointer_button(time, button, state, now)?;
+                }
+                HostEvent::KeyboardKey { key, state, time } => {
+                    self.handle_keyboard_key(key, state, time, now)?;
+                }
+                ev if ev.is_pointer_input()
+                    && !self.host.is_pointer_locked()
+                    && self.host.presenter.egui_context.wants_pointer_input() => {}
+                HostEvent::PointerRelativeMotion {
+                    delta,
+                    delta_unaccel,
+                    time,
+                } => {
+                    let sens = self.config.get_sensitivity();
+                    if let Some((delta, delta_unaccel)) =
+                        self.motion_scaler.scale(delta, delta_unaccel, sens)
+                    {
+                        self.guest.handle(HostEvent::PointerRelativeMotion {
+                            delta,
+                            delta_unaccel,
+                            time,
+                        });
+                    }
+                }
+                ev => self.guest.handle(ev),
             }
-
-            self.guest.handle(ev);
         }
 
         self.guest.sync_xwayland_clipboard();
@@ -686,17 +859,14 @@ impl App {
 }
 
 impl HostEvent {
-    const fn is_pointer(&self) -> bool {
+    const fn is_pointer_input(&self) -> bool {
         matches!(
             self,
-            Self::PointerLeave
-                | Self::PointerFrame
+            Self::PointerFrame
                 | Self::PointerAxis { .. }
                 | Self::PointerEnter { .. }
                 | Self::PointerMotion { .. }
-                | Self::PointerButton { .. }
                 | Self::PointerAxisStop { .. }
-                | Self::PointerUnlocked
                 | Self::PointerAxisSource { .. }
                 | Self::PointerRelativeMotion { .. }
                 | Self::PointerAxisRelativeDirection { .. }

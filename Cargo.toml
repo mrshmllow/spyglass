@@ -26,6 +26,7 @@ thiserror = "2.0.21"
 tracing = "0.1.44"
 rgb = "0.8.53"
 xdg = "3.0.0"
+bitflags = "2.13.2"
 
 [profile.release]
 opt-level = 3

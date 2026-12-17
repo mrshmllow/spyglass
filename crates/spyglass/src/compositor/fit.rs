@@ -1,4 +1,4 @@
-use backend_kdl::types::{Anchor, AnchorPosition};
+use backend_kdl::schema::AnchorPosition;
 use smithay::utils::{Point, Rectangle, Size};
 
 pub struct Fit<T> {
@@ -48,23 +48,21 @@ impl Align {
         }
     }
 
-    /// returns the (Horizontal, Vertical) pair which corresponds to the anchor
-    /// for example, Top Right ~> (Horizontal: End, Vertical: Start),
-    /// and Left ~> (Horizontal: Start, Vertical: Center).
-    ///
-    /// Returns None when the anchor indicates this window should be free floating
-    pub const fn from_anchor(anchor: Anchor) -> Option<(Self, Self)> {
-        Some(match anchor {
-            Anchor::Anchored(AnchorPosition::TopLeft, _) => (Self::Start, Self::Start),
-            Anchor::Anchored(AnchorPosition::Top, _) => (Self::Center, Self::Start),
-            Anchor::Anchored(AnchorPosition::TopRight, _) => (Self::End, Self::Start),
-            Anchor::Anchored(AnchorPosition::Left, _) => (Self::Start, Self::Center),
-            Anchor::Anchored(AnchorPosition::Right, _) => (Self::End, Self::Center),
-            Anchor::Anchored(AnchorPosition::BottomLeft, _) => (Self::Start, Self::End),
-            Anchor::Anchored(AnchorPosition::BottomRight, _) => (Self::Center, Self::End),
-            Anchor::Anchored(AnchorPosition::Bottom, _) => (Self::End, Self::End),
-            Anchor::Free => return None,
-        })
+    /// Returns the `(Horizontal, Vertical)` alignment pair corresponding to `anchor`.
+    /// For example, `TopRight` -> `(End, Start)` and `Left` -> `(Start, Center)`.
+    #[must_use]
+    pub const fn from_anchor(anchor: AnchorPosition) -> (Self, Self) {
+        match anchor {
+            AnchorPosition::TopLeft => (Self::Start, Self::Start),
+            AnchorPosition::Top => (Self::Center, Self::Start),
+            AnchorPosition::TopRight => (Self::End, Self::Start),
+            AnchorPosition::Left => (Self::Start, Self::Center),
+            AnchorPosition::Right => (Self::End, Self::Center),
+            AnchorPosition::BottomLeft => (Self::Start, Self::End),
+            AnchorPosition::BottomRight => (Self::End, Self::End),
+            AnchorPosition::Bottom => (Self::Center, Self::End),
+            AnchorPosition::Center => (Self::Center, Self::Center),
+        }
     }
 }
 
