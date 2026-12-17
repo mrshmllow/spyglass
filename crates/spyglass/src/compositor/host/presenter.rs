@@ -1,5 +1,8 @@
-use backend_kdl::types::{Image, Mirror, Window};
-use std::{collections::HashMap, ffi::c_void, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, ffi::c_void, path::Path, path::PathBuf, sync::Arc};
+
+use backend_kdl::schema::AnchorPosition;
+
+use crate::config::{DebugWindow, SceneObject, resolved::resolve_rect};
 
 use fast_image_resize::MulDiv;
 use image::RgbaImage;
@@ -166,11 +169,10 @@ impl HostPresenter {
         qh: &QueueHandle<super::Host>,
         request_frame: bool,
         host_size: (Size<i32, Physical>, Size<i32, Logical>),
-        mirrors: &[Mirror],
-        images: &[Image],
+        objects: &[SceneObject],
         bg_colour: Rgb<u8>,
-        textures: OverlayTextures,
-        egui_data: &[Window],
+        textures: &OverlayTextures,
+        egui_data: &[DebugWindow],
         cursor_position: Option<Point<f64, Logical>>,
     ) -> Result<(), SpyglassError> {
         let num_images_lading = self.num_images_loading();
@@ -186,17 +188,36 @@ impl HostPresenter {
 
             frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
 
-            if let Some(guest_texture) = textures.main {
-                draw_main_guest_quad(&mut frame, &guest_texture, host_size.0)?;
-
-                if !mirrors.is_empty() {
-                    draw_mirror_quads(&mut frame, &guest_texture, mirrors)?;
-                }
+            // split the objects into too sides, before and after minecraft
+            // minecraft is a virutal object with index 0.
+            let split = objects.partition_point(|obj| obj.depth() < 0);
+            for object in &objects[..split] {
+                draw_scene_object(
+                    &mut frame,
+                    object,
+                    textures.main.as_ref(),
+                    &self.image_textures,
+                    &textures.overlays,
+                    host_size.0,
+                )?;
             }
 
-            draw_image_quads(&mut frame, images, &self.image_textures)?;
+            if let Some(ref guest_texture) = textures.main {
+                draw_main_guest_quad(&mut frame, guest_texture, host_size.0)?;
+            }
 
-            for overlay in &textures.overlays {
+            for object in &objects[split..] {
+                draw_scene_object(
+                    &mut frame,
+                    object,
+                    textures.main.as_ref(),
+                    &self.image_textures,
+                    &textures.overlays,
+                    host_size.0,
+                )?;
+            }
+
+            for overlay in &textures.unmanaged_overlays {
                 draw_overlay_guest_quad(&mut frame, overlay, host_size.0)?;
             }
 
@@ -231,6 +252,7 @@ impl HostPresenter {
     pub fn num_images_loading(&self) -> Option<usize> {
         (self.pending > 0).then_some(self.pending)
     }
+
     pub fn handle_image_load_event(
         &mut self,
         result: &LoadImageResult,
@@ -343,40 +365,69 @@ fn draw_main_guest_quad(
     Ok(())
 }
 
-fn draw_mirror_quads(
+fn draw_scene_object(
+    frame: &mut GlowFrame,
+    object: &SceneObject,
+    guest_texture: Option<&GlesTexture>,
+    image_textures: &HashMap<PathBuf, CachedImage>,
+    overlays: &HashMap<u32, OverlayQuad>,
+    host_size: Size<i32, Physical>,
+) -> Result<(), SpyglassError> {
+    match object {
+        SceneObject::Image {
+            path,
+            anchor,
+            offset,
+            size,
+            ..
+        } => draw_image_quad(
+            frame,
+            path,
+            *anchor,
+            *offset,
+            *size,
+            host_size,
+            image_textures,
+        ),
+        SceneObject::Mirror { src, dst, .. } => {
+            let Some(guest_texture) = guest_texture else {
+                return Ok(());
+            };
+            draw_mirror_quad(frame, guest_texture, *src, *dst)
+        }
+        SceneObject::Overlay { window_id, .. } => {
+            if let Some(quad) = overlays.get(window_id) {
+                draw_overlay_guest_quad(frame, quad, host_size)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn draw_mirror_quad(
     frame: &mut GlowFrame,
     guest_texture: &GlesTexture,
-    mirrors: &[Mirror],
+    src: Rectangle<i32, Physical>,
+    dst: Rectangle<i32, Physical>,
 ) -> Result<(), SpyglassError> {
-    for mirror in mirrors {
-        let src_f = Rectangle::<f64, Buffer>::new(
-            (f64::from(mirror.src.loc.x), f64::from(mirror.src.loc.y)).into(),
-            (f64::from(mirror.src.size.w), f64::from(mirror.src.size.h)).into(),
-        );
-
-        let dst_p = Rectangle::<i32, Physical>::new(
-            (
-                mirror.dst.loc.x.cast_signed(),
-                mirror.dst.loc.y.cast_signed(),
-            )
-                .into(),
-            (
-                mirror.dst.size.w.cast_signed(),
-                mirror.dst.size.h.cast_signed(),
-            )
-                .into(),
-        );
-
-        frame.render_texture_from_to(
-            guest_texture,
-            src_f,
-            dst_p,
-            &[Rectangle::from_size(dst_p.size)],
-            &[],
-            Transform::Normal,
-            1.0,
-        )?;
+    if src.size.w <= 0 || src.size.h <= 0 || dst.size.w <= 0 || dst.size.h <= 0 {
+        return Ok(());
     }
+
+    let src_f = Rectangle::<f64, Buffer>::new(
+        (f64::from(src.loc.x), f64::from(src.loc.y)).into(),
+        (f64::from(src.size.w), f64::from(src.size.h)).into(),
+    );
+
+    frame.render_texture_from_to(
+        guest_texture,
+        src_f,
+        dst,
+        &[Rectangle::from_size(dst.size)],
+        &[],
+        Transform::Normal,
+        1.0,
+    )?;
 
     Ok(())
 }
@@ -445,34 +496,47 @@ fn draw_cursor_quad(
     Ok(())
 }
 
-fn draw_image_quads(
+fn draw_image_quad(
     frame: &mut GlowFrame,
-    images: &[Image],
+    path: &Path,
+    anchor: Option<AnchorPosition>,
+    offset: Point<i32, Physical>,
+    size: (Option<i32>, Option<i32>),
+    host_size: Size<i32, Physical>,
     image_textures: &HashMap<PathBuf, CachedImage>,
 ) -> Result<(), SpyglassError> {
-    for image in images {
-        let Some(cached) = image_textures.get(&image.path) else {
-            continue;
-        };
+    let Some(cached) = image_textures.get(path) else {
+        return Ok(());
+    };
 
-        let Some((size, texture)) = cached.texture.as_ref() else {
-            continue;
-        };
+    let Some((tex_size, texture)) = cached.texture.as_ref() else {
+        return Ok(());
+    };
 
-        let size = size.to_f64();
-
-        let src = Rectangle::<f64, Buffer>::new(Point::new(0.0, 0.0), (size.w, size.h).into());
-
-        frame.render_texture_from_to(
-            texture,
-            src,
-            image.dst,
-            &[Rectangle::from_size(image.dst.size)],
-            &[],
-            Transform::Normal,
-            1.0,
-        )?;
+    let w = size
+        .0
+        .unwrap_or_else(|| i32::try_from(tex_size.w).unwrap_or(i32::MAX));
+    let h = size
+        .1
+        .unwrap_or_else(|| i32::try_from(tex_size.h).unwrap_or(i32::MAX));
+    if w <= 0 || h <= 0 {
+        return Ok(());
     }
+
+    let dst = resolve_rect(anchor, offset, Size::new(w, h), host_size);
+
+    let tex_size = tex_size.to_f64();
+    let src = Rectangle::<f64, Buffer>::new(Point::new(0.0, 0.0), (tex_size.w, tex_size.h).into());
+
+    frame.render_texture_from_to(
+        texture,
+        src,
+        dst,
+        &[Rectangle::from_size(dst.size)],
+        &[],
+        Transform::Normal,
+        1.0,
+    )?;
 
     Ok(())
 }

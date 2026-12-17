@@ -79,15 +79,7 @@ impl ImageLoader {
 
         loop_handle.insert_source(from_worker, |event, (), state| {
             if let calloop::channel::Event::Msg(msg) = event {
-                if let Err(err) = state.host.presenter.handle_image_load_event(&msg) {
-                    error!(?err, ?msg, "error loading image from event");
-                }
-
-                state.host.dirty = true;
-                if let Err(err) = state.redraw() {
-                    error!(?err, "failed to redraw after image load event");
-                }
-                let _ = state.host.connection.flush();
+                state.handle_image_load_event(&msg);
             }
         })?;
 

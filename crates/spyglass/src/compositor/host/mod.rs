@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use backend_kdl::types::{CursorConfig, Image, Initial, Mirror, Window};
+use crate::config::{CursorConfig, DebugWindow, Initial, SceneObject};
 use image::RgbaImage;
 use rgb::Rgb;
 use smithay::backend::allocator::format::FormatSet;
@@ -546,7 +546,7 @@ impl Host {
             self.pending_configure_commit = false;
         } else if previous_physical.is_none() {
             // paint the background so the surface has something to show
-            self.present(&[], &[], OverlayTextures::default(), &[]);
+            self.present(&[], &OverlayTextures::default(), &[]);
         } else {
             self.pending_configure_commit = true;
         }
@@ -782,12 +782,15 @@ impl Host {
         }
     }
 
+    pub(crate) const fn is_pointer_locked(&self) -> bool {
+        self.pointer_locked
+    }
+
     pub(crate) fn present(
         &mut self,
-        mirrors: &[Mirror],
-        images: &[Image],
-        textures: OverlayTextures,
-        egui_data: &[Window],
+        objects: &[SceneObject],
+        textures: &OverlayTextures,
+        egui_data: &[DebugWindow],
     ) {
         let Phase::Mapped {
             physical, logical, ..
@@ -802,8 +805,7 @@ impl Host {
             &self.qh,
             request_frame,
             (physical, logical),
-            mirrors,
-            images,
+            objects,
             self.bg_colour,
             textures,
             egui_data,

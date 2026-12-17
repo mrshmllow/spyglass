@@ -1,13 +1,13 @@
 pub mod app;
 pub mod colour;
-mod fit;
+pub mod fit;
 mod guest;
 mod host;
 mod pointer;
 mod satellite;
 mod x11_bridge;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::{Command, Stdio};
 
 use calloop::EventLoop;
@@ -21,7 +21,7 @@ use crate::compositor::x11_bridge::X11Bridge;
 use crate::compositor::{app::App, guest::Guest, host::Host};
 use crate::config::ConfigEngine;
 use crate::error::SpyglassError;
-use crate::image_thread::{ImageLoader, ImageLoaderMsg, LoadImagesRequest};
+use crate::image_thread::ImageLoader;
 
 pub const APP_ID: &str = "spyglass";
 
@@ -61,24 +61,31 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
     };
 
     let image_loader_sender = ImageLoader::create_loader_thread(&handle)?;
-    image_loader_sender.send(ImageLoaderMsg::Cmd(LoadImagesRequest::SetImages(
-        config.get_images().iter().map(|x| x.path.clone()).collect(),
-    )))?;
 
     let mut app = App {
         host,
         guest,
         config,
+        loop_handle: handle.clone(),
+        wakeup_timer: None,
+        wakeup_deadline: None,
         ui_active: false,
         host_size: None,
         resolution_override: None,
         remap_holds: HashMap::new(),
+        active_actions: HashMap::new(),
+        egui_swallowed: HashSet::new(),
+        last_background: initial.background,
+        last_repeat_values: initial.repeat_values,
+        last_images: HashSet::new(),
         image_loader_sender,
         motion_scaler: RelativeMotionScaler::default(),
         satellite: None,
         minecraft_pid: None,
         hermes_watcher: None,
     };
+
+    app.startup()?;
 
     let socket_name = app.init(display, queue, &handle)?;
     info!(socket = ?socket_name, "started server");

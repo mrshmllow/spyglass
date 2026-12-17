@@ -37,10 +37,20 @@ impl HermesWatcher {
 
         handle.insert_source(rx, |msg, (), c| match msg {
             calloop::channel::Event::Msg(Ok(event)) => {
-                if let Some(watcher) = c.hermes_watcher.as_mut()
-                    && let Err(err) = watcher.event(&event)
-                {
-                    error!(?err, "error reading hermes state filesystem event");
+                let res = c
+                    .hermes_watcher
+                    .as_mut()
+                    .map(|watcher| watcher.event(&event));
+                match res {
+                    Some(Ok(Some(state))) => {
+                        if let Err(err) = c.handle_hermes_state(&state) {
+                            error!(?err, "failed to apply hermes state update");
+                        }
+                    }
+                    Some(Ok(None)) | None => {}
+                    Some(Err(err)) => {
+                        error!(?err, "error reading hermes state filesystem event");
+                    }
                 }
             }
             calloop::channel::Event::Msg(Err(err)) => error!(?err, "error in hermes state watcher"),
@@ -60,32 +70,44 @@ impl HermesWatcher {
         self.pid_instance_dir.join(format!("{}.json", self.pid))
     }
 
-    pub fn event(&mut self, event: &notify::Event) -> Result<(), SpyglassError> {
+    pub fn event(&mut self, event: &notify::Event) -> Result<Option<State>, SpyglassError> {
         if !event.kind.is_create() && !event.kind.is_modify() {
-            return Ok(());
+            return Ok(None);
         }
 
         let pid_path = self.get_pid_json();
 
         if event.paths.contains(&pid_path) && fs::exists(&pid_path)? {
-            let file = File::open(pid_path)?;
-
+            let file = File::open(&pid_path)?;
             let reader = BufReader::new(file);
+            let next_info = InstanceInfo::from_reader(reader)?;
 
-            self.info = InstanceInfo::from_reader(reader)?;
-
-            if let Some(ref info) = self.info {
-                self.watcher
-                    .watch(&info.get_state_path(), RecursiveMode::NonRecursive)?;
+            if let Some(ref info) = next_info {
+                let should_watch = self
+                    .info
+                    .as_ref()
+                    .is_none_or(|prev| prev.get_state_path() != info.get_state_path());
+                if should_watch {
+                    self.watcher
+                        .watch(&info.get_state_path(), RecursiveMode::NonRecursive)?;
+                }
             }
+
+            self.info = next_info;
         }
 
         if let Some(ref info) = self.info {
-            self.last_state = Some(State::parse_state(info)?);
-
-            info!(state = ?self.last_state);
+            let state_path = info.get_state_path();
+            if (event.paths.contains(&pid_path) || event.paths.contains(&state_path))
+                && fs::exists(&state_path)?
+            {
+                let state = State::parse_state(info)?;
+                self.last_state = Some(state);
+                info!(state = ?self.last_state);
+                return Ok(self.last_state.clone());
+            }
         }
 
-        Ok(())
+        Ok(None)
     }
 }

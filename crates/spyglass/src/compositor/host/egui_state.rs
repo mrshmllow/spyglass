@@ -4,14 +4,13 @@ use std::{
     time::Instant,
 };
 
-use backend_kdl::types::Window;
 use egui::{FontData, FontDefinitions, FontFamily, Key, RawInput};
 use egui_glow::Painter;
 use smithay::utils::{Logical, Physical, Point, Size};
 use tracing::info;
 use wayland_client::protocol::wl_pointer::{self, Axis};
 
-use crate::{error::SpyglassError, ui::settings::Settings};
+use crate::{config::DebugWindow, error::SpyglassError, ui::settings::Settings};
 
 #[derive(Default)]
 pub struct EguiInputState {
@@ -123,15 +122,15 @@ impl EguiContext {
                 pos: egui::pos2(pos.x as f32, pos.y as f32),
                 button,
                 pressed: button_pair.1,
-                modifiers: modifiers.map_or_default(Into::into),
+                modifiers: modifiers.map_or_default(crate::xkb_state::modifiers_to_egui),
             });
         }
     }
 
     pub fn set_modifiers(&mut self, modifiers: crate::xkb_state::Modifiers) {
-        self.state
-            .events
-            .push(egui::Event::ModifiersChanged(modifiers.into()));
+        self.state.events.push(egui::Event::ModifiersChanged(
+            crate::xkb_state::modifiers_to_egui(modifiers),
+        ));
     }
 
     pub fn push_key(
@@ -148,7 +147,7 @@ impl EguiContext {
             physical_key: None,
             pressed: key_pair.1,
             repeat: false,
-            modifiers: modifiers.map_or_default(Into::into),
+            modifiers: modifiers.map_or_default(crate::xkb_state::modifiers_to_egui),
         });
     }
 
@@ -204,7 +203,7 @@ impl EguiContext {
         raw_input
     }
 
-    fn render_ui(&mut self, ui: &egui::Ui, windows: &[Window]) {
+    fn render_ui(&mut self, ui: &egui::Ui, windows: &[DebugWindow]) {
         // #[cfg(debug_assertions)]
         // ui.ctx().global_style_mut(|s| s.debug.debug_on_hover = true);
 
@@ -218,10 +217,8 @@ impl EguiContext {
                 .collapsible(true)
                 .movable(true)
                 .show(ui, |ui| {
-                    for element in &window.elements {
-                        match element {
-                            backend_kdl::types::Element::Text(string) => ui.label(string),
-                        };
+                    for line in &window.lines {
+                        ui.label(line);
                     }
                 });
         }
@@ -231,7 +228,7 @@ impl EguiContext {
         &mut self,
         logical: Size<f64, Logical>,
         physical: Size<i32, Physical>,
-        windows: &[Window],
+        windows: &[DebugWindow],
         _has_guest_texture: bool,
         _images_loading: Option<usize>,
     ) {
@@ -265,6 +262,10 @@ impl EguiContext {
 
     pub fn wants_pointer_input(&self) -> bool {
         self.context.egui_wants_pointer_input()
+    }
+
+    pub fn wants_keyboard_input(&self) -> bool {
+        self.context.egui_wants_keyboard_input()
     }
 }
 

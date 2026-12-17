@@ -80,22 +80,18 @@ use wayland_protocols::xdg::{
 };
 use xkbcommon::xkb::Keycode;
 
-use backend_kdl::types::{RepeatValues, WindowState};
-
-use crate::error::SpyglassError;
-use crate::{
-    compositor::{
-        APP_ID,
-        app::{GuestRequest, HostEvent},
-        fit::{Fit, retag},
-        guest::{
-            drag::MoveOverlayGrab,
-            window::{GuestRole, GuestWindow},
-        },
-        x11_bridge::X11Bridge,
+use crate::compositor::{
+    APP_ID,
+    app::{GuestRequest, HostEvent},
+    fit::{Fit, retag},
+    guest::{
+        drag::MoveOverlayGrab,
+        window::{GuestRole, GuestWindow},
     },
-    config::GuestWindowEvent,
+    x11_bridge::X11Bridge,
 };
+use crate::config::{GuestWindowEvent, RepeatValues, WindowState};
+use crate::error::SpyglassError;
 
 mod drag;
 mod window;
@@ -121,7 +117,10 @@ pub struct OverlayQuad {
 #[derive(Default)]
 pub struct OverlayTextures {
     pub main: Option<GlesTexture>,
-    pub overlays: Vec<OverlayQuad>,
+    /// Visible overlays matched by a configured overlay
+    pub overlays: HashMap<u32, OverlayQuad>,
+    /// Visible overlays
+    pub unmanaged_overlays: Vec<OverlayQuad>,
 }
 
 /// the inner guest, minecraf
@@ -810,7 +809,8 @@ impl Guest {
             None
         };
 
-        let mut overlays = Vec::with_capacity(self.windows.len());
+        let mut overlays = HashMap::with_capacity(self.windows.len());
+        let mut unmanaged_overlays = Vec::new();
         for window in &mut self.windows {
             let state = window_states.get(&window.id);
 
@@ -823,11 +823,67 @@ impl Guest {
             if let Some(quad) =
                 window.get_overlay_quad(renderer, &id, alpha, self.last_host_size)?
             {
-                overlays.push(quad);
+                if state.is_some() {
+                    overlays.insert(window.id, quad);
+                } else {
+                    unmanaged_overlays.push(quad);
+                }
             }
         }
 
-        Ok(OverlayTextures { main, overlays })
+        Ok(OverlayTextures {
+            main,
+            overlays,
+            unmanaged_overlays,
+        })
+    }
+
+    /// Applies the window state. Considers if we hid the window the pointer or keyboard is
+    /// currently focused on and sets it back to the guest.
+    pub(crate) fn apply_window_states(&mut self, states: &HashMap<u32, WindowState>) {
+        let mut hid_current_pointer_focus = false;
+        let mut hid_current_keyboard_focus = false;
+
+        let pointer_focus = self.pointer_handle.current_focus();
+        let keyboard_focus = self.keyboard_handle.current_focus();
+
+        for window in &mut self.windows {
+            let state = states.get(&window.id);
+
+            window.set_anchor(state.and_then(|s| s.anchor));
+            window.hidden = state.is_some_and(|s| !s.visible);
+
+            // determine if we hid the window with the current focus
+            if window.hidden {
+                hid_current_pointer_focus |= pointer_focus.as_ref() == Some(window.surface());
+                hid_current_keyboard_focus |= keyboard_focus.as_ref() == Some(window.surface());
+            }
+        }
+
+        // set pointer focus to nothing
+        if hid_current_pointer_focus {
+            let serial = SERIAL_COUNTER.next_serial();
+            let location = self.pointer_handle.current_location();
+            let pointer_handle = self.pointer_handle.clone();
+
+            pointer_handle.motion(
+                self,
+                None,
+                &MotionEvent {
+                    location,
+                    serial,
+                    time: InputTime::now(),
+                },
+            );
+            pointer_handle.frame(self);
+        }
+
+        // set keyboard focus to minecraft
+        if hid_current_keyboard_focus {
+            let serial = SERIAL_COUNTER.next_serial();
+            let fallback = self.main.as_ref().map(GuestWindow::surface).cloned();
+            self.set_keyboard_focus(fallback, serial);
+        }
     }
 
     pub(crate) fn send_frames(&self) {
