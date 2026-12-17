@@ -11,9 +11,17 @@ repo_name = "mrshmllow/spyglass"
 edit_uri = "edit/trunk/docs/"
 
 nav = [
-  { "Welcome" = "index.md" },
-  { "Installation" = "installation.md" },
-  { "KDL Configuration" = "kdl-configuration.md" },
+	{ "Welcome" = "index.md" },
+	{ "Installation" = "installation.md" },
+	{ "KDL Configuration" = [
+		"configuration/kdl-intro.md",
+		"configuration/kdl-components.md",
+		"configuration/kdl-layers.md",
+		"configuration/kdl-state-layers.md",
+		"configuration/kdl-actions.md",
+		"configuration/kdl-remaps.md",
+		"configuration/kdl-misc.md",
+	] },
 ]
 
 # extra_css = ["stylesheets/extra.css"]
@@ -25,32 +33,32 @@ nav = [
 # favicon = "images/favicon.png"
 language = "en"
 features = [
-  "announce.dismiss",
-  # "content.action.edit",
-  # "content.action.view",
-  "content.code.annotate",
-  "content.code.copy",
-  "content.code.select",
-  "content.footnote.tooltips",
-  "content.tabs.link",
-  "content.tooltips",
-  # "header.autohide",
-  # "navigation.expand",
-  "navigation.footer",
-  "navigation.indexes",
-  "navigation.instant",
-  "navigation.instant.prefetch",
-  # "navigation.instant.progress",
-  "navigation.path",
-  # "navigation.prune",
-  "navigation.sections",
-  # "navigation.tabs",
-  # "navigation.tabs.sticky",
-  "navigation.top",
-  "navigation.tracking",
-  "search.highlight",
-  # "toc.follow",
-  # "toc.integrate",
+	"announce.dismiss",
+	# "content.action.edit",
+	# "content.action.view",
+	"content.code.annotate",
+	"content.code.copy",
+	"content.code.select",
+	"content.footnote.tooltips",
+	"content.tabs.link",
+	"content.tooltips",
+	# "header.autohide",
+	# "navigation.expand",
+	"navigation.footer",
+	"navigation.indexes",
+	"navigation.instant",
+	"navigation.instant.prefetch",
+	"navigation.instant.progress",
+	"navigation.path",
+	# "navigation.prune",
+	"navigation.sections",
+	"navigation.tabs",
+	# "navigation.tabs.sticky",
+	"navigation.top",
+	"navigation.tracking",
+	"search.highlight",
+	# "toc.follow",
+	# "toc.integrate",
 ]
 
 # logo = "assets/logo.png"
@@ -110,8 +118,9 @@ pymdownx.magiclink = {}
 pymdownx.mark = {}
 pymdownx.smartsymbols = {}
 # pymdownx.snippets.base_path = "includes"
+pymdownx.snippets.auto_append = ["assets/abbreviations.md"]
 pymdownx.superfences.custom_fences = [
-  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+	{ name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
 ]
 pymdownx.tabbed.alternate_style = true
 pymdownx.tabbed.combine_header_slug = true
