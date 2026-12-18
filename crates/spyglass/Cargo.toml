@@ -34,7 +34,7 @@ wayland-protocols = { version = "0.32", features = [
 xkbcommon = "0.9.0"
 miette = { workspace = true, features = ["fancy"] }
 thiserror.workspace = true
-glow = "0.17.0"
+glow = "0.18.0"
 input-event-codes = "6.2.0"
 bitflags = "2.13.2"
 image = { version = "0.25.10", features = [
