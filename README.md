@@ -51,6 +51,11 @@ profile "hi" default-scene="default" {
 
 		action "g" toggle-scene="eye"
 		action "r" toggle-scene="thin"
+
+        // supports gifs too! (and webp)
+		image "/config/overlay.gif" {
+			dst x=20 y=20 w=224 h=128
+		}
 	}
 
 	scene "thin" {
@@ -64,6 +69,10 @@ profile "hi" default-scene="default" {
 
 		mirror {
 			src x=162 y=7902 w=60 h=580
+			dst x=0 y=414 w=1088 h=612
+		}
+
+		image "/config/overlay.png" {
 			dst x=0 y=414 w=1088 h=612
 		}
 	}
