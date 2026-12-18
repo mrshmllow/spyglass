@@ -1,4 +1,4 @@
-{
+{ inputs, ... }: {
   perSystem =
     {
       config,
@@ -65,6 +65,8 @@
           zensical
         ];
 
+        env.XWAYLAND_SATELLITE_PATH = "${inputs.xwayland-satellite}";
+
         shellHook = builtins.concatStringsSep "\n" [
           cfg.installationScript
           ''
@@ -74,7 +76,6 @@
                 pkgs.libxkbcommon
               ]
             }:$LD_LIBRARY_PATH"
-
           ''
         ];
       };
