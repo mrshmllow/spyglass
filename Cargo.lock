@@ -1009,18 +1009,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glow"
-version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "263218b0ba2b0715c3370fb04674f5f8aa331594b521c94ff0a8e4a8472d1386"
-dependencies = [
- "js-sys",
- "slotmap",
- "wasm-bindgen",
- "web-sys",
-]
-
-[[package]]
 name = "guillotiere"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2532,7 +2520,7 @@ dependencies = [
  "egui_extras",
  "egui_glow",
  "fast_image_resize",
- "glow 0.18.0",
+ "glow 0.17.0",
  "hermes",
  "image",
  "input-event-codes",
