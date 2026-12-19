@@ -29,7 +29,7 @@ static GLOBAL_COUNT: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuestRole {
-    /// Minecraft, displayed full screen and recieves most altered events
+    /// Minecraft, displayed full screen and receives most altered events
     Minecraft,
     /// Role given to ninjabrainbot and any spawned programs
     Overlay,

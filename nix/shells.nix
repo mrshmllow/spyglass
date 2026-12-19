@@ -5,7 +5,6 @@
       lib,
       craneLib,
       pkgs,
-      self',
       zensical,
       ...
     }:

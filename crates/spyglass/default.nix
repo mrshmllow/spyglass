@@ -5,7 +5,6 @@
       pkgs,
       craneIndividualCrateArgs,
       craneFileSetForCrate,
-      self',
       ...
     }:
     let

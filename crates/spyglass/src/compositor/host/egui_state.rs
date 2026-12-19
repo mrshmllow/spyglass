@@ -156,7 +156,7 @@ impl EguiContext {
         self.state.events.push(egui::Event::Text(text));
     }
 
-    pub fn recieve_scroll(&mut self, axis: Axis, value: f32) {
+    pub fn receive_scroll(&mut self, axis: Axis, value: f32) {
         let delta = match axis {
             wl_pointer::Axis::HorizontalScroll => egui::vec2(value, 0.0),
             wl_pointer::Axis::VerticalScroll => egui::vec2(0.0, value),

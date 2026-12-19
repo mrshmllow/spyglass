@@ -1,14 +1,13 @@
+# yaml-language-server: $schema=https://www.schemastore.org/github-workflow.json
 name: Documentation
 on:
   push:
     branches:
       - trunk
-
 permissions:
   contents: read
   pages: write
   id-token: write
-
 jobs:
   deploy:
     environment:

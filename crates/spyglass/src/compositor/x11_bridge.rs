@@ -26,7 +26,7 @@ pub struct X11Bridge {
 
 /// This struct connects to xwayland-satellite and does two things. On every remap reload, it
 /// applies a small but valid geometry so Ninjabrainbot can actually use it. Secondly, it injects
-/// evdev keys into the x server, because as a wayland client xwayland-satellite would never recieve
+/// evdev keys into the x server, because as a wayland client xwayland-satellite would never receive
 /// them otherwise.
 impl X11Bridge {
     /// Connects to `display` on a thread and runs the event loop.

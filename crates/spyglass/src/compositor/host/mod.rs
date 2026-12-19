@@ -1121,7 +1121,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 state
                     .presenter
                     .egui_context
-                    .recieve_scroll(axis, value as f32);
+                    .receive_scroll(axis, value as f32);
 
                 state.events.push(HostEvent::PointerAxis {
                     axis,

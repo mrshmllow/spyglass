@@ -3,7 +3,7 @@ use thiserror::Error;
 
 #[derive(Error, Diagnostic, Debug)]
 pub enum HermesError {
-    #[error("IO Erorr Reading Hermes State")]
+    #[error("IO Error Reading Hermes State")]
     #[diagnostic()]
     IoError(#[from] std::io::Error),
 

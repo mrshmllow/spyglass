@@ -1,0 +1,13 @@
+#:schema https://raw.githubusercontent.com/crate-ci/typos/master/config.schema.json
+[files]
+extend-exclude = ["COPYING"]
+
+# [default]
+# locale = "en-au"
+
+[type.rust.extend-words]
+# rustix
+WRONLY = "WRONLY"
+
+# serde
+serialize = "serialize"

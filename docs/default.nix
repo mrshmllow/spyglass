@@ -1,12 +1,8 @@
 {
   perSystem =
     {
-      craneLib,
       lib,
       pkgs,
-      craneIndividualCrateArgs,
-      craneFileSetForCrate,
-      self',
       zensical,
       ...
     }:
