@@ -32,42 +32,32 @@ little experimental minecraft compositor for speedrunning configured with KDL
     - [ ] Pop-out Ninjabrainbot
 - [ ] Documentation
 
-Right now, the KDL config looks something like this:
+Right now, the KDL config (`~/.config/spyglass/config.kdl`) looks something like this:
 
 ```kdl
-default-profile "hi"
+theme background="#6b1465" cursor-icon="default"
 
-profile "hi" default-scene="default" {
-	scene "default" {
-		theme background="#6b1465" {
-			ninb-anchor "top"
-			cursor-shape "default"
-		}
+remap "z" "6"
+remap "x" "7"
+remap "c" "8"
+remap "v" "9"
 
-		remap "z" "6"
-		remap "x" "7"
-		remap "c" "8"
-		remap "v" "9"
-
-		action "g" toggle-scene="eye"
-		action "r" toggle-scene="thin"
-	}
-
-	scene "thin" {
-		extend "default"
-		resolution 350 1100
-	}
-
-	scene "eye" {
-		extend "default"
-		resolution 384 16384
-
-		mirror {
-			src x=162 y=7902 w=60 h=580
-			dst x=0 y=414 w=1088 h=612
-		}
-	}
+mirror "eye-measure" depth=2 {
+    src x=162 y=7902 w=60 h=580
+    dst anchor="top-left" x=0 y=414 w=1088 h=612
 }
+
+layer "thin" group="mode" {
+    resolution w=350 h=1100
+}
+
+layer "eye" group="mode" {
+    resolution w=384 h=16384
+    use "eye-measure"
+}
+
+action "g" { toggle-layer "eye" }
+action "r" { toggle-layer "thin" }
 ```
 
 ## License
