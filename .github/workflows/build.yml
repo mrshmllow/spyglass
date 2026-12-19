@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://www.schemastore.org/github-workflow.json
+name: Documentation
+on:
+  push:
+    branches:
+      - trunk
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: cachix/install-nix-action@v32.1.1
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: nix build -v -L .#spyglass
