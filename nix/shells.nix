@@ -6,25 +6,11 @@
       craneLib,
       pkgs,
       self',
+      zensical,
       ...
     }:
     let
       cfg = config.pre-commit;
-
-      python = pkgs.python3.override {
-        self = python;
-        packageOverrides = _: pyPrev: {
-          pygments = pyPrev.pygments.overridePythonAttrs (old: {
-            patches = (old.patches or [ ]) ++ [
-              (pkgs.fetchpatch2 {
-                url = "https://patch-diff.githubusercontent.com/raw/pygments/pygments/pull/2936.diff";
-                hash = "sha256-Qb5LPpIV5tWG08Fj/EwXFfWRukDOV9zS2FPCAe0QB9E=";
-              })
-            ];
-          });
-        };
-      };
-      zensical = pkgs.zensical.override { python3Packages = python.pkgs; };
     in
     {
       # Adapted from
