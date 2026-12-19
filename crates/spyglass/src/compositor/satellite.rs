@@ -42,7 +42,7 @@ struct X11Sockets {
 impl Satellite {
     pub fn spawn(
         wayland_display: &OsStr,
-        provided_path: Option<String>,
+        provided_path: Option<PathBuf>,
     ) -> Result<Self, XWaylandError> {
         let sockets = bind_x11_sockets(0)?;
         let display_arg = format!(":{}", sockets.display);
@@ -50,9 +50,8 @@ impl Satellite {
         let unix_fd = sockets.unix_listener.as_raw_fd();
         let abstract_fd = sockets.abstract_listener.as_raw_fd();
 
-        let mut process = Command::new(
-            provided_path.map_or_else(|| PathBuf::from(DEFAULT_PROGRAM_NAME), PathBuf::from),
-        );
+        let mut process =
+            Command::new(provided_path.unwrap_or_else(|| PathBuf::from(DEFAULT_PROGRAM_NAME)));
 
         process
             .args([
