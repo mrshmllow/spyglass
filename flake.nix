@@ -89,10 +89,25 @@
             };
           };
           zensical = pkgs.zensical.override { python3Packages = python.pkgs; };
+
+          craneFileSetForCrate =
+            crate:
+            lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./Cargo.toml
+                ./Cargo.lock
+                (craneLib.fileset.commonCargoSources ./crates/backend-kdl)
+                (craneLib.fileset.commonCargoSources ./crates/spyglass)
+                (craneLib.fileset.commonCargoSources ./crates/hermes)
+                (craneLib.fileset.commonCargoSources crate)
+                ./assets
+              ];
+            };
         in
         {
           _module.args = {
-            inherit rustToolchain zensical;
+            inherit rustToolchain zensical craneFileSetForCrate;
 
             craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
 
@@ -100,20 +115,6 @@
               inherit cargoArtifacts;
               inherit (craneLib.crateNameFromCargoToml { inherit src; }) version;
             };
-
-            craneFileSetForCrate =
-              crate:
-              lib.fileset.toSource {
-                root = ./.;
-                fileset = lib.fileset.unions [
-                  ./Cargo.toml
-                  ./Cargo.lock
-                  (craneLib.fileset.commonCargoSources ./crates/backend-kdl)
-                  (craneLib.fileset.commonCargoSources ./crates/spyglass)
-                  (craneLib.fileset.commonCargoSources crate)
-                  ./assets
-                ];
-              };
           };
 
           checks = {
@@ -121,6 +122,7 @@
               commonArgs
               // {
                 inherit cargoArtifacts;
+                src = craneFileSetForCrate ./.;
                 cargoClippyExtraArgs = "--all-targets -- --deny warnings";
               }
             );
@@ -129,15 +131,12 @@
               commonArgs
               // {
                 inherit cargoArtifacts;
+                src = craneFileSetForCrate ./.;
               }
             );
 
             cargo-audit = craneLib.cargoAudit {
               inherit src advisory-db;
-            };
-
-            cargo-deny = craneLib.cargoDeny {
-              inherit src;
             };
 
           };

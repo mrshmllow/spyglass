@@ -19,3 +19,4 @@ jobs:
         with:
           persist-credentials: false
       - run: nix develop -v -L --command pre-commit run --all-files
+      - run: nix flake check -v -L
