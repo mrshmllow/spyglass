@@ -17,6 +17,7 @@
 
           nativeBuildInputs = [
             pkgs.pkg-config
+            pkgs.makeWrapper
           ];
 
           buildInputs = [
@@ -26,6 +27,11 @@
             pkgs.libxkbcommon
             pkgs.wayland
           ];
+
+          postInstall = ''
+            wrapProgram $out/bin/spyglass \
+              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.xwayland-satellite ]}
+          '';
         }
       );
 
