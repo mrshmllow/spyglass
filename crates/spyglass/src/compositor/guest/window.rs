@@ -201,7 +201,7 @@ impl GuestWindow {
     ) -> Point<i32, Physical> {
         match (self.anchor, host) {
             (Some(pos), Some(host)) => {
-                let align = Align::from_anchor(pos.anchor.unwrap_or_default());
+                let align = Align::from_anchor(pos.anchor);
                 fit::anchor(align, Rectangle::from_size(host), size).loc + Point::new(pos.x, pos.y)
             }
             (Some(pos), None) => Point::new(pos.x, pos.y),

@@ -126,6 +126,7 @@ impl Default for Theme {
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnchorPosition {
+    #[default]
     TopLeft,
     Top,
     TopRight,
@@ -134,7 +135,6 @@ pub enum AnchorPosition {
     BottomLeft,
     BottomRight,
     Bottom,
-    #[default]
     Center,
 }
 
@@ -165,7 +165,7 @@ impl FromKdlValue for AnchorPosition {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
-    pub anchor: Option<AnchorPosition>,
+    pub anchor: AnchorPosition,
     pub x: i32,
     pub y: i32,
 }
@@ -385,7 +385,7 @@ fn parse_partial_theme(node: &KdlNode) -> Result<PartialTheme, LocatedError> {
 
 fn parse_position(node: &KdlNode) -> Result<Position, LocatedError> {
     let mut r = NodeReader::new(node)?;
-    let anchor = r.opt_prop("anchor")?;
+    let anchor = r.opt_prop("anchor")?.unwrap_or_default();
     let x = r.prop("x")?;
     let y = r.prop("y")?;
 
@@ -1206,7 +1206,7 @@ window-rule "ninb" depth=10 {
                 name,
                 r#match: WindowMatch { title, app_id },
                 place: Position {
-                    anchor: Some(AnchorPosition::BottomRight),
+                    anchor: AnchorPosition::BottomRight,
                     x: -10,
                     y: -20,
                 },
