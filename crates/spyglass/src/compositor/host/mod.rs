@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use crate::compositor::app::AppMode;
 use crate::config::{CursorConfig, DebugWindow, Initial, SceneObject};
 use image::RgbaImage;
 use rgb::Rgb;
@@ -555,7 +556,7 @@ impl Host {
             self.pending_configure_commit = false;
         } else if previous_physical.is_none() {
             // paint the background so the surface has something to show
-            self.present(&[], &OverlayTextures::default(), &[]);
+            self.present(&[], &OverlayTextures::default(), &[], AppMode::Playing);
         } else {
             self.pending_configure_commit = true;
         }
@@ -761,6 +762,26 @@ impl Host {
         self.show_cursor();
     }
 
+    pub(crate) fn pointer_enter_event(&self) -> Option<HostEvent> {
+        let pos = self.latest_pointer_pos?;
+        let (pos, host_size) = self.to_host_pointer_pos(pos);
+        Some(HostEvent::PointerEnter { pos, host_size })
+    }
+
+    fn to_host_pointer_pos(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> (Point<f64, Physical>, Option<Size<i32, Physical>>) {
+        match self.window.phase {
+            Phase::Mapped { logical, physical } => {
+                let sx = f64::from(physical.w) / f64::from(logical.w);
+                let sy = f64::from(physical.h) / f64::from(logical.h);
+                (Point::new(pos.x * sx, pos.y * sy), Some(physical))
+            }
+            _ => (Point::new(pos.x, pos.y), None),
+        }
+    }
+
     pub(crate) fn set_cursor_config(&mut self, config: CursorConfig) -> Result<(), SpyglassError> {
         let scale = self.get_scale_120();
 
@@ -796,6 +817,7 @@ impl Host {
         objects: &[SceneObject],
         textures: &OverlayTextures,
         egui_data: &[DebugWindow],
+        mode: AppMode,
     ) {
         let Phase::Mapped {
             physical, logical, ..
@@ -805,18 +827,33 @@ impl Host {
         };
 
         let request_frame = !self.frame_pending;
-        if let Err(err) = self.presenter.draw(
-            &self.surface,
-            &self.qh,
-            request_frame,
-            (physical, logical),
-            objects,
-            self.bg_colour,
-            textures,
-            egui_data,
-            // only display cursor when we have a latest pos and it's not locked.
-            self.latest_pointer_pos.filter(|_| !self.pointer_locked),
-        ) {
+        let cursor_position = self.latest_pointer_pos.filter(|_| !self.pointer_locked);
+
+        let result = match mode {
+            AppMode::Playing => self.presenter.draw(
+                &self.surface,
+                &self.qh,
+                request_frame,
+                (physical, logical),
+                objects,
+                self.bg_colour,
+                textures,
+                egui_data,
+                cursor_position,
+            ),
+            AppMode::VisualEdit => self.presenter.draw_visual_edit(
+                &self.surface,
+                &self.qh,
+                request_frame,
+                (physical, logical),
+                objects,
+                self.bg_colour,
+                textures,
+                cursor_position,
+            ),
+        };
+
+        if let Err(err) = result {
             error!(error = ?err, "failed to present frame");
             return;
         }
@@ -1040,21 +1077,12 @@ impl Dispatch<WlPointer, ()> for Host {
             } => {
                 pointer.set_cursor(serial, None, 0, 0);
 
+                let logical_pos = Point::new(surface_x, surface_y);
                 state.latest_wl_pointer_enter_serial = Some(serial);
-                state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
-                state
-                    .presenter
-                    .egui_context
-                    .set_pos(Some(Point::new(surface_x, surface_y)));
+                state.latest_pointer_pos = Some(logical_pos);
+                state.presenter.egui_context.set_pos(Some(logical_pos));
 
-                let (pos, host_size) = match state.window.phase {
-                    Phase::Mapped { logical, physical } => {
-                        let sx = f64::from(physical.w) / f64::from(logical.w);
-                        let sy = f64::from(physical.h) / f64::from(logical.h);
-                        (Point::new(surface_x * sx, surface_y * sy), Some(physical))
-                    }
-                    _ => (Point::new(surface_x, surface_y), None),
-                };
+                let (pos, host_size) = state.to_host_pointer_pos(logical_pos);
 
                 state.push_event(HostEvent::PointerEnter { pos, host_size });
 
@@ -1075,20 +1103,11 @@ impl Dispatch<WlPointer, ()> for Host {
                 surface_x,
                 surface_y,
             } => {
-                state.latest_pointer_pos = Some(Point::new(surface_x, surface_y));
-                state
-                    .presenter
-                    .egui_context
-                    .set_pos(Some(Point::new(surface_x, surface_y)));
+                let logical_pos = Point::new(surface_x, surface_y);
+                state.latest_pointer_pos = Some(logical_pos);
+                state.presenter.egui_context.set_pos(Some(logical_pos));
 
-                let (pos, host_size) = match state.window.phase {
-                    Phase::Mapped { logical, physical } => {
-                        let sx = f64::from(physical.w) / f64::from(logical.w);
-                        let sy = f64::from(physical.h) / f64::from(logical.h);
-                        (Point::new(surface_x * sx, surface_y * sy), Some(physical))
-                    }
-                    _ => (Point::new(surface_x, surface_y), None),
-                };
+                let (pos, host_size) = state.to_host_pointer_pos(logical_pos);
 
                 state.push_event(HostEvent::PointerMotion {
                     time,

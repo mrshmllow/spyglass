@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::{collections::HashMap, ffi::c_void, path::Path, path::PathBuf, sync::Arc};
 
 use backend_kdl::schema::AnchorPosition;
@@ -5,6 +6,7 @@ use backend_kdl::schema::AnchorPosition;
 use crate::config::{DebugWindow, SceneObject, resolved::resolve_rect};
 
 use fast_image_resize::MulDiv;
+use glow::HasContext;
 use image::RgbaImage;
 use rgb::Rgb;
 use smithay::backend::allocator::Fourcc;
@@ -16,7 +18,7 @@ use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, w
 use smithay::backend::renderer::gles::GlesTexture;
 use smithay::backend::renderer::glow::{GlowFrame, GlowRenderer};
 use smithay::backend::renderer::{
-    Bind, Color32F, Frame, ImportMem, Renderer, Texture, TextureFilter,
+    Bind, Color32F, Frame, ImportMem, Offscreen, Renderer, Texture, TextureFilter,
 };
 use smithay::egl_platform;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform};
@@ -57,7 +59,17 @@ struct CursorTexture {
     texture: GlesTexture,
 }
 
+// used to host the visual editor
+pub struct OffscreenTarget {
+    texture: GlesTexture,
+    egui_id: egui::TextureId,
+    size: Size<i32, Physical>,
+}
+
 pub struct HostPresenter {
+    pub(crate) offscreen: Option<OffscreenTarget>,
+    gl: Arc<glow::Context>,
+
     pub egl_surface: EGLSurface,
     pub renderer: GlowRenderer,
     /// device the renderer allocates on
@@ -139,9 +151,11 @@ impl HostPresenter {
 
         let cursor = import_cursor_texture(&mut renderer, cursor)?;
 
-        let egui_context = EguiContext::new(glow_context)?;
+        let egui_context = EguiContext::new(Arc::clone(&glow_context))?;
 
         Ok(Self {
+            offscreen: None,
+            gl: glow_context,
             cursor,
             egl_surface,
             renderer,
@@ -150,6 +164,63 @@ impl HostPresenter {
             pending: 0,
             egui_context,
         })
+    }
+
+    pub(crate) fn ensure_offscreen(
+        &mut self,
+        size: Size<i32, Physical>,
+    ) -> Result<&OffscreenTarget, SpyglassError> {
+        if self
+            .offscreen
+            .as_ref()
+            .is_some_and(|offscreen| offscreen.size == size)
+        {
+            return Ok(self.offscreen.as_ref().unwrap());
+        }
+
+        if let Some(old) = self.offscreen.take() {
+            self.egui_context.painter.free_texture(old.egui_id);
+        }
+
+        let texture: GlesTexture = self
+            .renderer
+            .create_buffer(Fourcc::Abgr8888, crate::compositor::fit::retag(size))?;
+
+        let native =
+            glow::NativeTexture(NonZeroU32::new(texture.tex_id()).expect("valid GL texture id"));
+
+        unsafe {
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(native));
+            self.gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::LINEAR.cast_signed(),
+            );
+            self.gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MAG_FILTER,
+                glow::LINEAR.cast_signed(),
+            );
+            self.gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_WRAP_S,
+                glow::CLAMP_TO_EDGE.cast_signed(),
+            );
+            self.gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_WRAP_T,
+                glow::CLAMP_TO_EDGE.cast_signed(),
+            );
+            self.gl.bind_texture(glow::TEXTURE_2D, None);
+        }
+
+        let egui_id = self.egui_context.painter.register_native_texture(native);
+
+        Ok(self.offscreen.insert(OffscreenTarget {
+            texture,
+            egui_id,
+            size,
+        }))
     }
 
     pub fn load_cursor(&mut self, cursor: CursorImage) -> Result<(), SpyglassError> {
@@ -214,6 +285,79 @@ impl HostPresenter {
 
         drop(target);
 
+        self.commit_egl_frame(surface, qh, request_frame)
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn draw_visual_edit(
+        &mut self,
+        surface: &WlSurface,
+        qh: &QueueHandle<super::Host>,
+        request_frame: bool,
+        host_size: (Size<i32, Physical>, Size<i32, Logical>),
+        objects: &[SceneObject],
+        bg_colour: Rgb<u8>,
+        textures: &OverlayTextures,
+        cursor_position: Option<Point<f64, Logical>>,
+    ) -> Result<(), SpyglassError> {
+        let (offscreen_egui_id, offscreen_size) = {
+            let offscreen = self.ensure_offscreen(host_size.0)?;
+            (offscreen.egui_id, offscreen.size)
+        };
+
+        {
+            let offscreen = self.offscreen.as_mut().expect("offscreen just ensured");
+            let mut target = self.renderer.bind(&mut offscreen.texture)?;
+            let mut frame = self
+                .renderer
+                .render(&mut target, offscreen_size, Transform::Normal)?;
+
+            render_scene_to_frame(
+                &mut frame,
+                host_size,
+                objects,
+                bg_colour,
+                textures,
+                &self.image_textures,
+            )?;
+
+            drop(frame.finish()?);
+        }
+
+        let mut target = self.renderer.bind(&mut self.egl_surface)?;
+
+        {
+            let mut frame =
+                self.renderer
+                    .render(&mut target, host_size.0, Transform::Flipped180)?;
+
+            frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
+
+            self.egui_context.render_visual_edit_egui(
+                host_size.1.to_f64(),
+                host_size.0,
+                offscreen_egui_id,
+                offscreen_size,
+            );
+
+            if let Some(cursor_pos) = cursor_position {
+                draw_cursor_quad(&mut frame, &self.cursor, cursor_pos, host_size)?;
+            }
+
+            drop(frame.finish()?);
+        }
+
+        drop(target);
+
+        self.commit_egl_frame(surface, qh, request_frame)
+    }
+
+    fn commit_egl_frame(
+        &self,
+        surface: &WlSurface,
+        qh: &QueueHandle<super::Host>,
+        request_frame: bool,
+    ) -> Result<(), SpyglassError> {
         if request_frame {
             surface.frame(qh, ());
         }

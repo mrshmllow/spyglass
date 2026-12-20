@@ -20,7 +20,7 @@ use smithay::{
     utils::{Logical, Physical, Point, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
-use tracing::{debug, error, trace};
+use tracing::{debug, error, info, trace};
 use wayland_client::{
     EventQueue,
     protocol::{
@@ -310,15 +310,29 @@ impl App {
     fn set_mode(&mut self, mode: AppMode) {
         match mode {
             AppMode::Playing => {
+                info!("switched to playing mode!");
+
                 self.egui_swallowed.clear();
                 self.host.dirty = true;
+
+                self.guest
+                    .handle(HostEvent::KeyboardEnter { _keys: Vec::new() });
+
+                if let Some(ev) = self.host.pointer_enter_event() {
+                    self.guest.handle(ev);
+                }
             }
             AppMode::VisualEdit => {
-                self.remap_holds.clear();
-                self.active_actions.clear();
-                self.config.clear_keyboard_held();
+                info!("switched to visual edit mode!");
 
-                self.guest.handle(HostEvent::KeyboardLeave);
+                let holds: Vec<u32> = self.remap_holds.keys().copied().collect();
+
+                for code in holds {
+                    self.release_remap_hold(code, 0);
+                }
+
+                self.handle_keyboard_leave();
+                self.active_actions.clear();
                 self.guest.handle(HostEvent::PointerLeave);
 
                 self.host.unlock_pointer();
@@ -327,8 +341,11 @@ impl App {
                 self.motion_scaler.reset();
                 self.pointer_frame_forwarded = false;
                 self.egui_swallowed.clear();
+                self.host.dirty = true;
             }
         }
+
+        self.mode = mode;
     }
 
     fn schedule_wakeup(&mut self, deadline: Option<Instant>) -> Result<(), SpyglassError> {
@@ -439,7 +456,7 @@ impl App {
             .surface_textures(&mut self.host.presenter.renderer, self.config.get_windows())?;
 
         self.host
-            .present(self.config.objects(), &guest_texture, &egui_data);
+            .present(self.config.objects(), &guest_texture, &egui_data, self.mode);
 
         Ok(())
     }
@@ -962,6 +979,11 @@ impl App {
         }
 
         for req in self.guest.drain_requests() {
+            if matches!(self.mode, AppMode::VisualEdit)
+                && matches!(req, GuestRequest::PointerLock { is_locked: true })
+            {
+                continue;
+            }
             self.host.apply(req);
         }
 

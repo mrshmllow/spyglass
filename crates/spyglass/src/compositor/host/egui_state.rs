@@ -20,7 +20,7 @@ pub struct EguiInputState {
 
 pub struct EguiContext {
     context: egui::Context,
-    painter: Painter,
+    pub painter: Painter,
     // texture_map: Textures<NativeTexture>,
     state: EguiInputState,
     //
@@ -224,18 +224,16 @@ impl EguiContext {
         }
     }
 
-    pub fn render_config_egui(
+    fn run_and_paint(
         &mut self,
         logical: Size<f64, Logical>,
         physical: Size<i32, Physical>,
-        windows: &[DebugWindow],
-        _has_guest_texture: bool,
-        _images_loading: Option<usize>,
+        mut build_ui: impl FnMut(&mut Self, &mut egui::Ui),
     ) {
         let input = self.update_input(logical, physical.to_f64());
         let context = self.context.clone();
 
-        let mut full_output = context.run_ui(input, |ui| self.render_ui(ui, windows));
+        let mut full_output = context.run_ui(input, |ui| build_ui(self, ui));
 
         for command in full_output.platform_output.commands {
             if let egui::OutputCommand::OpenUrl(open_url) = command {
@@ -258,6 +256,43 @@ impl EguiContext {
             &primitives,
             &mut full_output.textures_delta,
         );
+    }
+
+    pub fn render_config_egui(
+        &mut self,
+        logical: Size<f64, Logical>,
+        physical: Size<i32, Physical>,
+        windows: &[DebugWindow],
+        _has_guest_texture: bool,
+        _images_loading: Option<usize>,
+    ) {
+        self.run_and_paint(logical, physical, |this, ui| this.render_ui(ui, windows));
+    }
+
+    #[expect(clippy::cast_precision_loss)]
+    pub fn render_visual_edit_egui(
+        &mut self,
+        logical: Size<f64, Logical>,
+        physical: Size<i32, Physical>,
+        preview_texture: egui::TextureId,
+        preview_size: Size<i32, Physical>,
+    ) {
+        self.run_and_paint(logical, physical, |_this, ui| {
+            egui::Panel::left("my_panel").show(ui, |ui| {
+                ui.label("hello :3");
+            });
+
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.centered_and_justified(|ui| {
+                    let size = egui::vec2(preview_size.w as f32, preview_size.h as f32);
+
+                    ui.add(
+                        egui::Image::new(egui::load::SizedTexture::new(preview_texture, size))
+                            .shrink_to_fit(),
+                    );
+                });
+            });
+        });
     }
 
     pub fn wants_pointer_input(&self) -> bool {
