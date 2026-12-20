@@ -17,7 +17,10 @@ pub fn load() -> Result<ConfigDoc, ConfigError> {
     let config_path = config_dir.join("config.kdl");
     let name = config_path.to_string_lossy();
 
-    let source = fs::read_to_string(&config_path)?;
+    let source = fs::read_to_string(&config_path).map_err(|source| ConfigError::IoError {
+        path: config_path.clone(),
+        source,
+    })?;
 
     let doc: ConfigDoc = parse_config(&source, name.to_string())?;
 
