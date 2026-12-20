@@ -246,11 +246,7 @@ impl HostPresenter {
         egui_data: &[DebugWindow],
         cursor_position: Option<Point<f64, Logical>>,
     ) -> Result<(), SpyglassError> {
-        let num_images_lading = self.num_images_loading();
-
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
-
-        let has_guest_texture = textures.main.is_some();
 
         {
             let mut frame =
@@ -266,14 +262,9 @@ impl HostPresenter {
                 &self.image_textures,
             )?;
 
-            if !egui_data.is_empty() || num_images_lading.is_some() || !has_guest_texture {
-                self.egui_context.render_config_egui(
-                    host_size.1.to_f64(),
-                    host_size.0,
-                    egui_data,
-                    has_guest_texture,
-                    num_images_lading,
-                );
+            if !egui_data.is_empty() {
+                self.egui_context
+                    .render_config_egui(host_size.1.to_f64(), host_size.0, egui_data);
             }
 
             if let Some(cursor_pos) = cursor_position {
@@ -365,10 +356,6 @@ impl HostPresenter {
         self.egl_surface.swap_buffers(None)?;
 
         Ok(())
-    }
-
-    pub fn num_images_loading(&self) -> Option<usize> {
-        (self.pending > 0).then_some(self.pending)
     }
 
     pub fn handle_image_load_event(

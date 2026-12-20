@@ -263,8 +263,6 @@ impl EguiContext {
         logical: Size<f64, Logical>,
         physical: Size<i32, Physical>,
         windows: &[DebugWindow],
-        _has_guest_texture: bool,
-        _images_loading: Option<usize>,
     ) {
         self.run_and_paint(logical, physical, |this, ui| this.render_ui(ui, windows));
     }
