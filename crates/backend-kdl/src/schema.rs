@@ -503,12 +503,16 @@ fn parse_window_rule(node: &KdlNode) -> Result<WindowRule, LocatedError> {
             "match" => set_once(&mut r#match, child, parse_window_match(child)?)?,
             "place" => set_once(&mut anchor, child, parse_position(child)?)?,
             "opacity" => {
-                let value: f32 = parse_scalar_node(child, "opacity")?;
+                let mut child_reader = NodeReader::new(child)?;
+                let entry = child_reader.arg_entry("opacity")?;
+                let value: f32 = decode_value(entry)?;
+                let span = entry.span();
+                child_reader.finish()?;
 
                 if !OPACITY_RANGE.contains(&value) {
                     return Err(LocatedError::new(
                         format!("{value:?} was not within range {OPACITY_RANGE:?}"),
-                        node.name().span(),
+                        span,
                     ));
                 }
 
