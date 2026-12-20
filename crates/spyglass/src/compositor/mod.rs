@@ -78,6 +78,7 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
         last_background: initial.background,
         last_repeat_values: initial.repeat_values,
         last_images: HashSet::new(),
+        pointer_frame_forwarded: false,
         image_loader_sender,
         motion_scaler: RelativeMotionScaler::default(),
         satellite: None,
