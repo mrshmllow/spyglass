@@ -140,6 +140,9 @@ pub fn parse_binding(s: &str) -> Result<WildCardBindingSpec, String> {
     let key = match key {
         KeySpec::Mouse(button) => KeyTarget::Mouse(button),
         KeySpec::Named(name) => {
+            if name.contains('\0') {
+                return Err(format!("unknown key {name:?}"));
+            }
             let keysym =
                 xkb::keysym_from_name(&name.replace('-', "_"), xkb::KEYSYM_CASE_INSENSITIVE);
             if keysym.raw() == xkb::keysyms::KEY_NoSymbol {
@@ -326,5 +329,8 @@ mod tests {
 
         let key = KdlValue::String("F3".to_string());
         assert_matches!(KeyTarget::from_kdl_value(&key), Ok(KeyTarget::Keysym(..)));
+
+        let nul = KdlValue::String("F3\0bad".to_string());
+        assert_matches!(WildCardBindingSpec::from_kdl_value(&nul), Err(..));
     }
 }
