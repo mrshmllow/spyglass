@@ -1052,8 +1052,7 @@ impl Dispatch<WlPointer, ()> for Host {
                     _ => (Point::new(surface_x, surface_y), None),
                 };
 
-                state
-                    .push_event(HostEvent::PointerEnter { pos, host_size });
+                state.push_event(HostEvent::PointerEnter { pos, host_size });
 
                 if !state.pointer_locked {
                     state.dirty = true;
@@ -1135,8 +1134,7 @@ impl Dispatch<WlPointer, ()> for Host {
             wl_pointer::Event::Frame => state.push_event(HostEvent::PointerFrame),
             wl_pointer::Event::AxisSource {
                 axis_source: WEnum::Value(axis_source),
-            } => state
-                .push_event(HostEvent::PointerAxisSource { axis_source }),
+            } => state.push_event(HostEvent::PointerAxisSource { axis_source }),
             wl_pointer::Event::AxisStop {
                 time,
                 axis: WEnum::Value(axis),
@@ -1162,8 +1160,7 @@ impl Dispatch<WlPointer, ()> for Host {
             wl_pointer::Event::AxisRelativeDirection {
                 axis: WEnum::Value(axis),
                 direction: WEnum::Value(direction),
-            } => state
-                .push_event(HostEvent::PointerAxisRelativeDirection { axis, direction }),
+            } => state.push_event(HostEvent::PointerAxisRelativeDirection { axis, direction }),
             wl_pointer::Event::Warp {
                 surface_x: _,
                 surface_y: _,
@@ -1525,8 +1522,7 @@ impl Dispatch<WlDataDevice, ()> for Host {
                     }
 
                     state.clipboard_offer = Some(offer);
-                    state
-                        .push_event(HostEvent::ClipboardSelection { mime_types });
+                    state.push_event(HostEvent::ClipboardSelection { mime_types });
                 } else if state.active_source.is_none() {
                     state.push_event(HostEvent::ClipboardClear);
                 }
@@ -1558,8 +1554,7 @@ impl Dispatch<WlDataSource, ()> for Host {
                 if state.active_source.as_ref() == Some(proxy)
                     && mime_type != state.clipboard_sentinel
                 {
-                    state
-                        .push_event(HostEvent::ClipboardSend { mime_type, fd });
+                    state.push_event(HostEvent::ClipboardSend { mime_type, fd });
                 }
             }
             wl_data_source::Event::Cancelled if state.active_source.as_ref() == Some(proxy) => {
@@ -1581,23 +1576,40 @@ fn to_physical(logical: Size<i32, Logical>, scale_120: i32) -> Size<i32, Physica
 const DEFAULT_CURSOR_SIZE: u32 = 24;
 
 fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, SpyglassError> {
-    let cursor_theme = CursorTheme::load(
-        &config
-            .theme
-            .clone()
-            .unwrap_or_else(|| "default".to_string()),
-    );
+    if let Some(size) = config.size
+        && size <= 0
+    {
+        return Err(SpyglassError::InvalidCursorConfig {
+            field: "cursor-size",
+            value: "0".to_string(),
+            reason: "cursor size must be greater than 0".to_string(),
+        });
+    }
 
-    let icon_path = config
-        .icon
+    let theme_name = config
+        .theme
         .clone()
-        .map_or_else(
-            || vec!["default".to_string(), "left_ptr".to_string()],
-            |x| vec![x, "default".to_string(), "left_ptr".to_string()],
-        )
-        .into_iter()
-        .find_map(|x| cursor_theme.load_icon(&x))
-        .ok_or_else(|| SpyglassError::NoCursorIconError(config.clone()))?;
+        .unwrap_or_else(|| "default".to_string());
+    let cursor_theme = CursorTheme::load(&theme_name);
+
+    let icon_path = if let Some(ref icon) = config.icon {
+        cursor_theme
+            .load_icon(icon)
+            .ok_or_else(|| SpyglassError::InvalidCursorConfig {
+                field: "cursor-icon",
+                value: icon.clone(),
+                reason: format!("icon not found in cursor theme `{theme_name}`"),
+            })?
+    } else {
+        ["default", "left_ptr"]
+            .into_iter()
+            .find_map(|x| cursor_theme.load_icon(x))
+            .ok_or_else(|| SpyglassError::InvalidCursorConfig {
+                field: "cursor-theme",
+                value: theme_name.clone(),
+                reason: "theme has no `default` or `left_ptr` cursor icon".to_string(),
+            })?
+    };
 
     let cursor_data = fs::read(icon_path)?;
     let cursor_images = parse_xcursor(&cursor_data)

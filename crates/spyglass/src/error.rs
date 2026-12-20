@@ -115,6 +115,14 @@ pub enum SpyglassError {
     #[diagnostic()]
     BindingParseError { string: String, error: String },
 
+    #[error("invalid cursor `{field}` ({value:?}): {reason}")]
+    #[diagnostic()]
+    InvalidCursorConfig {
+        field: &'static str,
+        value: String,
+        reason: String,
+    },
+
     #[error("could not find load suitable cursor icon with config {0:?}")]
     #[diagnostic()]
     NoCursorIconError(CursorConfig),
