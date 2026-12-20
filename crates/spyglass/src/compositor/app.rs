@@ -30,6 +30,7 @@ use wayland_client::{
 };
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
+use backend_kdl::schema::XkbLayout;
 use crate::{
     compositor::{
         guest::{Guest, ServerClient},
@@ -200,6 +201,7 @@ pub struct App {
 
     pub(crate) last_background: Rgb<u8>,
     pub(crate) last_repeat_values: RepeatValues,
+    pub(crate) last_layout: XkbLayout,
     pub(crate) last_images: HashSet<PathBuf>,
     pub(crate) pointer_frame_forwarded: bool,
 
@@ -469,6 +471,16 @@ impl App {
         if repeat != self.last_repeat_values {
             self.last_repeat_values = repeat;
             self.guest.set_repeat(&repeat);
+        }
+
+        let layout = self.config.get_layout();
+        if layout != self.last_layout {
+            let keymap = self.config.xkb_state.lock().unwrap().apply_layout(&layout)?;
+            self.last_layout = layout;
+            if let Some(keymap_str) = keymap {
+                self.config.rebuild_bindings()?;
+                self.guest.handle(HostEvent::KeyboardKeymap(keymap_str));
+            }
         }
 
         let images = self.config.image_paths();

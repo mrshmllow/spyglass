@@ -1,5 +1,6 @@
 use std::fmt::{self, Debug};
 
+use backend_kdl::schema::XkbLayout;
 pub use backend_kdl::binding::{KeyTarget, Modifiers, PlainBindingSpec, WildCardBindingSpec};
 use xkbcommon::xkb::{self, Keysym};
 
@@ -9,6 +10,8 @@ pub struct XkbState {
     ctx: xkb::Context,
     keymap: Option<xkb::Keymap>,
     state: Option<xkb::State>,
+    host_keymap: Option<String>,
+    layout_override: Option<XkbLayout>,
 }
 
 #[derive(PartialEq, Clone, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -30,6 +33,8 @@ impl XkbState {
             ctx: xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
             keymap: None,
             state: None,
+            host_keymap: None,
+            layout_override: None,
         }
     }
 
@@ -37,7 +42,7 @@ impl XkbState {
         self.keymap.is_some() && self.state.is_some()
     }
 
-    pub fn set_keymap(&mut self, fd: std::os::fd::OwnedFd, size: u32) -> String {
+    pub fn set_keymap(&mut self, fd: std::os::fd::OwnedFd, size: u32) -> Option<String> {
         let keymap = unsafe {
             xkb::Keymap::new_from_fd(
                 &self.ctx,
@@ -50,13 +55,65 @@ impl XkbState {
         .ok()
         .flatten()
         .expect("bad keymap");
-        self.state = Some(xkb::State::new(&keymap));
-
         let string = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+        self.host_keymap = Some(string.clone());
 
+        if self.layout_override.is_none() {
+            self.state = Some(xkb::State::new(&keymap));
+            self.keymap = Some(keymap);
+            Some(string)
+        } else {
+            None
+        }
+    }
+
+    pub fn apply_layout(&mut self, layout: &XkbLayout) -> Result<Option<String>, SpyglassError> {
+        let is_default = layout.layout == "default" && layout.options.is_none();
+        if is_default {
+            self.layout_override = None;
+            if let Some(ref host_str) = self.host_keymap {
+                let keymap = xkb::Keymap::new_from_string(
+                    &self.ctx,
+                    host_str.clone(),
+                    xkb::KEYMAP_FORMAT_TEXT_V1,
+                    xkb::KEYMAP_COMPILE_NO_FLAGS,
+                )
+                .ok_or_else(|| SpyglassError::BindingParseError {
+                    string: "host keymap".to_string(),
+                    error: "failed to compile host keymap".to_string(),
+                })?;
+                self.state = Some(xkb::State::new(&keymap));
+                self.keymap = Some(keymap);
+                return Ok(Some(host_str.clone()));
+            }
+            self.state = None;
+            self.keymap = None;
+            return Ok(None);
+        }
+
+        let xkb_layout = if layout.layout == "default" {
+            ""
+        } else {
+            layout.layout.as_str()
+        };
+        let keymap = xkb::Keymap::new_from_names(
+            &self.ctx,
+            "",
+            "",
+            xkb_layout,
+            "",
+            layout.options.clone(),
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .ok_or_else(|| SpyglassError::BindingParseError {
+            string: format!("{layout:?}"),
+            error: "failed to compile configured xkb layout".to_string(),
+        })?;
+        let string = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+        self.state = Some(xkb::State::new(&keymap));
         self.keymap = Some(keymap);
-
-        string
+        self.layout_override = Some(layout.clone());
+        Ok(Some(string))
     }
 
     pub fn update_mods(&mut self, depressed: u32, latched: u32, locked: u32, group: u32) {

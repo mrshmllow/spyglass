@@ -1189,8 +1189,10 @@ impl Dispatch<WlKeyboard, ()> for Host {
                     return;
                 }
 
-                let keymap_string = state.xkb_state.lock().unwrap().set_keymap(fd, size);
-                state.push_event(HostEvent::KeyboardKeymap(keymap_string));
+                let keymap = state.xkb_state.lock().unwrap().set_keymap(fd, size);
+                if let Some(keymap_string) = keymap {
+                    state.push_event(HostEvent::KeyboardKeymap(keymap_string));
+                }
             }
             wl_keyboard::Event::Enter { keys, serial, .. } => {
                 state.push_event(HostEvent::KeyboardEnter { _keys: keys });
