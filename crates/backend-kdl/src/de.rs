@@ -14,7 +14,10 @@ use crate::schema::{ConfigDoc, parse_config_doc};
 use crate::types::{ConfigError, LocatedError};
 
 pub fn parse_config(src: &str, name: String) -> Result<ConfigDoc, ConfigError> {
-    let doc: KdlDocument = src.parse()?;
+    let doc: KdlDocument = src.parse().map_err(|source| ConfigError::KdlSyntax {
+        path: name.clone(),
+        source,
+    })?;
 
     parse_config_doc(&doc).map_err(|err| err.with_source(name, src).into())
 }

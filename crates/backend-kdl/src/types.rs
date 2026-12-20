@@ -1,19 +1,29 @@
+use std::path::PathBuf;
+
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use thiserror::Error;
 
 #[derive(Debug, Error, Diagnostic)]
 pub enum ConfigError {
-    #[error(transparent)]
+    #[error("failed to read config file `{}`: {source}", path.display())]
     #[diagnostic()]
-    IoError(#[from] std::io::Error),
+    IoError {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 
     #[error("could not get HOME")]
     #[diagnostic()]
     HomeError,
 
-    #[error("error parsing")]
-    #[diagnostic(transparent)]
-    KdlSyntax(#[from] kdl::KdlError),
+    #[error("error parsing `{path}`")]
+    #[diagnostic()]
+    KdlSyntax {
+        path: String,
+        #[diagnostic_source]
+        source: kdl::KdlError,
+    },
 
     #[error(transparent)]
     #[diagnostic(transparent)]
