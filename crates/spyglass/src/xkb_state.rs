@@ -1,7 +1,7 @@
 use std::fmt::{self, Debug};
 
-use backend_kdl::schema::XkbLayout;
 pub use backend_kdl::binding::{KeyTarget, Modifiers, PlainBindingSpec, WildCardBindingSpec};
+use backend_kdl::schema::XkbLayout;
 use xkbcommon::xkb::{self, Keysym};
 
 use crate::error::SpyglassError;

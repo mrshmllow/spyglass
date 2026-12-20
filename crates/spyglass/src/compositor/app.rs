@@ -30,7 +30,6 @@ use wayland_client::{
 };
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
 
-use backend_kdl::schema::XkbLayout;
 use crate::{
     compositor::{
         guest::{Guest, ServerClient},
@@ -44,6 +43,7 @@ use crate::{
     image_thread::{ImageLoaderMsg, LoadImageResult, LoadImagesRequest},
     xkb_state::{Modifiers, PlainBinding},
 };
+use backend_kdl::schema::XkbLayout;
 
 pub const SPYGLASS_CLIPBOARD_MIME: &str = "application/x-spyglass-clipboard";
 const ANIMATION_TICK: Duration = Duration::from_millis(33);
@@ -479,7 +479,12 @@ impl App {
 
         let layout = self.config.get_layout();
         if layout != self.last_layout {
-            let keymap = self.config.xkb_state.lock().unwrap().apply_layout(&layout)?;
+            let keymap = self
+                .config
+                .xkb_state
+                .lock()
+                .unwrap()
+                .apply_layout(&layout)?;
             self.last_layout = layout;
             if let Some(keymap_str) = keymap {
                 self.config.rebuild_bindings()?;
@@ -499,7 +504,10 @@ impl App {
         }
 
         if let Err(err) = self.sync_cursor_shape() {
-            error!(?err, "failed to apply cursor config; keeping previous cursor");
+            error!(
+                ?err,
+                "failed to apply cursor config; keeping previous cursor"
+            );
         }
 
         Ok(())
@@ -652,10 +660,7 @@ impl App {
             _ => return Ok(()),
         };
 
-        if pressed
-            && !pointer_locked
-            && self.host.presenter.egui_context.wants_pointer_input()
-        {
+        if pressed && !pointer_locked && self.host.presenter.egui_context.wants_pointer_input() {
             self.egui_swallowed.insert(button);
             return Ok(());
         }
@@ -713,10 +718,7 @@ impl App {
             _ => return Ok(()),
         };
 
-        if pressed
-            && !pointer_locked
-            && self.host.presenter.egui_context.wants_keyboard_input()
-        {
+        if pressed && !pointer_locked && self.host.presenter.egui_context.wants_keyboard_input() {
             self.egui_swallowed.insert(key);
             return Ok(());
         }

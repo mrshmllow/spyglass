@@ -7,8 +7,8 @@ mod pointer;
 mod satellite;
 mod x11_bridge;
 
-use std::collections::{HashMap, HashSet};
 use backend_kdl::schema::XkbLayout;
+use std::collections::{HashMap, HashSet};
 use std::process::{Command, Stdio};
 
 use calloop::EventLoop;
