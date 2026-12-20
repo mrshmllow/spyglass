@@ -4,10 +4,9 @@ on:
   push:
     branches:
       - trunk
+  pull_request:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 jobs:
   check:
     runs-on: ubuntu-latest
