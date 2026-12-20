@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fmt::Display;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -170,11 +170,12 @@ impl<'a> NodeReader<'a> {
     pub fn new(node: &'a KdlNode) -> Result<Self, LocatedError> {
         let mut args = VecDeque::new();
         let mut props: Vec<(&'a str, &'a KdlEntry)> = Vec::new();
+        let mut seen_props = HashSet::new();
 
         for entry in node.entries() {
             if let Some(name) = entry.name() {
                 let key = name.value();
-                if props.iter().any(|(existing, _)| *existing == key) {
+                if !seen_props.insert(key) {
                     return Err(LocatedError::new(
                         format!("duplicate property `{key}` on `{}`", node.name().value()),
                         entry.span(),
