@@ -16,7 +16,7 @@ build-options:
   env:
     CARGO_HOME: /run/build/spyglass/cargo
 modules:
-   # xwayland dep
+  # xwayland dep
   - name: libfontenc
     buildsystem: autotools
     sources:
@@ -25,7 +25,6 @@ modules:
         sha256: 9d8392705cb10803d5fe1d27d236cbab3f664e26841ce01916bbbe430cf273e2
     cleanup:
       - /include
-
   # xwayland dep
   - name: libxcvt
     buildsystem: meson
@@ -36,7 +35,6 @@ modules:
     cleanup:
       - /share/man
       - /include
-
   # xwayland dep
   - name: libxfont2
     buildsystem: autotools
@@ -46,7 +44,6 @@ modules:
         sha256: f042a370666815e7b941e9b7019024755bd1c6c2954afbfa515af378251799e2
     cleanup:
       - /include
-
   # xwayland dep
   - name: wayland
     buildsystem: meson
@@ -61,7 +58,6 @@ modules:
       - /include
       - /share/aclocal
       - /share/man
-
   # xwayland deps
   - name: wayland-protocols
     buildsystem: meson
@@ -72,7 +68,6 @@ modules:
         commit: a8d65d7f121497ddd0d10f620f4284896ab80aff
     cleanup:
       - /share/pkgconfig
-
   - name: xwayland
     buildsystem: meson
     config-opts:
@@ -90,7 +85,6 @@ modules:
       - /include
       - /lib/pkgconfig
       - /share/man
-
   - name: xwayland-satellite
     buildsystem: simple
     build-options:
@@ -103,13 +97,11 @@ modules:
       - cargo --offline fetch --manifest-path Cargo.toml
       - cargo --offline build --release
       - install -Dm755 target/release/xwayland-satellite -t /app/extensions/spyglass/bin
-
     sources:
       - type: git
         url: https://github.com/Supreeeme/xwayland-satellite.git
         tag: v0.8.3
       - cargo-sources-xwayland-satellite.json
-
   - name: spyglass
     buildsystem: simple
     build-commands:
