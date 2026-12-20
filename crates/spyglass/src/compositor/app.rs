@@ -471,8 +471,6 @@ impl App {
             self.guest.set_repeat(&repeat);
         }
 
-        self.sync_cursor_shape()?;
-
         let images = self.config.image_paths();
         if images != self.last_images {
             self.last_images.clone_from(&images);
@@ -482,6 +480,10 @@ impl App {
 
         if self.config.take_visual_dirty() || self.config.debug_enabled() {
             self.host.dirty = true;
+        }
+
+        if let Err(err) = self.sync_cursor_shape() {
+            error!(?err, "failed to apply cursor config; keeping previous cursor");
         }
 
         Ok(())
@@ -778,7 +780,9 @@ impl App {
                     self.config.set_canvas_size(size);
 
                     // a scale in the reconfigure change can affect the cursor size selection
-                    self.sync_cursor_shape()?;
+                    if let Err(err) = self.sync_cursor_shape() {
+                        error!(?err, "failed to apply cursor config on configure");
+                    }
 
                     let resolution_override = self.config.get_resolution_override();
                     self.resolution_override = resolution_override;
