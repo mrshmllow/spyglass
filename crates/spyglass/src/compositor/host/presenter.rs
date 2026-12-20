@@ -186,40 +186,14 @@ impl HostPresenter {
                 self.renderer
                     .render(&mut target, host_size.0, Transform::Flipped180)?;
 
-            frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
-
-            // split the objects into too sides, before and after minecraft
-            // minecraft is a virutal object with index 0.
-            let split = objects.partition_point(|obj| obj.depth() < 0);
-            for object in &objects[..split] {
-                draw_scene_object(
-                    &mut frame,
-                    object,
-                    textures.main.as_ref(),
-                    &self.image_textures,
-                    &textures.overlays,
-                    host_size.0,
-                )?;
-            }
-
-            if let Some(ref guest_texture) = textures.main {
-                draw_main_guest_quad(&mut frame, guest_texture, host_size.0)?;
-            }
-
-            for object in &objects[split..] {
-                draw_scene_object(
-                    &mut frame,
-                    object,
-                    textures.main.as_ref(),
-                    &self.image_textures,
-                    &textures.overlays,
-                    host_size.0,
-                )?;
-            }
-
-            for overlay in &textures.unmanaged_overlays {
-                draw_overlay_guest_quad(&mut frame, overlay, host_size.0)?;
-            }
+            render_scene_to_frame(
+                &mut frame,
+                host_size,
+                objects,
+                bg_colour,
+                textures,
+                &self.image_textures,
+            )?;
 
             if !egui_data.is_empty() || num_images_lading.is_some() || !has_guest_texture {
                 self.egui_context.render_config_egui(
@@ -301,6 +275,53 @@ impl HostPresenter {
 
         Ok(())
     }
+}
+
+// renders the scene to a generic target
+fn render_scene_to_frame(
+    frame: &mut GlowFrame,
+    host_size: (Size<i32, Physical>, Size<i32, Logical>),
+    objects: &[SceneObject],
+    bg_colour: Rgb<u8>,
+    textures: &OverlayTextures,
+    image_textures: &HashMap<PathBuf, CachedImage>,
+) -> Result<(), SpyglassError> {
+    frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
+
+    // split the objects into too sides, before and after minecraft
+    // minecraft is a virutal object with index 0.
+    let split = objects.partition_point(|obj| obj.depth() < 0);
+    for object in &objects[..split] {
+        draw_scene_object(
+            frame,
+            object,
+            textures.main.as_ref(),
+            image_textures,
+            &textures.overlays,
+            host_size.0,
+        )?;
+    }
+
+    if let Some(ref guest_texture) = textures.main {
+        draw_main_guest_quad(frame, guest_texture, host_size.0)?;
+    }
+
+    for object in &objects[split..] {
+        draw_scene_object(
+            frame,
+            object,
+            textures.main.as_ref(),
+            image_textures,
+            &textures.overlays,
+            host_size.0,
+        )?;
+    }
+
+    for overlay in &textures.unmanaged_overlays {
+        draw_overlay_guest_quad(frame, overlay, host_size.0)?;
+    }
+
+    Ok(())
 }
 
 /// draws an overlay texture (aka, ninb)
