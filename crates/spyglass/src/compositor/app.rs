@@ -201,6 +201,7 @@ pub struct App {
     pub(crate) last_background: Rgb<u8>,
     pub(crate) last_repeat_values: RepeatValues,
     pub(crate) last_images: HashSet<PathBuf>,
+    pub(crate) pointer_frame_forwarded: bool,
 
     pub(crate) image_loader_sender: mpsc::Sender<ImageLoaderMsg>,
 
@@ -650,6 +651,7 @@ impl App {
         self.apply_config_changes()?;
 
         if !pressed && self.release_remap_hold(button, time) {
+            self.pointer_frame_forwarded = true;
             return Ok(());
         }
 
@@ -662,10 +664,14 @@ impl App {
                 && let Some(remap) = self.config.lookup_remap(&binding).cloned()
             {
                 self.press_remapped_input(&binding, &remap, time);
+                if is_pointer_button(remap.evdev_key) {
+                    self.pointer_frame_forwarded = true;
+                }
                 return Ok(());
             }
         }
 
+        self.pointer_frame_forwarded = true;
         self.guest.handle(HostEvent::PointerButton {
             time,
             button,
@@ -810,6 +816,15 @@ impl App {
                 HostEvent::KeyboardKey { key, state, time } => {
                     self.handle_keyboard_key(key, state, time, now)?;
                 }
+                HostEvent::PointerFrame => {
+                    let had_forwarded = std::mem::take(&mut self.pointer_frame_forwarded);
+                    if had_forwarded
+                        || self.host.is_pointer_locked()
+                        || !self.host.presenter.egui_context.wants_pointer_input()
+                    {
+                        self.guest.handle(HostEvent::PointerFrame);
+                    }
+                }
                 ev if ev.is_pointer_input()
                     && !self.host.is_pointer_locked()
                     && self.host.presenter.egui_context.wants_pointer_input() => {}
@@ -829,7 +844,12 @@ impl App {
                         });
                     }
                 }
-                ev => self.guest.handle(ev),
+                ev => {
+                    if ev.is_pointer_input() {
+                        self.pointer_frame_forwarded = true;
+                    }
+                    self.guest.handle(ev);
+                }
             }
         }
 
