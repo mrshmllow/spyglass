@@ -625,6 +625,7 @@ impl App {
         time: u32,
         button: u32,
         state: ButtonState,
+        pointer_locked: bool,
         now: Instant,
     ) -> Result<(), SpyglassError> {
         let pressed = match state {
@@ -634,7 +635,7 @@ impl App {
         };
 
         if pressed
-            && !self.host.is_pointer_locked()
+            && !pointer_locked
             && self.host.presenter.egui_context.wants_pointer_input()
         {
             self.egui_swallowed.insert(button);
@@ -685,6 +686,7 @@ impl App {
         key: u32,
         state: KeyState,
         time: u32,
+        pointer_locked: bool,
         now: Instant,
     ) -> Result<(), SpyglassError> {
         let pressed = match state {
@@ -694,7 +696,7 @@ impl App {
         };
 
         if pressed
-            && !self.host.is_pointer_locked()
+            && !pointer_locked
             && self.host.presenter.egui_context.wants_keyboard_input()
         {
             self.egui_swallowed.insert(key);
@@ -769,7 +771,7 @@ impl App {
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         let now = Instant::now();
 
-        for ev in self.host.drain_events() {
+        for (ev, pointer_locked) in self.host.drain_events() {
             match ev {
                 HostEvent::Configure { size, ref states } => {
                     self.host_size = Some(size);
@@ -811,22 +813,22 @@ impl App {
                     button,
                     state,
                 } => {
-                    self.handle_pointer_button(time, button, state, now)?;
+                    self.handle_pointer_button(time, button, state, pointer_locked, now)?;
                 }
                 HostEvent::KeyboardKey { key, state, time } => {
-                    self.handle_keyboard_key(key, state, time, now)?;
+                    self.handle_keyboard_key(key, state, time, pointer_locked, now)?;
                 }
                 HostEvent::PointerFrame => {
                     let had_forwarded = std::mem::take(&mut self.pointer_frame_forwarded);
                     if had_forwarded
-                        || self.host.is_pointer_locked()
+                        || pointer_locked
                         || !self.host.presenter.egui_context.wants_pointer_input()
                     {
                         self.guest.handle(HostEvent::PointerFrame);
                     }
                 }
                 ev if ev.is_pointer_input()
-                    && !self.host.is_pointer_locked()
+                    && !pointer_locked
                     && self.host.presenter.egui_context.wants_pointer_input() => {}
                 HostEvent::PointerRelativeMotion {
                     delta,
