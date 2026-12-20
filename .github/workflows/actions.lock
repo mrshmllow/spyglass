@@ -6,9 +6,11 @@ workflows:
     '.github/workflows/build.yml':
         - 'actions/checkout@v7.0.1'
         - 'cachix/install-nix-action@v32.1.1'
+        - 'mic92/niks3-action@v1.1.0'
     '.github/workflows/checks.yml':
         - 'actions/checkout@v7.0.1'
         - 'cachix/install-nix-action@v32.1.1'
+        - 'mic92/niks3-action@v1.1.0'
     '.github/workflows/docs.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/configure-pages@v6.0.0'
@@ -48,3 +50,8 @@ dependencies:
         commit: 'sha1-f0447bf06aa65bf41cbcb8dc59be1676534b620c'
         owner_id: 36824654
         repo_id: 212301524
+    'mic92/niks3-action@v1.1.0':
+        ref: 'v1.1.0'
+        commit: 'sha1-12d3e320b2a99b7938f9634bd337cd9fec104609'
+        owner_id: 96200
+        repo_id: 1234569622
