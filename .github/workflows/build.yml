@@ -4,12 +4,11 @@ on:
   push:
     branches:
       - trunk
+  pull_request:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 jobs:
-  build:
+  build-nix:
     runs-on: ubuntu-latest
     steps:
       - uses: cachix/install-nix-action@v32.1.1
@@ -22,3 +21,16 @@ jobs:
         with:
           persist-credentials: false
       - run: nix build -v -L .#spyglass
+  build-flatpak:
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11@sha256:af391322d1fa15acc060a27d7aaf61ae548aad8625856ae94f064c51e25bd515
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: spyglass.flatpak
+          manifest-path: ./package/org.prismlauncher.PrismLauncher.Extension.spyglass.yml
