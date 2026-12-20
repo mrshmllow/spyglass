@@ -304,19 +304,20 @@ impl ConfigEngine {
         }
     }
 
-    pub(crate) fn set_game_state(&mut self, next: State, now: Instant) {
+    pub(crate) fn set_game_state(&mut self, next: Option<State>, now: Instant) {
         let prev = self.state.game_state;
-        if prev == Some(next) {
+        if prev == next {
             return;
         }
 
-        self.state.game_state = Some(next);
+        self.state.game_state = next;
 
         let prev_state = prev.unwrap_or_else(State::empty);
-        let left = prev_state & !next;
-        let entered = next & !prev_state;
+        let next_state = next.unwrap_or_else(State::empty);
+        let left = prev_state & !next_state;
+        let entered = next_state & !prev_state;
         let was_in_world = prev.is_some_and(|s| !s.is_empty() && !s.contains(State::NO_WORLD));
-        let is_in_world = !next.is_empty() && !next.contains(State::NO_WORLD);
+        let is_in_world = next.is_some_and(|s| !s.is_empty() && !s.contains(State::NO_WORLD));
 
         self.apply_event_matching(now, |ev| matches!(ev, Event::Leave(s) if left.contains(s)));
         if was_in_world && !is_in_world {
@@ -645,5 +646,28 @@ mod tests {
             ),
             Some(0)
         );
+    }
+
+    #[test]
+    fn clearing_game_state_withdraws_while_layer() {
+        let doc = backend_kdl::schema::parse_config_doc(
+            &r#"
+            while "in-game" {
+                resolution w=350 h=1100
+            }
+            "#
+            .parse()
+            .unwrap(),
+        )
+        .unwrap();
+        let mut engine = ConfigEngine::from_doc(doc);
+        engine.set_canvas_size(Size::new(1920, 1080));
+        let now = Instant::now();
+
+        engine.set_game_state(Some(State::IN_GAME), now);
+        assert_eq!(engine.get_resolution_override(), Some(Size::new(350, 1100)));
+
+        engine.set_game_state(None, now);
+        assert_eq!(engine.get_resolution_override(), None);
     }
 }
