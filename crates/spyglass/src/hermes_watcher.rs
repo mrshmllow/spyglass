@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     io::BufReader,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use tracing::info;
 
@@ -12,10 +12,16 @@ use tracing::error;
 
 use crate::{compositor::app::App, error::SpyglassError};
 
+pub enum HermesUpdate {
+    State(State),
+    Cleared,
+}
+
 pub struct HermesWatcher {
     pid: u32,
 
     pid_instance_dir: PathBuf,
+    watched_state_dir: Option<PathBuf>,
 
     watcher: RecommendedWatcher,
 
@@ -42,9 +48,14 @@ impl HermesWatcher {
                     .as_mut()
                     .map(|watcher| watcher.event(&event));
                 match res {
-                    Some(Ok(Some(state))) => {
-                        if let Err(err) = c.handle_hermes_state(&state) {
+                    Some(Ok(Some(HermesUpdate::State(state)))) => {
+                        if let Err(err) = c.handle_hermes_state(Some(&state)) {
                             error!(?err, "failed to apply hermes state update");
+                        }
+                    }
+                    Some(Ok(Some(HermesUpdate::Cleared))) => {
+                        if let Err(err) = c.handle_hermes_state(None) {
+                            error!(?err, "failed to clear hermes state");
                         }
                     }
                     Some(Ok(None)) | None => {}
@@ -63,6 +74,7 @@ impl HermesWatcher {
             info: None,
             last_state: None,
             pid_instance_dir,
+            watched_state_dir: None,
         }))
     }
 
@@ -70,42 +82,82 @@ impl HermesWatcher {
         self.pid_instance_dir.join(format!("{}.json", self.pid))
     }
 
-    pub fn event(&mut self, event: &notify::Event) -> Result<Option<State>, SpyglassError> {
-        if !event.kind.is_create() && !event.kind.is_modify() {
+    fn unwatch_state_dir(&mut self) {
+        if let Some(old_dir) = self.watched_state_dir.take()
+            && old_dir != self.pid_instance_dir
+        {
+            let _ = self.watcher.unwatch(&old_dir);
+        }
+    }
+
+    pub fn event(&mut self, event: &notify::Event) -> Result<Option<HermesUpdate>, SpyglassError> {
+        if !event.kind.is_create() && !event.kind.is_modify() && !event.kind.is_remove() {
             return Ok(None);
         }
 
         let pid_path = self.get_pid_json();
 
-        if event.paths.contains(&pid_path) && fs::exists(&pid_path)? {
-            let file = File::open(&pid_path)?;
-            let reader = BufReader::new(file);
-            let next_info = InstanceInfo::from_reader(reader)?;
+        if event.paths.contains(&pid_path) {
+            if fs::exists(&pid_path)? {
+                let file = File::open(&pid_path)?;
+                let reader = BufReader::new(file);
+                let next_info = InstanceInfo::from_reader(reader)?;
 
-            if let Some(ref info) = next_info {
-                let should_watch = self
-                    .info
-                    .as_ref()
-                    .is_none_or(|prev| prev.get_state_path() != info.get_state_path());
-                if should_watch {
-                    self.watcher
-                        .watch(&info.get_state_path(), RecursiveMode::NonRecursive)?;
+                if let Some(ref info) = next_info {
+                    let state_path = info.get_state_path();
+                    let watch_target = state_path
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map_or_else(|| state_path.clone(), Path::to_path_buf);
+
+                    if self.watched_state_dir.as_ref() != Some(&watch_target) {
+                        self.unwatch_state_dir();
+                        self.watcher
+                            .watch(&watch_target, RecursiveMode::NonRecursive)?;
+                        self.watched_state_dir = Some(watch_target);
+                    }
+                } else {
+                    self.unwatch_state_dir();
+                }
+
+                self.info = next_info;
+            } else {
+                self.unwatch_state_dir();
+                self.info = None;
+                if self.last_state.take().is_some() {
+                    info!("hermes pid file removed! clearing game state");
+                    return Ok(Some(HermesUpdate::Cleared));
                 }
             }
-
-            self.info = next_info;
         }
 
         if let Some(ref info) = self.info {
             let state_path = info.get_state_path();
-            if (event.paths.contains(&pid_path) || event.paths.contains(&state_path))
-                && fs::exists(&state_path)?
-            {
-                let state = State::parse_state(info)?;
-                self.last_state = Some(state);
-                info!(state = ?self.last_state);
-                return Ok(self.last_state.clone());
+            if event.paths.contains(&pid_path) || event.paths.contains(&state_path) {
+                if fs::exists(&state_path)? {
+                    match State::parse_state(info) {
+                        Ok(state) => {
+                            self.last_state = Some(state.clone());
+                            info!(state = ?self.last_state);
+
+                            return Ok(Some(HermesUpdate::State(state)));
+                        }
+                        Err(err) => {
+                            if self.last_state.take().is_some() {
+                                error!(?err, "failed to parse hermes state! clearing game state");
+                                return Ok(Some(HermesUpdate::Cleared));
+                            }
+
+                            return Err(err.into());
+                        }
+                    }
+                } else if self.last_state.take().is_some() {
+                    info!("hermes state file removed! clearing game state");
+                    return Ok(Some(HermesUpdate::Cleared));
+                }
             }
+        } else if self.last_state.take().is_some() {
+            return Ok(Some(HermesUpdate::Cleared));
         }
 
         Ok(None)

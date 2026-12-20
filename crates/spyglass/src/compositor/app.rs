@@ -345,25 +345,29 @@ impl App {
 
     pub(crate) fn handle_hermes_state(
         &mut self,
-        state: &hermes::State,
+        state: Option<&hermes::State>,
     ) -> Result<(), SpyglassError> {
-        let mut mapped = backend_kdl::schema::State::empty();
+        let mapped = state.map(|state| {
+            let mut mapped = backend_kdl::schema::State::empty();
 
-        if state.world.is_some() && !state.screen.is_pause {
-            if state.screen.class.is_some() {
-                mapped |= backend_kdl::schema::State::IN_GUI
-            } else {
-                mapped |= backend_kdl::schema::State::IN_GAME
+            if state.world.is_some() && !state.screen.is_pause {
+                if state.screen.class.is_some() {
+                    mapped |= backend_kdl::schema::State::IN_GUI;
+                } else {
+                    mapped |= backend_kdl::schema::State::IN_GAME;
+                }
             }
-        }
 
-        if state.world.is_some() && state.screen.is_pause {
-            mapped |= backend_kdl::schema::State::PAUSED
-        }
+            if state.world.is_some() && state.screen.is_pause {
+                mapped |= backend_kdl::schema::State::PAUSED;
+            }
 
-        if state.world.is_none() {
-            mapped |= backend_kdl::schema::State::NO_WORLD
-        }
+            if state.world.is_none() {
+                mapped |= backend_kdl::schema::State::NO_WORLD;
+            }
+
+            mapped
+        });
 
         self.config.set_game_state(mapped, Instant::now());
         self.schedule_wakeup(self.config.next_wakeup())?;
