@@ -742,18 +742,15 @@ impl App {
     }
 
     fn handle_keyboard_leave(&mut self) {
-        let released_buttons: Vec<u32> = self
+        let keyboard_holds: Vec<u32> = self
             .remap_holds
-            .extract_if(|&src, _| !is_pointer_button(src))
-            .filter_map(|(_, hold)| is_pointer_button(hold.dst).then_some(hold.dst))
+            .keys()
+            .copied()
+            .filter(|&src| !is_pointer_button(src))
             .collect();
 
-        for button in released_buttons {
-            self.guest.handle(HostEvent::PointerButton {
-                time: 0,
-                button,
-                state: ButtonState::Released,
-            });
+        for code in keyboard_holds {
+            self.release_remap_hold(code, 0);
         }
 
         self.active_actions
