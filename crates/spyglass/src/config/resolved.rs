@@ -140,9 +140,11 @@ fn resolve_offset(value: i32, kind: ScalarKind, outer: Size<i32, Physical>) -> i
 }
 
 fn resolve_resolution(res: &Resolution, canvas_size: Size<i32, Physical>) -> (u32, u32) {
+    let (w_kind, w_val) = res.w.unwrap_or((ScalarKind::WPercent, 100));
+    let (h_kind, h_val) = res.h.unwrap_or((ScalarKind::HPercent, 100));
     (
-        resolve_scalar(res.w.1, res.w.0, canvas_size),
-        resolve_scalar(res.h.1, res.h.0, canvas_size),
+        resolve_scalar(w_val, w_kind, canvas_size),
+        resolve_scalar(h_val, h_kind, canvas_size),
     )
 }
 
@@ -452,29 +454,57 @@ impl ResolvedView {
 
         let mut input = Input::default();
         let mut theme = Theme::default();
-        let mut raw_resolution = None;
+        let mut res_w = None;
+        let mut res_h = None;
         let mut clear_remaps = false;
 
         for layer in &active_layers {
             if let Some(ref layer_input) = layer.input {
-                input.layout.clone_from(&layer_input.layout);
-                input.repeat_rate = layer_input.repeat_rate;
-                input.repeat_delay = layer_input.repeat_delay;
-                input.sensitivity = layer_input.sensitivity;
+                if let Some(ref layout) = layer_input.layout {
+                    input.layout.clone_from(layout);
+                }
+                if let Some(repeat_rate) = layer_input.repeat_rate {
+                    input.repeat_rate = repeat_rate;
+                }
+                if let Some(repeat_delay) = layer_input.repeat_delay {
+                    input.repeat_delay = repeat_delay;
+                }
+                if let Some(sensitivity) = layer_input.sensitivity {
+                    input.sensitivity = sensitivity;
+                }
             }
 
             if let Some(ref layer_theme) = layer.theme {
-                theme.clone_from(layer_theme);
+                if let Some(background) = layer_theme.background {
+                    theme.background = background;
+                }
+                if let Some(ref cursor_theme) = layer_theme.cursor_theme {
+                    theme.cursor_theme = Some(cursor_theme.clone());
+                }
+                if let Some(ref cursor_icon) = layer_theme.cursor_icon {
+                    theme.cursor_icon = Some(cursor_icon.clone());
+                }
+                if let Some(cursor_size) = layer_theme.cursor_size {
+                    theme.cursor_size = Some(cursor_size);
+                }
             }
 
             if let Some(ref layer_res) = layer.resolution {
-                raw_resolution = Some(layer_res);
+                if let Some(w) = layer_res.w {
+                    res_w = Some(w);
+                }
+                if let Some(h) = layer_res.h {
+                    res_h = Some(h);
+                }
             }
 
             clear_remaps |= layer.clear_remaps;
         }
 
-        let resolution = raw_resolution.map(|res| resolve_resolution(res, canvas_size));
+        let resolution = (res_w.is_some() || res_h.is_some()).then(|| {
+            let res = Resolution { w: res_w, h: res_h };
+            resolve_resolution(&res, canvas_size)
+        });
         let guest_size = resolution.map_or_else(
             || Size::new(canvas_size.w.max(0), canvas_size.h.max(0)),
             |(w, h)| Size::new(saturate_i32(w), saturate_i32(h)),

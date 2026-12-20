@@ -65,6 +65,14 @@ impl Default for XkbLayout {
     }
 }
 
+#[derive(Debug, Default, Clone)]
+pub struct PartialInput {
+    pub layout: Option<Arc<XkbLayout>>,
+    pub repeat_rate: Option<u32>,
+    pub repeat_delay: Option<u32>,
+    pub sensitivity: Option<NonNaNFinite>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Input {
     pub layout: Arc<XkbLayout>,
@@ -82,6 +90,14 @@ impl Default for Input {
             sensitivity: 1.0.try_into().unwrap(),
         }
     }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PartialTheme {
+    pub background: Option<HexColor>,
+    pub cursor_theme: Option<String>,
+    pub cursor_icon: Option<String>,
+    pub cursor_size: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,19 +237,10 @@ impl FromStr for ScalarKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct Resolution {
-    pub w: (ScalarKind, u32),
-    pub h: (ScalarKind, u32),
-}
-
-impl Default for Resolution {
-    fn default() -> Self {
-        Self {
-            w: (ScalarKind::WPercent, 100),
-            h: (ScalarKind::HPercent, 100),
-        }
-    }
+    pub w: Option<(ScalarKind, u32)>,
+    pub h: Option<(ScalarKind, u32)>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -278,8 +285,8 @@ pub struct OnEvent {
 #[derive(Debug, Default, Clone)]
 pub struct LayerProps {
     pub uses: Vec<ComponentId>,
-    pub input: Option<Input>,
-    pub theme: Option<Theme>,
+    pub input: Option<PartialInput>,
+    pub theme: Option<PartialTheme>,
     pub resolution: Option<Resolution>,
     pub clear_remaps: bool,
 }
@@ -328,7 +335,7 @@ fn parse_xkb_layout(node: &KdlNode) -> Result<XkbLayout, LocatedError> {
     Ok(XkbLayout { layout, options })
 }
 
-fn parse_partial_input(node: &KdlNode, upper: &Input) -> Result<Input, LocatedError> {
+fn parse_partial_input(node: &KdlNode) -> Result<PartialInput, LocatedError> {
     let mut r = NodeReader::new(node)?;
     let mut layout = None;
     let mut repeat_rate = None;
@@ -352,31 +359,23 @@ fn parse_partial_input(node: &KdlNode, upper: &Input) -> Result<Input, LocatedEr
     }
 
     r.finish()?;
-    Ok(Input {
-        layout: layout.map_or_else(|| upper.layout.clone(), Arc::new),
-        repeat_rate: repeat_rate.unwrap_or(upper.repeat_rate),
-        repeat_delay: repeat_delay.unwrap_or(upper.repeat_delay),
-        sensitivity: sensitivity.unwrap_or(upper.sensitivity),
+    Ok(PartialInput {
+        layout: layout.map(Arc::new),
+        repeat_rate,
+        repeat_delay,
+        sensitivity,
     })
 }
 
-fn parse_theme(node: &KdlNode) -> Result<Theme, LocatedError> {
-    parse_partial_theme(node, &Theme::default())
-}
-
-fn parse_partial_theme(node: &KdlNode, upper: &Theme) -> Result<Theme, LocatedError> {
+fn parse_partial_theme(node: &KdlNode) -> Result<PartialTheme, LocatedError> {
     let mut r = NodeReader::new(node)?;
-    let background = r.opt_prop("background")?.unwrap_or(upper.background);
-    let cursor_theme = r
-        .opt_prop("cursor-theme")?
-        .or_else(|| upper.cursor_theme.clone());
-    let cursor_icon = r
-        .opt_prop("cursor-icon")?
-        .or_else(|| upper.cursor_icon.clone());
-    let cursor_size = r.opt_prop("cursor-size")?.or(upper.cursor_size);
+    let background = r.opt_prop("background")?;
+    let cursor_theme = r.opt_prop("cursor-theme")?;
+    let cursor_icon = r.opt_prop("cursor-icon")?;
+    let cursor_size = r.opt_prop("cursor-size")?;
     r.finish()?;
 
-    Ok(Theme {
+    Ok(PartialTheme {
         background,
         cursor_theme,
         cursor_icon,
@@ -557,11 +556,11 @@ fn parse_resolution(node: &KdlNode) -> Result<Resolution, LocatedError> {
     let mut res = Resolution::default();
 
     if let Some(entry) = r.opt_prop_entry("w") {
-        res.w = parse_dimension(entry)?;
+        res.w = Some(parse_dimension(entry)?);
     }
 
     if let Some(entry) = r.opt_prop_entry("h") {
-        res.h = parse_dimension(entry)?;
+        res.h = Some(parse_dimension(entry)?);
     }
 
     r.finish()?;
@@ -703,8 +702,6 @@ fn parse_on(
 fn parse_layer_props(
     children: &[KdlNode],
     component_ids: &HashMap<Arc<String>, ComponentId>,
-    upper_input: &Input,
-    upper_theme: &Theme,
 ) -> Result<LayerProps, LocatedError> {
     let mut uses = Vec::new();
     let mut input = None;
@@ -723,8 +720,8 @@ fn parse_layer_props(
 
                 uses.push(*id);
             }
-            "input" => set_once(&mut input, child, parse_partial_input(child, upper_input)?)?,
-            "theme" => set_once(&mut theme, child, parse_partial_theme(child, upper_theme)?)?,
+            "input" => set_once(&mut input, child, parse_partial_input(child)?)?,
+            "theme" => set_once(&mut theme, child, parse_partial_theme(child)?)?,
             "resolution" => set_once(&mut resolution, child, parse_resolution(child)?)?,
             "clear-remaps" => set_once(&mut clear_remaps, child, parse_flag_node(child)?)?,
             _ => return Err(unknown_node(child)),
@@ -743,13 +740,11 @@ fn parse_layer_props(
 fn parse_layer(
     node: &KdlNode,
     component_ids: &HashMap<Arc<String>, ComponentId>,
-    upper_input: &Input,
-    upper_theme: &Theme,
 ) -> Result<Layer, LocatedError> {
     let mut r = NodeReader::new(node)?;
     let name = r.arg("name")?;
     let group = r.opt_prop("group")?;
-    let props = parse_layer_props(r.children(), component_ids, upper_input, upper_theme)?;
+    let props = parse_layer_props(r.children(), component_ids)?;
 
     r.finish()?;
     Ok(Layer { name, group, props })
@@ -758,12 +753,10 @@ fn parse_layer(
 fn parse_while(
     node: &KdlNode,
     component_ids: &HashMap<Arc<String>, ComponentId>,
-    upper_input: &Input,
-    upper_theme: &Theme,
 ) -> Result<(State, LayerProps), LocatedError> {
     let mut r = NodeReader::new(node)?;
     let state = r.arg("state")?;
-    let props = parse_layer_props(r.children(), component_ids, upper_input, upper_theme)?;
+    let props = parse_layer_props(r.children(), component_ids)?;
 
     r.finish()?;
     Ok((state, props))
@@ -788,8 +781,8 @@ fn insert_unique<K: Eq + std::hash::Hash + std::fmt::Display, V>(
 
 #[derive(Default)]
 struct TopLevelNodes<'a> {
-    input: Option<Input>,
-    theme: Option<Theme>,
+    input: Option<PartialInput>,
+    theme: Option<PartialTheme>,
     resolution: Option<Resolution>,
     xwayland_satellite: Option<PathBuf>,
     debug: Option<bool>,
@@ -820,12 +813,8 @@ fn collect_top_level_nodes(doc: &KdlDocument) -> Result<TopLevelNodes<'_>, Locat
 
     for node in doc.nodes() {
         match node.name().value() {
-            "input" => set_once(
-                &mut top.input,
-                node,
-                parse_partial_input(node, &Input::default())?,
-            )?,
-            "theme" => set_once(&mut top.theme, node, parse_theme(node)?)?,
+            "input" => set_once(&mut top.input, node, parse_partial_input(node)?)?,
+            "theme" => set_once(&mut top.theme, node, parse_partial_theme(node)?)?,
             "resolution" => set_once(&mut top.resolution, node, parse_resolution(node)?)?,
             "xwayland-satellite" => {
                 set_once(
@@ -864,15 +853,10 @@ fn collect_top_level_nodes(doc: &KdlDocument) -> Result<TopLevelNodes<'_>, Locat
 pub fn parse_config_doc(doc: &KdlDocument) -> Result<ConfigDoc, LocatedError> {
     let top = collect_top_level_nodes(doc)?;
 
-    let default_input = Input::default();
-    let default_theme = Theme::default();
-    let upper_input = top.input.as_ref().unwrap_or(&default_input);
-    let upper_theme = top.theme.as_ref().unwrap_or(&default_theme);
-
     let mut layers = Vec::with_capacity(top.layer_nodes.len());
     let mut layer_ids = HashMap::<Arc<String>, LayerId>::new();
     for node in top.layer_nodes {
-        let layer = parse_layer(node, &top.component_ids, upper_input, upper_theme)?;
+        let layer = parse_layer(node, &top.component_ids)?;
         insert_unique(
             &mut layer_ids,
             layer.name.clone(),
@@ -886,7 +870,7 @@ pub fn parse_config_doc(doc: &KdlDocument) -> Result<ConfigDoc, LocatedError> {
     let while_layers = top
         .while_nodes
         .into_iter()
-        .map(|node| parse_while(node, &top.component_ids, upper_input, upper_theme))
+        .map(|node| parse_while(node, &top.component_ids))
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut uses = Vec::with_capacity(top.use_nodes.len());
@@ -966,8 +950,8 @@ layer "thin" group="mode" {
                 group: Some(group),
                 props: LayerProps {
                     resolution: Some(Resolution {
-                        w: (ScalarKind::WPercent, 100),
-                        h: (ScalarKind::HPercent, 28),
+                        w: Some((ScalarKind::WPercent, 100)),
+                        h: Some((ScalarKind::HPercent, 28)),
                     }),
                     ..
                 },
@@ -1017,7 +1001,7 @@ layer "two-uses" group="mode" {
                     name: n0,
                     group: None,
                     props: LayerProps {
-                        input: Some(Input { layout, .. }),
+                        input: Some(PartialInput { layout: Some(layout), .. }),
                         clear_remaps: false,
                         ..
                     },
@@ -1038,8 +1022,8 @@ layer "two-uses" group="mode" {
                         uses: u2,
                         input: Some(_),
                         resolution: Some(Resolution {
-                            w: (ScalarKind::Px, 1920),
-                            h: (ScalarKind::Px, 1080),
+                            w: Some((ScalarKind::Px, 1920)),
+                            h: Some((ScalarKind::Px, 1080)),
                         }),
                         clear_remaps: false,
                         ..
@@ -1099,11 +1083,11 @@ remap "MB5" "F3"
         assert!(!doc.debug);
         assert_matches!(
             &doc.base.input,
-            Some(Input {
-                layout,
-                repeat_rate: 60,
-                repeat_delay: 300,
-                ..
+            Some(PartialInput {
+                layout: Some(layout),
+                repeat_rate: Some(60),
+                repeat_delay: None,
+                sensitivity: None,
             }) if **layout == XkbLayout { layout: "default".into(), options: Some("caps:none".to_string()) }
         );
         assert_matches!(
@@ -1134,13 +1118,13 @@ image "overlay" {
 
         assert_matches!(
             &doc.base.theme,
-            Some(Theme {
-                background: HexColor {
+            Some(PartialTheme {
+                background: Some(HexColor {
                     r: 0x11,
                     g: 0x22,
                     b: 0x33,
                     a: 0x44
-                },
+                }),
                 cursor_theme: Some(ct),
                 cursor_icon: Some(ci),
                 cursor_size: Some(32),
@@ -1416,8 +1400,8 @@ while "in-gui" {
                     LayerProps {
                         uses,
                         resolution: Some(Resolution {
-                            w: (ScalarKind::Px, 384),
-                            h: (ScalarKind::Px, 16384),
+                            w: Some((ScalarKind::Px, 384)),
+                            h: Some((ScalarKind::Px, 16384)),
                         }),
                         clear_remaps: false,
                         ..
@@ -1426,7 +1410,7 @@ while "in-gui" {
                 (
                     State::IN_GUI,
                     LayerProps {
-                        input: Some(Input { layout, .. }),
+                        input: Some(PartialInput { layout: Some(layout), .. }),
                         clear_remaps: true,
                         ..
                     },
