@@ -179,7 +179,7 @@ pub struct HostWindow {
 /// the outer window
 #[expect(clippy::struct_excessive_bools)]
 pub struct Host {
-    events: Vec<HostEvent>,
+    events: Vec<(HostEvent, bool)>,
     pub window: HostWindow,
 
     pub dirty: bool,
@@ -382,7 +382,12 @@ impl Host {
         self.presenter.main_device
     }
 
-    pub(crate) fn drain_events(&mut self) -> Vec<HostEvent> {
+    fn push_event(&mut self, event: HostEvent) {
+        let locked = self.pointer_locked;
+        self.events.push((event, locked));
+    }
+
+    pub(crate) fn drain_events(&mut self) -> Vec<(HostEvent, bool)> {
         std::mem::take(&mut self.events)
     }
 
@@ -488,7 +493,7 @@ impl Host {
             logical,
         };
         self.dirty = true;
-        self.events.push(HostEvent::Configure {
+        self.push_event(HostEvent::Configure {
             size: new_physical,
             states: None,
         });
@@ -534,7 +539,7 @@ impl Host {
         self.presenter.resize(physical);
 
         if previous_physical != Some(physical) || states.is_some() {
-            self.events.push(HostEvent::Configure {
+            self.push_event(HostEvent::Configure {
                 size: physical,
                 states,
             });
@@ -568,7 +573,7 @@ impl Host {
             None => return,
         };
 
-        self.events.push(HostEvent::Output(info));
+        self.push_event(HostEvent::Output(info));
     }
 
     pub(crate) fn apply(&mut self, req: GuestRequest) {
@@ -782,10 +787,6 @@ impl Host {
         }
     }
 
-    pub(crate) const fn is_pointer_locked(&self) -> bool {
-        self.pointer_locked
-    }
-
     pub(crate) fn present(
         &mut self,
         objects: &[SceneObject],
@@ -914,7 +915,7 @@ impl Dispatch<XdgToplevel, ()> for Host {
             } => {
                 state.on_toplevel_configure(width, height, &states);
             }
-            xdg_toplevel::Event::Close => state.events.push(HostEvent::Close),
+            xdg_toplevel::Event::Close => state.push_event(HostEvent::Close),
             _ => {}
         }
     }
@@ -1052,15 +1053,14 @@ impl Dispatch<WlPointer, ()> for Host {
                 };
 
                 state
-                    .events
-                    .push(HostEvent::PointerEnter { pos, host_size });
+                    .push_event(HostEvent::PointerEnter { pos, host_size });
 
                 if !state.pointer_locked {
                     state.dirty = true;
                 }
             }
             wl_pointer::Event::Leave { .. } => {
-                state.events.push(HostEvent::PointerLeave);
+                state.push_event(HostEvent::PointerLeave);
                 state.presenter.egui_context.set_pos(None);
                 state.latest_pointer_pos = None;
                 if !state.pointer_locked {
@@ -1087,7 +1087,7 @@ impl Dispatch<WlPointer, ()> for Host {
                     _ => (Point::new(surface_x, surface_y), None),
                 };
 
-                state.events.push(HostEvent::PointerMotion {
+                state.push_event(HostEvent::PointerMotion {
                     time,
                     host_size,
                     pos,
@@ -1104,7 +1104,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 serial,
             } => {
                 state.latest_input_serial = Some(serial);
-                state.events.push(HostEvent::PointerButton {
+                state.push_event(HostEvent::PointerButton {
                     time,
                     button,
                     state: button_state,
@@ -1125,27 +1125,26 @@ impl Dispatch<WlPointer, ()> for Host {
                     .egui_context
                     .receive_scroll(axis, value as f32);
 
-                state.events.push(HostEvent::PointerAxis {
+                state.push_event(HostEvent::PointerAxis {
                     axis,
                     value,
                     time,
                     steps: None,
                 });
             }
-            wl_pointer::Event::Frame => state.events.push(HostEvent::PointerFrame),
+            wl_pointer::Event::Frame => state.push_event(HostEvent::PointerFrame),
             wl_pointer::Event::AxisSource {
                 axis_source: WEnum::Value(axis_source),
             } => state
-                .events
-                .push(HostEvent::PointerAxisSource { axis_source }),
+                .push_event(HostEvent::PointerAxisSource { axis_source }),
             wl_pointer::Event::AxisStop {
                 time,
                 axis: WEnum::Value(axis),
-            } => state.events.push(HostEvent::PointerAxisStop { time, axis }),
+            } => state.push_event(HostEvent::PointerAxisStop { time, axis }),
             wl_pointer::Event::AxisDiscrete {
                 axis: WEnum::Value(axis),
                 discrete,
-            } => state.events.push(HostEvent::PointerAxis {
+            } => state.push_event(HostEvent::PointerAxis {
                 axis,
                 value: 0.0,
                 time: 0,
@@ -1154,7 +1153,7 @@ impl Dispatch<WlPointer, ()> for Host {
             wl_pointer::Event::AxisValue120 {
                 axis: WEnum::Value(axis),
                 value120,
-            } => state.events.push(HostEvent::PointerAxis {
+            } => state.push_event(HostEvent::PointerAxis {
                 axis,
                 value: 0.0,
                 time: 0,
@@ -1164,8 +1163,7 @@ impl Dispatch<WlPointer, ()> for Host {
                 axis: WEnum::Value(axis),
                 direction: WEnum::Value(direction),
             } => state
-                .events
-                .push(HostEvent::PointerAxisRelativeDirection { axis, direction }),
+                .push_event(HostEvent::PointerAxisRelativeDirection { axis, direction }),
             wl_pointer::Event::Warp {
                 surface_x: _,
                 surface_y: _,
@@ -1195,10 +1193,10 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 }
 
                 let keymap_string = state.xkb_state.lock().unwrap().set_keymap(fd, size);
-                state.events.push(HostEvent::KeyboardKeymap(keymap_string));
+                state.push_event(HostEvent::KeyboardKeymap(keymap_string));
             }
             wl_keyboard::Event::Enter { keys, serial, .. } => {
-                state.events.push(HostEvent::KeyboardEnter { _keys: keys });
+                state.push_event(HostEvent::KeyboardEnter { _keys: keys });
                 state.latest_input_serial = Some(serial);
             }
             wl_keyboard::Event::Key {
@@ -1209,7 +1207,7 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 ..
             } => {
                 state.latest_input_serial = Some(serial);
-                state.events.push(HostEvent::KeyboardKey {
+                state.push_event(HostEvent::KeyboardKey {
                     key,
                     state: key_state,
                     time,
@@ -1240,7 +1238,7 @@ impl Dispatch<WlKeyboard, ()> for Host {
                     group,
                 );
 
-                state.events.push(HostEvent::KeyboardModifiers {
+                state.push_event(HostEvent::KeyboardModifiers {
                     mods_depressed,
                     mods_latched,
                     mods_locked,
@@ -1260,10 +1258,10 @@ impl Dispatch<WlKeyboard, ()> for Host {
                 if let Some(old) = state.clipboard_offer.take() {
                     old.destroy();
                 }
-                state.events.push(HostEvent::KeyboardLeave);
+                state.push_event(HostEvent::KeyboardLeave);
             }
             wl_keyboard::Event::RepeatInfo { rate, delay } => {
-                state.events.push(HostEvent::RepeatInfo { rate, delay });
+                state.push_event(HostEvent::RepeatInfo { rate, delay });
             }
             _ => {}
         }
@@ -1331,7 +1329,7 @@ impl Dispatch<ZwpRelativePointerV1, ()> for Host {
             // combine two u32's
             let time = (u64::from(utime_hi) << 32) | u64::from(utime_lo);
 
-            state.events.push(HostEvent::PointerRelativeMotion {
+            state.push_event(HostEvent::PointerRelativeMotion {
                 delta: Point::new(dx, dy),
                 delta_unaccel: Point::new(dx_unaccel, dy_unaccel),
                 time,
@@ -1433,13 +1431,13 @@ impl Dispatch<ZwpLockedPointerV1, ()> for Host {
 
         match event {
             zwp_locked_pointer_v1::Event::Locked => {
-                state.events.push(HostEvent::PointerLocked);
+                state.push_event(HostEvent::PointerLocked);
                 state.pointer_locked = true;
                 state.dirty = true;
             }
             zwp_locked_pointer_v1::Event::Unlocked => {
                 if state.pointer_locked {
-                    state.events.push(HostEvent::PointerUnlocked);
+                    state.push_event(HostEvent::PointerUnlocked);
                 }
 
                 state.pointer_locked = false;
@@ -1528,10 +1526,9 @@ impl Dispatch<WlDataDevice, ()> for Host {
 
                     state.clipboard_offer = Some(offer);
                     state
-                        .events
-                        .push(HostEvent::ClipboardSelection { mime_types });
+                        .push_event(HostEvent::ClipboardSelection { mime_types });
                 } else if state.active_source.is_none() {
-                    state.events.push(HostEvent::ClipboardClear);
+                    state.push_event(HostEvent::ClipboardClear);
                 }
             }
             wl_data_device::Event::Enter { id: Some(id), .. } => {
@@ -1562,8 +1559,7 @@ impl Dispatch<WlDataSource, ()> for Host {
                     && mime_type != state.clipboard_sentinel
                 {
                     state
-                        .events
-                        .push(HostEvent::ClipboardSend { mime_type, fd });
+                        .push_event(HostEvent::ClipboardSend { mime_type, fd });
                 }
             }
             wl_data_source::Event::Cancelled if state.active_source.as_ref() == Some(proxy) => {
