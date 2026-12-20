@@ -17,6 +17,7 @@ workflows:
         - 'actions/deploy-pages@v5.0.1'
         - 'actions/upload-pages-artifact@v5.0.1'
         - 'cachix/install-nix-action@v32.1.1'
+        - 'mic92/niks3-action@v1.1.0'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
