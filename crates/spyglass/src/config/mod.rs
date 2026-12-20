@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use backend_kdl::schema::{ConfigDoc, Event, Position, State};
+use backend_kdl::schema::{ConfigDoc, Event, Position, State, XkbLayout};
 use rgb::Rgb;
 use smithay::utils::{Physical, Scale, Size};
 use tracing::{info, instrument};
@@ -446,6 +446,10 @@ impl ConfigEngine {
             rate: i32::try_from(self.view.input.repeat_rate).ok(),
             delay: i32::try_from(self.view.input.repeat_delay).ok(),
         }
+    }
+
+    pub(crate) fn get_layout(&self) -> XkbLayout {
+        (*self.view.input.layout).clone()
     }
 
     pub fn lookup_action(&self, event: &PlainBinding) -> Option<u32> {

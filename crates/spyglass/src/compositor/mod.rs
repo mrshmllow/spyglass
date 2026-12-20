@@ -8,6 +8,7 @@ mod satellite;
 mod x11_bridge;
 
 use std::collections::{HashMap, HashSet};
+use backend_kdl::schema::XkbLayout;
 use std::process::{Command, Stdio};
 
 use calloop::EventLoop;
@@ -77,6 +78,7 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
         egui_swallowed: HashSet::new(),
         last_background: initial.background,
         last_repeat_values: initial.repeat_values,
+        last_layout: XkbLayout::default(),
         last_images: HashSet::new(),
         pointer_frame_forwarded: false,
         image_loader_sender,
