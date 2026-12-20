@@ -32,12 +32,14 @@ pub struct HermesWatcher {
 impl HermesWatcher {
     pub fn new(pid: u32, handle: &LoopHandle<App>) -> Result<Option<Self>, SpyglassError> {
         let (tx, rx) = calloop::channel::channel::<Result<notify::Event, notify::Error>>();
+        let init_tx = tx.clone();
 
         let mut watcher = recommended_watcher(move |res| {
             let _ = tx.send(res);
         })?;
 
         let pid_instance_dir = get_pid_instance_directory()?;
+        fs::create_dir_all(&pid_instance_dir)?;
 
         watcher.watch(&pid_instance_dir, RecursiveMode::NonRecursive)?;
 
@@ -68,14 +70,24 @@ impl HermesWatcher {
             calloop::channel::Event::Closed => {}
         })?;
 
-        Ok(Some(Self {
+        let hermes_watcher = Self {
             pid,
             watcher,
             info: None,
             last_state: None,
             pid_instance_dir,
             watched_state_dir: None,
-        }))
+        };
+
+        let pid_path = hermes_watcher.get_pid_json();
+        if fs::exists(&pid_path)? {
+            let _ = init_tx.send(Ok(notify::Event::new(notify::EventKind::Modify(
+                notify::event::ModifyKind::Any,
+            ))
+            .add_path(pid_path)));
+        }
+
+        Ok(Some(hermes_watcher))
     }
 
     fn get_pid_json(&self) -> PathBuf {
