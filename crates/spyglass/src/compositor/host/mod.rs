@@ -391,6 +391,10 @@ impl Host {
         std::mem::take(&mut self.events)
     }
 
+    pub(crate) const fn is_created(&self) -> bool {
+        matches!(self.window.phase, Phase::Created)
+    }
+
     pub(crate) fn show(&mut self) {
         debug_assert_eq!(self.window.phase, Phase::Created);
 

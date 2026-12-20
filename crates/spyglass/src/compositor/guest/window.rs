@@ -44,6 +44,7 @@ pub struct GuestWindow {
 
     top_level: ToplevelSurface,
     last_configured: Option<ConfiguredState>,
+    pub(crate) initial_commit_received: bool,
 
     pub app_id: Option<String>,
     pub title: Option<String>,
@@ -64,6 +65,7 @@ impl GuestWindow {
             placement_role,
             top_level,
             last_configured: None,
+            initial_commit_received: false,
             app_id: None,
             title: None,
             position: Point::new(0, 0),

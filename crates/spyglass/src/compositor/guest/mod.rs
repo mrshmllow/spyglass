@@ -175,6 +175,7 @@ pub struct Guest {
 
     fullscreen: bool,
     activated: bool,
+    has_host_configure: bool,
 
     /// Minecraft
     main: Option<GuestWindow>,
@@ -307,6 +308,7 @@ impl Guest {
             pointer_warp_manager,
             fullscreen: false,
             activated: false,
+            has_host_configure: false,
             windows: Vec::new(),
             main: None,
             host_repeat_values: RepeatValues {
@@ -414,6 +416,7 @@ impl Guest {
                 trace!(?size, ?states, "got configure");
 
                 self.size = retag(size);
+                self.has_host_configure = true;
 
                 if let Some(states) = states {
                     self.fullscreen = states.contains(&HostToplevelState::Fullscreen);
@@ -783,6 +786,10 @@ impl Guest {
         Some((main.surface().clone(), origin))
     }
 
+    pub(crate) const fn has_main(&self) -> bool {
+        self.main.is_some()
+    }
+
     pub(crate) fn drain_requests(&mut self) -> Vec<GuestRequest> {
         std::mem::take(&mut self.requests)
     }
@@ -995,9 +1002,12 @@ impl Guest {
             .as_ref()
             .is_some_and(|w| focused.as_ref().is_some_and(|s| w.is_surface(s)));
         let main_state = self.desired_state_for(GuestRole::Minecraft, main_focused);
+        let mut main_newly_configured = false;
         if let Some(ref mut main) = self.main
-            && main.initial_configure_sent()
+            && (main.initial_configure_sent()
+                || (self.has_host_configure && main.initial_commit_received))
         {
+            main_newly_configured = !main.initial_configure_sent();
             main.configure_top_level(main_state);
         }
 
@@ -1013,6 +1023,10 @@ impl Guest {
                 overlay_unfocused
             };
             window.configure_top_level(state);
+        }
+
+        if main_newly_configured {
+            self.steal_focus_for_main();
         }
     }
 
@@ -1323,11 +1337,14 @@ impl CompositorHandler for Guest {
             return;
         }
 
+        let has_host_configure = self.has_host_configure;
+
         if &root == surface {
             let main_state = self.desired_state_for(GuestRole::Minecraft, true);
             let overlay_state = self.desired_state_for(GuestRole::Overlay, false);
 
             if let Some(window) = self.find_window_mut(&root) {
+                window.initial_commit_received = true;
                 let metadata_changed = window.sync_xdg_metadata();
 
                 let event =
@@ -1339,7 +1356,8 @@ impl CompositorHandler for Guest {
                         }
                     });
 
-                let needs_configure = !window.initial_configure_sent();
+                let needs_configure = !window.initial_configure_sent()
+                    && (window.placement_role != GuestRole::Minecraft || has_host_configure);
                 if needs_configure {
                     let desired = match window.placement_role {
                         GuestRole::Minecraft => main_state,

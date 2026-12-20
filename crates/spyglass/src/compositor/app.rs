@@ -879,6 +879,10 @@ impl App {
 
         self.guest.sync_xwayland_clipboard();
 
+        if self.guest.has_main() && self.host.is_created() {
+            self.host.show();
+        }
+
         for req in self.guest.drain_requests() {
             self.host.apply(req);
         }
