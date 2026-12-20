@@ -7,6 +7,7 @@ mod pointer;
 mod satellite;
 mod x11_bridge;
 
+use crate::compositor::app::AppMode;
 use backend_kdl::schema::XkbLayout;
 use std::collections::{HashMap, HashSet};
 use std::process::{Command, Stdio};
@@ -84,6 +85,7 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
         satellite: None,
         minecraft_pid: None,
         hermes_watcher: None,
+        mode: AppMode::Playing,
     };
 
     app.startup()?;

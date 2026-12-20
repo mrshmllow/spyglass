@@ -64,6 +64,12 @@ pub struct RemapHold {
     pub synthesized: Vec<u32>,
 }
 
+#[derive(Copy, Clone)]
+pub enum AppMode {
+    Playing,
+    VisualEdit,
+}
+
 /// host -> guest events (outer window -> minecraft)
 pub enum HostEvent {
     /// Host window reconfigure
@@ -210,6 +216,8 @@ pub struct App {
     pub(crate) motion_scaler: RelativeMotionScaler,
 
     pub(crate) satellite: Option<Satellite>,
+
+    pub(crate) mode: AppMode,
 }
 
 impl App {
@@ -299,6 +307,30 @@ impl App {
         self.apply_config_changes()
     }
 
+    fn set_mode(&mut self, mode: AppMode) {
+        match mode {
+            AppMode::Playing => {
+                self.egui_swallowed.clear();
+                self.host.dirty = true;
+            }
+            AppMode::VisualEdit => {
+                self.remap_holds.clear();
+                self.active_actions.clear();
+                self.config.clear_keyboard_held();
+
+                self.guest.handle(HostEvent::KeyboardLeave);
+                self.guest.handle(HostEvent::PointerLeave);
+
+                self.host.unlock_pointer();
+                self.guest.handle(HostEvent::PointerUnlocked);
+
+                self.motion_scaler.reset();
+                self.pointer_frame_forwarded = false;
+                self.egui_swallowed.clear();
+            }
+        }
+    }
+
     fn schedule_wakeup(&mut self, deadline: Option<Instant>) -> Result<(), SpyglassError> {
         if self.wakeup_deadline == deadline {
             return Ok(());
@@ -317,12 +349,15 @@ impl App {
                 move |_, (), app: &mut Self| {
                     app.wakeup_timer = None;
                     app.wakeup_deadline = None;
+
                     if let Err(err) = app.handle_timer_tick(Instant::now().max(deadline)) {
                         error!(?err, "failed to handle layer timer tick");
                     }
+
                     TimeoutAction::Drop
                 },
             )?;
+
             self.wakeup_timer = Some(token);
         }
 
@@ -788,12 +823,31 @@ impl App {
         self.guest.handle(HostEvent::KeyboardLeave);
     }
 
+    fn is_open_editor_key(key: u32, state: KeyState, held: Modifiers) -> bool {
+        state == KeyState::Pressed && key == input_event_codes::KEY_I!() && held == Modifiers::CTRL
+    }
+
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         let now = Instant::now();
+        let held = self.config.xkb_state.lock().unwrap().held_modifiers();
 
         for (ev, pointer_locked) in self.host.drain_events() {
-            match ev {
-                HostEvent::Configure { size, ref states } => {
+            match (self.mode, ev) {
+                (AppMode::VisualEdit, HostEvent::KeyboardKey { key, state, .. })
+                    if let Some(mods) = held
+                        && Self::is_open_editor_key(key, state, mods) =>
+                {
+                    self.set_mode(AppMode::Playing);
+                }
+                (AppMode::Playing, HostEvent::KeyboardKey { key, state, .. })
+                    if let Some(mods) = held
+                        && Self::is_open_editor_key(key, state, mods) =>
+                {
+                    self.set_mode(AppMode::VisualEdit);
+                }
+                // configure always handled regardless of mode
+                (_, HostEvent::Configure { size, states }) => {
                     self.host_size = Some(size);
                     self.config.set_canvas_size(size);
 
@@ -805,43 +859,60 @@ impl App {
                     let resolution_override = self.config.get_resolution_override();
                     self.resolution_override = resolution_override;
 
+                    // `states` is moved here, so no clone is needed
                     self.guest.handle(HostEvent::Configure {
                         size: resolution_override.unwrap_or(size),
-                        states: states.clone(),
+                        states,
                     });
                 }
-                HostEvent::PointerUnlocked => {
+                (_, ev @ HostEvent::KeyboardKeymap(_)) => {
+                    self.config.rebuild_bindings()?;
+                    self.guest.handle(ev);
+                }
+                // events always handled regardless of mode
+                (
+                    _,
+                    ev @ (HostEvent::Output(..)
+                    | HostEvent::Close
+                    | HostEvent::RepeatInfo { .. }
+                    | HostEvent::ClipboardClear
+                    | HostEvent::ClipboardSend { .. }
+                    | HostEvent::ClipboardSelection { .. }),
+                ) => {
+                    self.guest.handle(ev);
+                }
+                (
+                    AppMode::Playing,
+                    HostEvent::PointerButton {
+                        time,
+                        button,
+                        state,
+                    },
+                ) => {
+                    self.handle_pointer_button(time, button, state, pointer_locked, now)?;
+                }
+                (AppMode::Playing, HostEvent::KeyboardKey { key, state, time }) => {
+                    self.handle_keyboard_key(key, state, time, pointer_locked, now)?;
+                }
+                (AppMode::Playing, ev @ HostEvent::PointerUnlocked) => {
                     self.ui_active = true;
                     self.motion_scaler.reset();
                     self.guest.handle(ev);
                 }
-                HostEvent::PointerLocked => {
+                (AppMode::Playing, ev @ HostEvent::PointerLocked) => {
                     self.ui_active = false;
                     self.guest.handle(ev);
                 }
-                HostEvent::PointerLeave => {
+                (AppMode::Playing, ev @ HostEvent::PointerLeave) => {
                     self.motion_scaler.reset();
                     self.guest.handle(ev);
                 }
-                HostEvent::KeyboardKeymap(_) => {
-                    self.config.rebuild_bindings()?;
-                    self.guest.handle(ev);
-                }
-                HostEvent::KeyboardLeave => {
+                (AppMode::Playing, HostEvent::KeyboardLeave) => {
                     self.handle_keyboard_leave();
                 }
-                HostEvent::PointerButton {
-                    time,
-                    button,
-                    state,
-                } => {
-                    self.handle_pointer_button(time, button, state, pointer_locked, now)?;
-                }
-                HostEvent::KeyboardKey { key, state, time } => {
-                    self.handle_keyboard_key(key, state, time, pointer_locked, now)?;
-                }
-                HostEvent::PointerFrame => {
+                (AppMode::Playing, HostEvent::PointerFrame) => {
                     let had_forwarded = std::mem::take(&mut self.pointer_frame_forwarded);
+
                     if had_forwarded
                         || pointer_locked
                         || !self.host.presenter.egui_context.wants_pointer_input()
@@ -849,14 +920,18 @@ impl App {
                         self.guest.handle(HostEvent::PointerFrame);
                     }
                 }
-                ev if ev.is_pointer_input()
-                    && !pointer_locked
-                    && self.host.presenter.egui_context.wants_pointer_input() => {}
-                HostEvent::PointerRelativeMotion {
-                    delta,
-                    delta_unaccel,
-                    time,
-                } => {
+                (AppMode::Playing, ev)
+                    if ev.is_pointer_input()
+                        && !pointer_locked
+                        && self.host.presenter.egui_context.wants_pointer_input() => {}
+                (
+                    AppMode::Playing,
+                    HostEvent::PointerRelativeMotion {
+                        delta,
+                        delta_unaccel,
+                        time,
+                    },
+                ) => {
                     let sens = self.config.get_sensitivity();
                     if let Some((delta, delta_unaccel)) =
                         self.motion_scaler.scale(delta, delta_unaccel, sens)
@@ -868,12 +943,15 @@ impl App {
                         });
                     }
                 }
-                ev => {
+                (AppMode::Playing, ev) => {
                     if ev.is_pointer_input() {
                         self.pointer_frame_forwarded = true;
                     }
+
                     self.guest.handle(ev);
                 }
+                // ignore other events in visual edit mode...
+                (AppMode::VisualEdit, _) => {}
             }
         }
 

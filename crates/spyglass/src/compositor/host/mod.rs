@@ -752,7 +752,7 @@ impl Host {
         self.hide_cursor();
     }
 
-    fn unlock_pointer(&mut self) {
+    pub fn unlock_pointer(&mut self) {
         if let Some(locked) = self.locked_pointer.take() {
             locked.destroy();
             self.pointer_locked = false;
@@ -1583,7 +1583,7 @@ const DEFAULT_CURSOR_SIZE: u32 = 24;
 
 fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, SpyglassError> {
     if let Some(size) = config.size
-        && size <= 0
+        && size == 0
     {
         return Err(SpyglassError::InvalidCursorConfig {
             field: "cursor-size",
