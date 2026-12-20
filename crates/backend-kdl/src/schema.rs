@@ -171,10 +171,10 @@ pub struct Position {
 }
 
 #[derive(Debug, Clone)]
-pub struct Rect<S = (ScalarKind, u32)> {
+pub struct Rect<S = Scalar<u32>> {
     pub anchor: Option<AnchorPosition>,
-    pub x: (ScalarKind, i32),
-    pub y: (ScalarKind, i32),
+    pub x: Scalar<i32>,
+    pub y: Scalar<i32>,
     pub w: S,
     pub h: S,
 }
@@ -184,7 +184,7 @@ pub struct Mirror {
     pub name: Arc<String>,
     pub depth: i32,
     pub src: Rect,
-    pub dst: Rect<Option<(ScalarKind, u32)>>,
+    pub dst: Rect<Option<Scalar<u32>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -192,7 +192,7 @@ pub struct Image {
     pub name: Arc<String>,
     pub depth: i32,
     pub path: PathBuf,
-    pub dst: Rect<Option<(ScalarKind, u32)>>,
+    pub dst: Rect<Option<Scalar<u32>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -217,7 +217,7 @@ pub struct Remap {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ScalarKind {
+enum ScalarKind {
     #[default]
     Px,
     WPercent,
@@ -237,10 +237,17 @@ impl FromStr for ScalarKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Scalar<P> {
+    Px(P),
+    WPercent(f64),
+    HPercent(f64),
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Resolution {
-    pub w: Option<(ScalarKind, u32)>,
-    pub h: Option<(ScalarKind, u32)>,
+    pub w: Option<Scalar<u32>>,
+    pub h: Option<Scalar<u32>>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -397,7 +404,7 @@ trait RectSize: Sized {
     fn parse_w_h(r: &mut NodeReader<'_>) -> Result<(Self, Self), LocatedError>;
 }
 
-impl RectSize for (ScalarKind, u32) {
+impl RectSize for Scalar<u32> {
     fn parse_w_h(r: &mut NodeReader<'_>) -> Result<(Self, Self), LocatedError> {
         Ok((
             parse_dimension(r.prop_entry("w")?)?,
@@ -406,7 +413,7 @@ impl RectSize for (ScalarKind, u32) {
     }
 }
 
-impl RectSize for Option<(ScalarKind, u32)> {
+impl RectSize for Option<Scalar<u32>> {
     fn parse_w_h(r: &mut NodeReader<'_>) -> Result<(Self, Self), LocatedError> {
         Ok((
             r.opt_prop_entry("w").map(parse_dimension).transpose()?,
@@ -539,8 +546,30 @@ fn parse_remap(node: &KdlNode) -> Result<Remap, LocatedError> {
     Ok(Remap { original, remapped })
 }
 
-fn parse_dimension<T: FromKdlValue>(entry: &KdlEntry) -> Result<(ScalarKind, T), LocatedError> {
-    let value = decode_value::<T>(entry)?;
+trait ScalarPixel: FromKdlValue {
+    const ALLOW_NEGATIVE: bool;
+}
+
+impl ScalarPixel for u32 {
+    const ALLOW_NEGATIVE: bool = false;
+}
+
+impl ScalarPixel for i32 {
+    const ALLOW_NEGATIVE: bool = true;
+}
+
+fn parse_percent(entry: &KdlEntry, allow_negative: bool) -> Result<f64, LocatedError> {
+    let value = decode_value::<NonNaNFinite>(entry)?.get();
+    if !allow_negative && value < 0.0 {
+        return Err(LocatedError::new(
+            format!("expected non-negative number, got {value}"),
+            entry.span(),
+        ));
+    }
+    Ok(value)
+}
+
+fn parse_dimension<P: ScalarPixel>(entry: &KdlEntry) -> Result<Scalar<P>, LocatedError> {
     let kind = match entry.ty() {
         Some(ty) => ty
             .value()
@@ -548,7 +577,12 @@ fn parse_dimension<T: FromKdlValue>(entry: &KdlEntry) -> Result<(ScalarKind, T),
             .map_err(|msg| LocatedError::new(msg, ty.span()))?,
         None => ScalarKind::Px,
     };
-    Ok((kind, value))
+
+    match kind {
+        ScalarKind::Px => Ok(Scalar::Px(decode_value(entry)?)),
+        ScalarKind::WPercent => Ok(Scalar::WPercent(parse_percent(entry, P::ALLOW_NEGATIVE)?)),
+        ScalarKind::HPercent => Ok(Scalar::HPercent(parse_percent(entry, P::ALLOW_NEGATIVE)?)),
+    }
 }
 
 fn parse_resolution(node: &KdlNode) -> Result<Resolution, LocatedError> {
@@ -950,8 +984,8 @@ layer "thin" group="mode" {
                 group: Some(group),
                 props: LayerProps {
                     resolution: Some(Resolution {
-                        w: Some((ScalarKind::WPercent, 100)),
-                        h: Some((ScalarKind::HPercent, 28)),
+                        w: Some(Scalar::WPercent(100.0)),
+                        h: Some(Scalar::HPercent(28.0)),
                     }),
                     ..
                 },
@@ -1022,8 +1056,8 @@ layer "two-uses" group="mode" {
                         uses: u2,
                         input: Some(_),
                         resolution: Some(Resolution {
-                            w: Some((ScalarKind::Px, 1920)),
-                            h: Some((ScalarKind::Px, 1080)),
+                            w: Some(Scalar::Px(1920)),
+                            h: Some(Scalar::Px(1080)),
                         }),
                         clear_remaps: false,
                         ..
@@ -1137,11 +1171,11 @@ image "overlay" {
                 Component::Mirror(Mirror {
                     name: m_name,
                     depth: 2,
-                    src: Rect { anchor: None, x: (ScalarKind::Px, 1), y: (ScalarKind::Px, 2), w: (ScalarKind::Px, 3), h: (ScalarKind::Px, 4) },
+                    src: Rect { anchor: None, x: Scalar::Px(1), y: Scalar::Px(2), w: Scalar::Px(3), h: Scalar::Px(4) },
                     dst: Rect {
                         anchor: Some(AnchorPosition::TopRight),
-                        x: (ScalarKind::Px, -10),
-                        y: (ScalarKind::Px, 5),
+                        x: Scalar::Px(-10),
+                        y: Scalar::Px(5),
                         w: None,
                         h: None,
                     },
@@ -1152,10 +1186,10 @@ image "overlay" {
                     path,
                     dst: Rect {
                         anchor: Some(AnchorPosition::BottomLeft),
-                        x: (ScalarKind::Px, 0),
-                        y: (ScalarKind::Px, 0),
-                        w: Some((ScalarKind::Px, 100)),
-                        h: Some((ScalarKind::Px, 200)),
+                        x: Scalar::Px(0),
+                        y: Scalar::Px(0),
+                        w: Some(Scalar::Px(100)),
+                        h: Some(Scalar::Px(200)),
                     },
                 }),
             ] if **m_name == "eye" && **i_name == "overlay" && path == &PathBuf::from("/tmp/a.png")
@@ -1297,6 +1331,14 @@ layer "wide" { }
             "layer {}",
             r#"mirror "m" {}"#,
             r#"layer "thin" { resolution h=(bad)10 }"#,
+            r#"layer "thin" { resolution w=(w%)-1.5 }"#,
+            r#"layer "thin" { resolution h=(h%)-10 }"#,
+            r#"layer "thin" { resolution w=(w%)#nan }"#,
+            r#"layer "thin" { resolution h=(h%)#inf }"#,
+            r#"layer "thin" { resolution w=10.5 }"#,
+            r#"layer "thin" { resolution w=(px)10.5 }"#,
+            "image \"bad\" {\n    path \"/tmp/a.png\"\n    dst x=1.5 y=0\n}",
+            "image \"bad\" {\n    path \"/tmp/a.png\"\n    dst x=(w%)#-inf y=0\n}",
             r#"action "a" while="hi" { }"#,
             r#"remap "*-a" "b""#,
             r#"remap "not_a_real_key_xyz" "b""#,
@@ -1400,8 +1442,8 @@ while "in-gui" {
                     LayerProps {
                         uses,
                         resolution: Some(Resolution {
-                            w: Some((ScalarKind::Px, 384)),
-                            h: Some((ScalarKind::Px, 16384)),
+                            w: Some(Scalar::Px(384)),
+                            h: Some(Scalar::Px(16384)),
                         }),
                         clear_remaps: false,
                         ..
@@ -1482,6 +1524,74 @@ on "leave" "paused" {
                 ]
                 && s3.as_slice() == [ActionStatement::DisableLayer { layer: LayerId(2) }]
                 && s4.as_slice() == [ActionStatement::EnableLayer { layer: LayerId(1), duration: None }]
+        );
+    }
+
+    #[test]
+    fn float_relative_units() {
+        let src = r#"
+mirror "eye" {
+    src x=(w%)-2.5 y=(h%)12.25 w=(w%)33.33 h=(h%)50.5
+    dst anchor="center" x=(w%)1.5 y=(h%)-0.75 w=(w%)42.5 h=(h%)55.25
+}
+
+image "overlay" {
+    path "/tmp/a.png"
+    dst x=(w%)-1.25 y=(h%)0.5 w=(w%)100 h=(h%)28.5
+}
+
+layer "thin" {
+    resolution w=(h%)28.5 h=(h%)99.5
+}
+"#;
+
+        let doc: ConfigDoc = parse_config(src, "floats.kdl".into()).unwrap();
+
+        assert_matches!(
+            doc.components.as_slice(),
+            [
+                Component::Mirror(Mirror {
+                    src: Rect {
+                        anchor: None,
+                        x: Scalar::WPercent(-2.5),
+                        y: Scalar::HPercent(12.25),
+                        w: Scalar::WPercent(33.33),
+                        h: Scalar::HPercent(50.5),
+                    },
+                    dst: Rect {
+                        anchor: Some(AnchorPosition::Center),
+                        x: Scalar::WPercent(1.5),
+                        y: Scalar::HPercent(-0.75),
+                        w: Some(Scalar::WPercent(42.5)),
+                        h: Some(Scalar::HPercent(55.25)),
+                    },
+                    ..
+                }),
+                Component::Image(Image {
+                    dst: Rect {
+                        anchor: None,
+                        x: Scalar::WPercent(-1.25),
+                        y: Scalar::HPercent(0.5),
+                        w: Some(Scalar::WPercent(100.0)),
+                        h: Some(Scalar::HPercent(28.5)),
+                    },
+                    ..
+                }),
+            ]
+        );
+
+        assert_matches!(
+            doc.layers.as_slice(),
+            [Layer {
+                props: LayerProps {
+                    resolution: Some(Resolution {
+                        w: Some(Scalar::HPercent(28.5)),
+                        h: Some(Scalar::HPercent(99.5)),
+                    }),
+                    ..
+                },
+                ..
+            }]
         );
     }
 }

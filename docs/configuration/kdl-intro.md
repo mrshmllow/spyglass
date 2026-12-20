@@ -21,6 +21,7 @@ If you play in full screen this is your monitor resolution.
 
 These are denoted with [Type Annotations](https://kdl.dev/#:~:text=%22not%20commented%22-,Type%20Annotations,-KDL%20supports%20type).
 Valid types are `#!kdl (px)`, `#!kdl (w%)` and `#!kdl (h%)`. The default is `#!kdl (px)`.
+Percentage units (`#!kdl (w%)` and `#!kdl (h%)`) accept floating-point numbers (e.g. `#!kdl (h%)28.5`), while `#!kdl (px)` takes integers.
 
 For example, an image with `#!kdl w=(w%)100 h=(h%)100` will take up 100% of the screen.
 

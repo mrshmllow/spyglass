@@ -6,7 +6,7 @@ use std::{
 
 use backend_kdl::schema::{
     ActionStatement, AnchorPosition, Component, ComponentId, ConfigDoc, Input, LayerId, LayerProps,
-    Position, Resolution, ScalarKind, State, Theme, WindowRule,
+    Position, Resolution, Scalar, State, Theme, WindowRule,
 };
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
@@ -114,37 +114,37 @@ fn saturate_i32(v: u32) -> i32 {
 }
 
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn resolve_scalar(value: u32, kind: ScalarKind, outer: Size<i32, Physical>) -> u32 {
-    let base = match kind {
-        ScalarKind::Px => return value,
-        ScalarKind::WPercent => outer.w,
-        ScalarKind::HPercent => outer.h,
+fn resolve_scalar(scalar: Scalar<u32>, outer: Size<i32, Physical>) -> u32 {
+    let (base, percent) = match scalar {
+        Scalar::Px(px) => return px,
+        Scalar::WPercent(p) => (outer.w, p),
+        Scalar::HPercent(p) => (outer.h, p),
     };
 
-    (f64::from(base) * f64::from(value) / 100.0)
+    (f64::from(base) * percent / 100.0)
         .round()
         .clamp(0.0, f64::from(u32::MAX)) as u32
 }
 
 #[expect(clippy::cast_possible_truncation)]
-fn resolve_offset(value: i32, kind: ScalarKind, outer: Size<i32, Physical>) -> i32 {
-    let base = match kind {
-        ScalarKind::Px => return value,
-        ScalarKind::WPercent => outer.w,
-        ScalarKind::HPercent => outer.h,
+fn resolve_offset(scalar: Scalar<i32>, outer: Size<i32, Physical>) -> i32 {
+    let (base, percent) = match scalar {
+        Scalar::Px(px) => return px,
+        Scalar::WPercent(p) => (outer.w, p),
+        Scalar::HPercent(p) => (outer.h, p),
     };
 
-    (f64::from(base) * f64::from(value) / 100.0)
+    (f64::from(base) * percent / 100.0)
         .round()
         .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
 }
 
 fn resolve_resolution(res: &Resolution, canvas_size: Size<i32, Physical>) -> (u32, u32) {
-    let (w_kind, w_val) = res.w.unwrap_or((ScalarKind::WPercent, 100));
-    let (h_kind, h_val) = res.h.unwrap_or((ScalarKind::HPercent, 100));
+    let w = res.w.unwrap_or(Scalar::WPercent(100.0));
+    let h = res.h.unwrap_or(Scalar::HPercent(100.0));
     (
-        resolve_scalar(w_val, w_kind, canvas_size),
-        resolve_scalar(h_val, h_kind, canvas_size),
+        resolve_scalar(w, canvas_size),
+        resolve_scalar(h, canvas_size),
     )
 }
 
@@ -381,14 +381,14 @@ fn resolve_objects(
                 let w = img
                     .dst
                     .w
-                    .map(|(kind, val)| saturate_i32(resolve_scalar(val, kind, canvas_size)));
+                    .map(|val| saturate_i32(resolve_scalar(val, canvas_size)));
                 let h = img
                     .dst
                     .h
-                    .map(|(kind, val)| saturate_i32(resolve_scalar(val, kind, canvas_size)));
+                    .map(|val| saturate_i32(resolve_scalar(val, canvas_size)));
                 let offset = Point::new(
-                    resolve_offset(img.dst.x.1, img.dst.x.0, canvas_size),
-                    resolve_offset(img.dst.y.1, img.dst.y.0, canvas_size),
+                    resolve_offset(img.dst.x, canvas_size),
+                    resolve_offset(img.dst.y, canvas_size),
                 );
 
                 objects.push(SceneObject::Image {
@@ -401,24 +401,24 @@ fn resolve_objects(
             }
             Some(Component::Mirror(mirror)) => {
                 let src_size = Size::new(
-                    saturate_i32(resolve_scalar(mirror.src.w.1, mirror.src.w.0, guest_size)),
-                    saturate_i32(resolve_scalar(mirror.src.h.1, mirror.src.h.0, guest_size)),
+                    saturate_i32(resolve_scalar(mirror.src.w, guest_size)),
+                    saturate_i32(resolve_scalar(mirror.src.h, guest_size)),
                 );
                 let src_offset = Point::new(
-                    resolve_offset(mirror.src.x.1, mirror.src.x.0, guest_size),
-                    resolve_offset(mirror.src.y.1, mirror.src.y.0, guest_size),
+                    resolve_offset(mirror.src.x, guest_size),
+                    resolve_offset(mirror.src.y, guest_size),
                 );
                 let src = resolve_rect(mirror.src.anchor, src_offset, src_size, guest_size);
 
-                let dst_w = mirror.dst.w.map_or(src.size.w, |(kind, val)| {
-                    saturate_i32(resolve_scalar(val, kind, canvas_size))
+                let dst_w = mirror.dst.w.map_or(src.size.w, |val| {
+                    saturate_i32(resolve_scalar(val, canvas_size))
                 });
-                let dst_h = mirror.dst.h.map_or(src.size.h, |(kind, val)| {
-                    saturate_i32(resolve_scalar(val, kind, canvas_size))
+                let dst_h = mirror.dst.h.map_or(src.size.h, |val| {
+                    saturate_i32(resolve_scalar(val, canvas_size))
                 });
                 let dst_offset = Point::new(
-                    resolve_offset(mirror.dst.x.1, mirror.dst.x.0, canvas_size),
-                    resolve_offset(mirror.dst.y.1, mirror.dst.y.0, canvas_size),
+                    resolve_offset(mirror.dst.x, canvas_size),
+                    resolve_offset(mirror.dst.y, canvas_size),
                 );
                 let dst = resolve_rect(
                     mirror.dst.anchor,
@@ -520,5 +520,29 @@ impl ResolvedView {
             objects,
             window_states,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_float_relative_units() {
+        let outer = Size::new(1920, 1080);
+
+        assert_eq!(resolve_scalar(Scalar::Px(384), outer), 384);
+        assert_eq!(resolve_scalar(Scalar::WPercent(12.5), outer), 240);
+        assert_eq!(resolve_scalar(Scalar::HPercent(28.5), outer), 308);
+
+        assert_eq!(resolve_offset(Scalar::Px(-10), outer), -10);
+        assert_eq!(resolve_offset(Scalar::WPercent(-2.5), outer), -48);
+        assert_eq!(resolve_offset(Scalar::HPercent(12.5), outer), 135);
+
+        let res = Resolution {
+            w: Some(Scalar::HPercent(28.5)),
+            h: None,
+        };
+        assert_eq!(resolve_resolution(&res, outer), (308, 1080));
     }
 }
