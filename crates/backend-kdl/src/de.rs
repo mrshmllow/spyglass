@@ -198,8 +198,8 @@ impl<'a> NodeReader<'a> {
         })
     }
 
-    pub fn arg<T: FromKdlValue>(&mut self, name: &str) -> Result<T, LocatedError> {
-        let entry = self.args.pop_front().ok_or_else(|| {
+    pub fn arg_entry(&mut self, name: &str) -> Result<&'a KdlEntry, LocatedError> {
+        self.args.pop_front().ok_or_else(|| {
             LocatedError::new(
                 format!(
                     "missing argument `{name}` on `{}`",
@@ -207,7 +207,11 @@ impl<'a> NodeReader<'a> {
                 ),
                 self.node.name().span(),
             )
-        })?;
+        })
+    }
+
+    pub fn arg<T: FromKdlValue>(&mut self, name: &str) -> Result<T, LocatedError> {
+        let entry = self.arg_entry(name)?;
         decode_value(entry)
     }
 
