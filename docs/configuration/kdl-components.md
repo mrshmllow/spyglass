@@ -27,7 +27,7 @@ image "eye-overlay" depth=3 {
     dst anchor="left" x=(w%)2 y=0 w=(w%)42 h=(h%)55
 }
 
-// Centered crosshair overlay using its native image dimensions
+// Centred crosshair overlay using its native image dimensions
 image "crosshair" depth=5 {
     path "/home/user/.config/spyglass/crosshair.png"
 
@@ -74,7 +74,7 @@ mirror "pie-chart" depth=2 {
 
 ## Window Overlays
 
-Window rules define where an overlayed program should be displayed and it's opacity.
+Window rules define where an overlaid program should be displayed and it's opacity.
 
 The `place` child is [Anchored](./kdl-intro#anchored-positions) and supports [Scalar Units](./kdl-intro#scalar-units).
 

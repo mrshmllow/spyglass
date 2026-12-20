@@ -670,7 +670,7 @@ impl Host {
         };
 
         let guest_phys: Size<i32, Physical> = crate::compositor::fit::retag(guest_size);
-        let pos_phys = Fit::centered(physical, guest_phys).guest_to_host(Point::new(pos.x, pos.y));
+        let pos_phys = Fit::centred(physical, guest_phys).guest_to_host(Point::new(pos.x, pos.y));
         let x = (pos_phys.x * f64::from(logical.w) / f64::from(physical.w))
             .clamp(0.0, f64::from(logical.w));
         let y = (pos_phys.y * f64::from(logical.h) / f64::from(physical.h))

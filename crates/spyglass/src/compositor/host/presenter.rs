@@ -433,7 +433,7 @@ fn render_scene_to_frame(
     frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
 
     // split the objects into too sides, before and after minecraft
-    // minecraft is a virutal object with index 0.
+    // minecraft is a virtual object with index 0.
     let split = objects.partition_point(|obj| obj.depth() < 0);
     for object in &objects[..split] {
         draw_scene_object(
@@ -508,7 +508,7 @@ fn draw_main_guest_quad(
 
     let guest: Size<i32, Physical> = crate::compositor::fit::retag(guest_size);
     let src = Rectangle::<i32, Buffer>::from_size(guest_size).to_f64();
-    let dst = Fit::centered(host_size, guest).dst;
+    let dst = Fit::centred(host_size, guest).dst;
 
     let Some(local) = Rectangle::<i32, Physical>::from_size(host_size)
         .intersection(dst)

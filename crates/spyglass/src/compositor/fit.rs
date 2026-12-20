@@ -6,8 +6,8 @@ pub struct Fit<T> {
 }
 
 impl<T> Fit<T> {
-    /// Puts the guest centered in the host, does not scale.
-    pub fn centered(host: Size<i32, T>, guest: Size<i32, T>) -> Self {
+    /// Puts the guest centred in the host, does not scale.
+    pub fn centred(host: Size<i32, T>, guest: Size<i32, T>) -> Self {
         let x = (host.w - guest.w).div_euclid(2);
         let y = (host.h - guest.h).div_euclid(2);
         Self {
@@ -35,7 +35,7 @@ impl<T> Fit<T> {
 #[derive(Clone, Copy)]
 pub enum Align {
     Start,
-    Center,
+    Centre,
     End,
 }
 
@@ -43,25 +43,25 @@ impl Align {
     const fn offset(self, free: i32) -> i32 {
         match self {
             Self::Start => 0,
-            Self::Center => free / 2,
+            Self::Centre => free / 2,
             Self::End => free,
         }
     }
 
     /// Returns the `(Horizontal, Vertical)` alignment pair corresponding to `anchor`.
-    /// For example, `TopRight` -> `(End, Start)` and `Left` -> `(Start, Center)`.
+    /// For example, `TopRight` -> `(End, Start)` and `Left` -> `(Start, Centre)`.
     #[must_use]
     pub const fn from_anchor(anchor: AnchorPosition) -> (Self, Self) {
         match anchor {
             AnchorPosition::TopLeft => (Self::Start, Self::Start),
-            AnchorPosition::Top => (Self::Center, Self::Start),
+            AnchorPosition::Top => (Self::Centre, Self::Start),
             AnchorPosition::TopRight => (Self::End, Self::Start),
-            AnchorPosition::Left => (Self::Start, Self::Center),
-            AnchorPosition::Right => (Self::End, Self::Center),
+            AnchorPosition::Left => (Self::Start, Self::Centre),
+            AnchorPosition::Right => (Self::End, Self::Centre),
             AnchorPosition::BottomLeft => (Self::Start, Self::End),
             AnchorPosition::BottomRight => (Self::End, Self::End),
-            AnchorPosition::Bottom => (Self::Center, Self::End),
-            AnchorPosition::Center => (Self::Center, Self::Center),
+            AnchorPosition::Bottom => (Self::Centre, Self::End),
+            AnchorPosition::Center => (Self::Centre, Self::Centre),
         }
     }
 }

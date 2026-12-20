@@ -39,7 +39,7 @@ impl X11Bridge {
                 let bridge = match Self::connect_with_retry(&display) {
                     Ok(bridge) => bridge,
                     Err(err) => {
-                        error!(?err, "failed to initialize x11 bridge");
+                        error!(?err, "failed to initialise x11 bridge");
                         return;
                     }
                 };

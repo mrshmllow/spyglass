@@ -48,7 +48,7 @@ use backend_kdl::schema::XkbLayout;
 pub const SPYGLASS_CLIPBOARD_MIME: &str = "application/x-spyglass-clipboard";
 const ANIMATION_TICK: Duration = Duration::from_millis(33);
 
-/// evdev keycodes used to synthesize destination modifiers as real key events
+/// evdev keycodes used to synthesise destination modifiers as real key events
 const MODIFIER_KEYS: [(Modifiers, u32); 5] = [
     (Modifiers::SHIFT, input_event_codes::KEY_LEFTSHIFT!()),
     (Modifiers::CTRL, input_event_codes::KEY_LEFTCTRL!()),
@@ -61,7 +61,7 @@ const MODIFIER_KEYS: [(Modifiers, u32); 5] = [
 #[derive(Default)]
 pub struct RemapHold {
     pub dst: u32,
-    pub synthesized: Vec<u32>,
+    pub synthesised: Vec<u32>,
 }
 
 #[derive(Copy, Clone)]
@@ -578,7 +578,7 @@ impl App {
                 source.evdev_key,
                 RemapHold {
                     dst: remap.evdev_key,
-                    synthesized: Vec::new(),
+                    synthesised: Vec::new(),
                 },
             );
             return;
@@ -598,7 +598,7 @@ impl App {
             "dispatching remapped key press"
         );
 
-        let mut synthesized = Vec::new();
+        let mut synthesised = Vec::new();
         for (mods, keycode) in MODIFIER_KEYS {
             if synth_modifiers.contains(mods) {
                 debug!(key = keycode, "remap -> guest key pressed");
@@ -607,7 +607,7 @@ impl App {
                     state: KeyState::Pressed,
                     time,
                 });
-                synthesized.push(keycode);
+                synthesised.push(keycode);
             }
         }
 
@@ -621,7 +621,7 @@ impl App {
             source.evdev_key,
             RemapHold {
                 dst: remap.evdev_key,
-                synthesized,
+                synthesised,
             },
         );
     }
@@ -646,12 +646,12 @@ impl App {
             time,
         });
 
-        for keycode in hold.synthesized {
+        for keycode in hold.synthesised {
             // another held remap may still be using the same modifier key
             if !self
                 .remap_holds
                 .values()
-                .any(|active| active.synthesized.contains(&keycode))
+                .any(|active| active.synthesised.contains(&keycode))
             {
                 self.guest.handle(HostEvent::KeyboardKey {
                     key: keycode,
@@ -803,15 +803,15 @@ impl App {
             }
         }
 
-        // a real key press supersedes any synthesized key with the same keycode: the
+        // a real key press supersedes any synthesised key with the same keycode: the
         // host's own release event then owns clearing it
         if pressed {
             debug!(key, "plain-forwarding key press");
             for hold in self.remap_holds.values_mut() {
-                let before = hold.synthesized.len();
-                hold.synthesized.retain(|&synthetic| synthetic != key);
-                if hold.synthesized.len() != before {
-                    debug!(key, "real key press supersedes synthesized modifier");
+                let before = hold.synthesised.len();
+                hold.synthesised.retain(|&synthetic| synthetic != key);
+                if hold.synthesised.len() != before {
+                    debug!(key, "real key press supersedes synthesised modifier");
                 }
             }
         }

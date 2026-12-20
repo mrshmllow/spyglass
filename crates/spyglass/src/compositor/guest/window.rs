@@ -107,7 +107,7 @@ impl GuestWindow {
                 state.states.unset(xdg_toplevel::State::Fullscreen);
             }
 
-            if desired.maximized {
+            if desired.maximised {
                 state.states.set(xdg_toplevel::State::Maximized);
             } else {
                 state.states.unset(xdg_toplevel::State::Maximized);

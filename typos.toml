@@ -2,8 +2,27 @@
 [files]
 extend-exclude = ["COPYING"]
 
-# [default]
-# locale = "en-au"
+[default]
+locale = "en-au"
+extend-ignore-re = [
+  # HTML / CSS / KDL config syntax
+  'text-align: center',
+  'align="center"',
+  'anchor="center"',
+  '#!kdl "center"',
+  '"center" => Ok\(Self::Center\)',
+  'AnchorPosition::Center',
+  # nix package name
+  'pkgs\.rust-analyzer',
+  # serde
+  'skip_serializing_if',
+  # egui
+  'centered_and_justified',
+  'vertical_centered',
+  # wayland-protocols / smithay
+  'xdg_toplevel::State::Maximized',
+  'fn initialized\(',
+]
 
 [type.rust.extend-words]
 # rustix
@@ -11,3 +30,7 @@ WRONLY = "WRONLY"
 
 # serde
 serialize = "serialize"
+
+[type.rust.extend-identifiers]
+# backend-kdl AnchorPosition::Center
+Center = "Center"

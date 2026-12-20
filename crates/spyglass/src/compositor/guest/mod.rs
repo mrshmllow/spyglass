@@ -104,7 +104,7 @@ const DEFAULT_REPEAT_DELAY: i32 = 200;
 pub struct ConfiguredState {
     size: Option<Size<i32, Logical>>,
     fullscreen: bool,
-    maximized: bool,
+    maximised: bool,
     activated: bool,
 }
 
@@ -338,7 +338,7 @@ impl Guest {
         host_size.map_or_else(
             || Point::new(0.0, 0.0),
             |host_size| {
-                Fit::centered(host_size, retag(self.size))
+                Fit::centred(host_size, retag(self.size))
                     .dst
                     .loc
                     .to_f64()
@@ -776,7 +776,7 @@ impl Guest {
         let main = self.main.as_ref()?;
         let origin = match host_size {
             Some(host_size) => {
-                let fit = Fit::centered(host_size, retag(self.size));
+                let fit = Fit::centred(host_size, retag(self.size));
                 fit.host_to_guest(pos)?;
                 fit.dst.loc.to_f64().to_logical(1.0)
             }
@@ -983,13 +983,13 @@ impl Guest {
             GuestRole::Minecraft => ConfiguredState {
                 size: Some(self.size),
                 fullscreen: self.fullscreen,
-                maximized: !self.fullscreen,
+                maximised: !self.fullscreen,
                 activated: self.activated && focused,
             },
             GuestRole::Overlay => ConfiguredState {
                 size: None,
                 fullscreen: false,
-                maximized: false,
+                maximised: false,
                 activated: self.activated && focused,
             },
         }
