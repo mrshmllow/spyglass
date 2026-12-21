@@ -27,6 +27,8 @@ extend-ignore-re = [
 [type.rust.extend-words]
 # rustix
 WRONLY = "WRONLY"
+# egui
+CENTER = "CENTER"
 
 # serde
 serialize = "serialize"

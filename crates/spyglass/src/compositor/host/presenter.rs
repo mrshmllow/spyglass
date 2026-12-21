@@ -290,6 +290,7 @@ impl HostPresenter {
         bg_colour: Rgb<u8>,
         textures: &OverlayTextures,
         cursor_position: Option<Point<f64, Logical>>,
+        mut build_ui: impl FnMut(&mut egui::Ui, egui::TextureId, Size<i32, Physical>),
     ) -> Result<(), SpyglassError> {
         let (offscreen_egui_id, offscreen_size) = {
             let offscreen = self.ensure_offscreen(host_size.0)?;
@@ -324,12 +325,10 @@ impl HostPresenter {
 
             frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
 
-            self.egui_context.render_visual_edit_egui(
-                host_size.1.to_f64(),
-                host_size.0,
-                offscreen_egui_id,
-                offscreen_size,
-            );
+            self.egui_context
+                .paint_ui(host_size.1.to_f64(), host_size.0, |ui| {
+                    build_ui(ui, offscreen_egui_id, offscreen_size);
+                });
 
             if let Some(cursor_pos) = cursor_position {
                 draw_cursor_quad(&mut frame, &self.cursor, cursor_pos, host_size)?;

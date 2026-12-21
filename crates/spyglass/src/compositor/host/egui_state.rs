@@ -7,10 +7,9 @@ use std::{
 use egui::{FontData, FontDefinitions, FontFamily, Key, RawInput};
 use egui_glow::Painter;
 use smithay::utils::{Logical, Physical, Point, Size};
-use tracing::info;
 use wayland_client::protocol::wl_pointer::{self, Axis};
 
-use crate::{config::DebugWindow, error::SpyglassError, ui::settings::Settings};
+use crate::{config::DebugWindow, error::SpyglassError};
 
 #[derive(Default)]
 pub struct EguiInputState {
@@ -28,8 +27,6 @@ pub struct EguiContext {
     // icon_texture_size: Size<f64, Logical>,
     start: Instant,
     last_frame: Instant,
-
-    settings: Settings,
 }
 
 impl EguiContext {
@@ -77,10 +74,6 @@ impl EguiContext {
             context,
             last_frame: Instant::now(),
             start: Instant::now(),
-            settings: Settings {
-                open: true,
-                ..Default::default()
-            },
         })
     }
 
@@ -115,8 +108,6 @@ impl EguiContext {
                 // eat unknown value
                 _ => return,
             };
-
-            info!(?pos, ?button, "button");
 
             self.state.events.push(egui::Event::PointerButton {
                 pos: egui::pos2(pos.x as f32, pos.y as f32),
@@ -203,11 +194,9 @@ impl EguiContext {
         raw_input
     }
 
-    fn render_ui(&mut self, ui: &egui::Ui, windows: &[DebugWindow]) {
+    fn render_ui(ui: &egui::Ui, windows: &[DebugWindow]) {
         // #[cfg(debug_assertions)]
         // ui.ctx().global_style_mut(|s| s.debug.debug_on_hover = true);
-
-        self.settings.ui(ui);
 
         for window in windows {
             egui::Window::new(&window.title)
@@ -224,16 +213,14 @@ impl EguiContext {
         }
     }
 
-    fn run_and_paint(
-        &mut self,
-        logical: Size<f64, Logical>,
+    fn run_and_paint_frame(
+        context: &egui::Context,
+        painter: &mut Painter,
+        input: RawInput,
         physical: Size<i32, Physical>,
-        mut build_ui: impl FnMut(&mut Self, &mut egui::Ui),
+        mut build_ui: impl FnMut(&mut egui::Ui),
     ) {
-        let input = self.update_input(logical, physical.to_f64());
-        let context = self.context.clone();
-
-        let mut full_output = context.run_ui(input, |ui| build_ui(self, ui));
+        let mut full_output = context.run_ui(input, |ui| build_ui(ui));
 
         for command in full_output.platform_output.commands {
             if let egui::OutputCommand::OpenUrl(open_url) = command {
@@ -246,16 +233,24 @@ impl EguiContext {
             }
         }
 
-        let primitives = self
-            .context
-            .tessellate(full_output.shapes, full_output.pixels_per_point);
+        let primitives = context.tessellate(full_output.shapes, full_output.pixels_per_point);
 
-        self.painter.paint_and_update_textures(
+        painter.paint_and_update_textures(
             [physical.w.cast_unsigned(), physical.h.cast_unsigned()],
             full_output.pixels_per_point,
             &primitives,
             &mut full_output.textures_delta,
         );
+    }
+
+    pub fn paint_ui(
+        &mut self,
+        logical: Size<f64, Logical>,
+        physical: Size<i32, Physical>,
+        build_ui: impl FnMut(&mut egui::Ui),
+    ) {
+        let input = self.update_input(logical, physical.to_f64());
+        Self::run_and_paint_frame(&self.context, &mut self.painter, input, physical, build_ui);
     }
 
     pub fn render_config_egui(
@@ -264,32 +259,9 @@ impl EguiContext {
         physical: Size<i32, Physical>,
         windows: &[DebugWindow],
     ) {
-        self.run_and_paint(logical, physical, |this, ui| this.render_ui(ui, windows));
-    }
-
-    #[expect(clippy::cast_precision_loss)]
-    pub fn render_visual_edit_egui(
-        &mut self,
-        logical: Size<f64, Logical>,
-        physical: Size<i32, Physical>,
-        preview_texture: egui::TextureId,
-        preview_size: Size<i32, Physical>,
-    ) {
-        self.run_and_paint(logical, physical, |_this, ui| {
-            egui::Panel::left("my_panel").show(ui, |ui| {
-                ui.label("hello :3");
-            });
-
-            egui::CentralPanel::default().show(ui, |ui| {
-                ui.centered_and_justified(|ui| {
-                    let size = egui::vec2(preview_size.w as f32, preview_size.h as f32);
-
-                    ui.add(
-                        egui::Image::new(egui::load::SizedTexture::new(preview_texture, size))
-                            .shrink_to_fit(),
-                    );
-                });
-            });
+        let input = self.update_input(logical, physical.to_f64());
+        Self::run_and_paint_frame(&self.context, &mut self.painter, input, physical, |ui| {
+            Self::render_ui(ui, windows);
         });
     }
 

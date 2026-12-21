@@ -6,7 +6,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use crate::compositor::app::AppMode;
 use crate::config::{CursorConfig, DebugWindow, Initial, SceneObject};
 use image::RgbaImage;
 use rgb::Rgb;
@@ -556,7 +555,7 @@ impl Host {
             self.pending_configure_commit = false;
         } else if previous_physical.is_none() {
             // paint the background so the surface has something to show
-            self.present(&[], &OverlayTextures::default(), &[], AppMode::Playing);
+            self.present(&[], &OverlayTextures::default(), &[]);
         } else {
             self.pending_configure_commit = true;
         }
@@ -817,7 +816,6 @@ impl Host {
         objects: &[SceneObject],
         textures: &OverlayTextures,
         egui_data: &[DebugWindow],
-        mode: AppMode,
     ) {
         let Phase::Mapped {
             physical, logical, ..
@@ -829,30 +827,51 @@ impl Host {
         let request_frame = !self.frame_pending;
         let cursor_position = self.latest_pointer_pos.filter(|_| !self.pointer_locked);
 
-        let result = match mode {
-            AppMode::Playing => self.presenter.draw(
-                &self.surface,
-                &self.qh,
-                request_frame,
-                (physical, logical),
-                objects,
-                self.bg_colour,
-                textures,
-                egui_data,
-                cursor_position,
-            ),
-            AppMode::VisualEdit => self.presenter.draw_visual_edit(
-                &self.surface,
-                &self.qh,
-                request_frame,
-                (physical, logical),
-                objects,
-                self.bg_colour,
-                textures,
-                cursor_position,
-            ),
+        let result = self.presenter.draw(
+            &self.surface,
+            &self.qh,
+            request_frame,
+            (physical, logical),
+            objects,
+            self.bg_colour,
+            textures,
+            egui_data,
+            cursor_position,
+        );
+        self.finish_present(request_frame, result);
+    }
+
+    pub(crate) fn present_visual_edit(
+        &mut self,
+        objects: &[SceneObject],
+        textures: &OverlayTextures,
+        build_ui: impl FnMut(&mut egui::Ui, egui::TextureId, Size<i32, Physical>),
+    ) {
+        let Phase::Mapped {
+            physical, logical, ..
+        } = self.window.phase
+        else {
+            return;
         };
 
+        let request_frame = !self.frame_pending;
+        let cursor_position = self.latest_pointer_pos.filter(|_| !self.pointer_locked);
+
+        let result = self.presenter.draw_visual_edit(
+            &self.surface,
+            &self.qh,
+            request_frame,
+            (physical, logical),
+            objects,
+            self.bg_colour,
+            textures,
+            cursor_position,
+            build_ui,
+        );
+        self.finish_present(request_frame, result);
+    }
+
+    fn finish_present(&mut self, request_frame: bool, result: Result<(), SpyglassError>) {
         if let Err(err) = result {
             error!(error = ?err, "failed to present frame");
             return;

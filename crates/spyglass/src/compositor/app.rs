@@ -41,6 +41,7 @@ use crate::{
     error::SpyglassError,
     hermes_watcher::HermesWatcher,
     image_thread::{ImageLoaderMsg, LoadImageResult, LoadImagesRequest},
+    ui::visual_edit::VisualEditor,
     xkb_state::{Modifiers, PlainBinding},
 };
 use backend_kdl::schema::XkbLayout;
@@ -218,6 +219,7 @@ pub struct App {
     pub(crate) satellite: Option<Satellite>,
 
     pub(crate) mode: AppMode,
+    pub(crate) visual_editor: VisualEditor,
 }
 
 impl App {
@@ -455,8 +457,22 @@ impl App {
             .guest
             .surface_textures(&mut self.host.presenter.renderer, self.config.get_windows())?;
 
-        self.host
-            .present(self.config.objects(), &guest_texture, &egui_data, self.mode);
+        match self.mode {
+            AppMode::Playing => {
+                self.host
+                    .present(self.config.objects(), &guest_texture, &egui_data);
+            }
+            AppMode::VisualEdit => {
+                let objects = self.config.objects().to_vec();
+                self.host.present_visual_edit(
+                    &objects,
+                    &guest_texture,
+                    |ui, preview, preview_size| {
+                        self.visual_editor.draw(ui, preview, preview_size);
+                    },
+                );
+            }
+        }
 
         Ok(())
     }

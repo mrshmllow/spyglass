@@ -24,6 +24,7 @@ use crate::compositor::{app::App, guest::Guest, host::Host};
 use crate::config::ConfigEngine;
 use crate::error::SpyglassError;
 use crate::image_thread::ImageLoader;
+use crate::ui::visual_edit::VisualEditor;
 
 pub const APP_ID: &str = "spyglass";
 
@@ -86,6 +87,7 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
         minecraft_pid: None,
         hermes_watcher: None,
         mode: AppMode::Playing,
+        visual_editor: VisualEditor::default(),
     };
 
     app.startup()?;
