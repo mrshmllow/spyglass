@@ -1,8 +1,8 @@
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::os::fd::OwnedFd;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::{
     collections::HashMap,
@@ -11,11 +11,13 @@ use std::{
 
 use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction};
-use rustix::process::{PidfdFlags, pidfd_open};
-use rustix::termios::Pid;
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use tracing::{error, info, instrument, warn};
 
 use crate::error::SpyglassError;
+
+const MAX_LOG_LINE_BYTES: usize = 64 * 1024;
 
 pub struct ProcessManager {
     sender: calloop::channel::Sender<ProcessCmd>,
@@ -32,6 +34,30 @@ enum ChildKey {
 struct WorkerState {
     next_id: usize,
     keyed_children: HashMap<ChildKey, Child>,
+}
+
+impl Drop for WorkerState {
+    fn drop(&mut self) {
+        for (key, mut child) in self.keyed_children.drain() {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    info!(?key, %status, "child exited before shutdown");
+                    continue;
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    warn!(?key, ?err, "failed to poll child status on shutdown");
+                }
+            }
+
+            if let Err(err) = child.kill() {
+                warn!(?key, ?err, "failed to kill child on shutdown");
+            }
+            if let Err(err) = child.wait() {
+                warn!(?key, ?err, "failed to reap child on shutdown");
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -53,7 +79,6 @@ enum Stream {
 }
 
 impl WorkerState {
-    #[instrument(skip(stream, data))]
     fn child_log(stream: Stream, key: &ChildKey, data: &[u8]) {
         let line = String::from_utf8_lossy(data);
         let line = line.trim_end_matches(['\r', '\n']);
@@ -92,6 +117,7 @@ impl WorkerState {
 
         let child = Command::new(command)
             .args(arguments)
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .env_remove("WAYLAND_SOCKET")
@@ -104,6 +130,34 @@ impl WorkerState {
             return;
         };
 
+        let pidfd = match pidfd_open(Pid::from_child(&child), PidfdFlags::empty()) {
+            Ok(pidfd) => pidfd,
+            Err(err) => {
+                error!(?err, ?key, "failed to open child pidfd");
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+        };
+
+        let source = Generic::new(pidfd, Interest::READ, Mode::Level);
+        let child_key = key.clone();
+        if let Err(err) = handle.insert_source(source, move |_, _, state| {
+            if let Some(mut child) = state.keyed_children.remove(&child_key) {
+                match child.wait() {
+                    Ok(status) => info!(key = ?child_key, %status, "child exited"),
+                    Err(err) => error!(key = ?child_key, ?err, "failed to reap child"),
+                }
+            }
+
+            Ok::<_, std::io::Error>(PostAction::Remove)
+        }) {
+            error!(?err, ?key, "failed to watch child pidfd");
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
+
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
 
@@ -112,32 +166,8 @@ impl WorkerState {
         let _ = insert_watch_pipe(stderr, Stream::Stderr, handle, key.clone())
             .inspect_err(|err| error!(?err, ?key, "failed to watch stderr pipe!"));
 
-        let pidfd = pidfd_open(Pid::from_child(&child), PidfdFlags::empty());
-
-        self.keyed_children.insert(key.clone(), child);
+        self.keyed_children.insert(key, child);
         self.next_id += 1;
-
-        let pidfd = match pidfd {
-            Ok(pidfd) => pidfd,
-            Err(err) => {
-                error!(?err, ?key, "failed to open child pidfd");
-                return;
-            }
-        };
-
-        let source = Generic::new(pidfd, Interest::READ, Mode::Level);
-        let _ = handle
-            .insert_source(source, move |_, _, state| {
-                if let Some(mut child) = state.keyed_children.remove(&key) {
-                    match child.wait() {
-                        Ok(status) => info!(?key, %status, "child exited"),
-                        Err(err) => error!(?key, ?err, "failed to reap child"),
-                    }
-                }
-
-                Ok::<_, std::io::Error>(PostAction::Remove)
-            })
-            .inspect_err(|err| error!(?err, "failed to watch child pidfd"));
     }
 }
 
@@ -147,7 +177,11 @@ fn insert_watch_pipe(
     handle: &LoopHandle<WorkerState>,
     id: ChildKey,
 ) -> Result<(), SpyglassError> {
-    let source = Generic::new(File::from(pipe.into()), Interest::READ, Mode::Level);
+    let fd: OwnedFd = pipe.into();
+    let flags = fcntl_getfl(&fd).map_err(std::io::Error::from)?;
+    fcntl_setfl(&fd, flags | OFlags::NONBLOCK).map_err(std::io::Error::from)?;
+
+    let source = Generic::new(File::from(fd), Interest::READ, Mode::Level);
     let mut pending = Vec::new();
 
     handle.insert_source(source, move |_, file, _| {
@@ -158,9 +192,10 @@ fn insert_watch_pipe(
             Ok(0) => {
                 if !pending.is_empty() {
                     WorkerState::child_log(stream, &id, &pending);
+                    pending.clear();
                 }
 
-                Ok(PostAction::Remove)
+                Ok::<_, std::io::Error>(PostAction::Remove)
             }
             Ok(n) => {
                 pending.extend_from_slice(&chunk[..n]);
@@ -170,10 +205,24 @@ fn insert_watch_pipe(
                     pending.drain(..=end);
                 }
 
+                if pending.len() >= MAX_LOG_LINE_BYTES {
+                    WorkerState::child_log(stream, &id, &pending);
+                    pending.clear();
+                }
+
                 Ok(PostAction::Continue)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Ok(PostAction::Continue),
-            Err(e) => Err(e),
+            Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock) => {
+                Ok(PostAction::Continue)
+            }
+            Err(err) => {
+                error!(?err, key = ?id, ?stream, "failed to read child pipe");
+                if !pending.is_empty() {
+                    WorkerState::child_log(stream, &id, &pending);
+                    pending.clear();
+                }
+                Ok(PostAction::Remove)
+            }
         }
     })?;
 
@@ -181,31 +230,57 @@ fn insert_watch_pipe(
 }
 
 impl ProcessManager {
-    pub fn new() -> Self {
+    pub fn new() -> Result<Self, SpyglassError> {
         let (sender, recv) = calloop::channel::channel::<ProcessCmd>();
+        let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<(), SpyglassError>>(1);
+
         let handle = std::thread::spawn(move || {
-            let mut event_loop = calloop::EventLoop::<WorkerState>::try_new().unwrap();
+            let mut event_loop = match calloop::EventLoop::<WorkerState>::try_new() {
+                Ok(event_loop) => event_loop,
+                Err(err) => {
+                    let _ = ready_tx.send(Err(SpyglassError::CalloopError(err)));
+                    return;
+                }
+            };
 
             let signal = event_loop.get_signal();
             let loop_handle = event_loop.handle();
 
-            let _ = event_loop
+            if let Err(err) = event_loop
                 .handle()
                 .insert_source(recv, move |event, (), state| match event {
                     calloop::channel::Event::Msg(ProcessCmd::Quit)
                     | calloop::channel::Event::Closed => signal.stop(),
                     calloop::channel::Event::Msg(cmd) => state.event(cmd, &loop_handle),
                 })
-                .inspect_err(|err| error!(?err, "failed to insert process manager channel"));
+            {
+                let _ = ready_tx.send(Err(err.into()));
+                return;
+            }
 
+            let _ = ready_tx.send(Ok(()));
+
+            let mut state = WorkerState::default();
             let _ = event_loop
-                .run(None, &mut WorkerState::default(), |_| {})
+                .run(None, &mut state, |_| {})
                 .inspect_err(|err| error!(?err, "failed to run process manager"));
         });
 
-        Self {
-            sender,
-            handle: Some(handle),
+        match ready_rx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                sender,
+                handle: Some(handle),
+            }),
+            Ok(Err(err)) => {
+                let _ = handle.join();
+                Err(err)
+            }
+            Err(_) => {
+                let _ = handle.join();
+                Err(SpyglassError::IoError(std::io::Error::other(
+                    "process manager thread exited before initialising",
+                )))
+            }
         }
     }
 

@@ -13,7 +13,7 @@ calloop = "0.14"
 calloop-wayland-source = "0.4"
 clap = { version = "4.6.10", features = ["derive"] }
 rgb.workspace = true
-rustix = { version = "1", features = ["fs", "mm", "net"] }
+rustix = { version = "1", features = ["fs", "mm", "net", "process"] }
 smithay = { workspace = true, features = [
   "backend_drm",
   "renderer_glow",

@@ -90,7 +90,7 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
         hermes_watcher: None,
         mode: AppMode::Playing,
         visual_editor: VisualEditor::default(),
-        process_manager: ProcessManager::new(),
+        process_manager: ProcessManager::new()?,
         socket_name: None,
         xserver_name: None,
     };

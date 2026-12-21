@@ -232,9 +232,12 @@ pub fn apply_statements(
                 ref once_key,
                 ref command,
                 ref arguments,
-            } => state
-                .pending_spawns
-                .push((command.clone(), arguments.clone(), once_key.clone())),
+            } => {
+                state
+                    .pending_spawns
+                    .push((command.clone(), arguments.clone(), once_key.clone()));
+                changed = true;
+            }
         }
     }
 

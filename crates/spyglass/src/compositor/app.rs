@@ -531,14 +531,7 @@ impl App {
         Ok(())
     }
 
-    fn apply_config_changes(&mut self) -> Result<(), SpyglassError> {
-        if !self.config.take_dirty() {
-            return Ok(());
-        }
-
-        self.sync_resolution();
-        self.sync_windows();
-
+    fn drain_pending_spawns(&mut self) {
         if let Some(ref display_name) = self.xserver_name
             && let Some(ref socket) = self.socket_name
             && self.guest.has_main()
@@ -548,6 +541,17 @@ impl App {
                     .spawn(command, args, key, socket, display_name);
             }
         }
+    }
+
+    fn apply_config_changes(&mut self) -> Result<(), SpyglassError> {
+        self.drain_pending_spawns();
+
+        if !self.config.take_dirty() {
+            return Ok(());
+        }
+
+        self.sync_resolution();
+        self.sync_windows();
 
         let bg = self.config.get_background();
         if bg != self.last_background {
