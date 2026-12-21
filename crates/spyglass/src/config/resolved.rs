@@ -78,7 +78,10 @@ pub struct WindowInfo {
 pub struct RuntimeState {
     pub active_layers: BTreeMap<LayerId, Option<Instant>>,
     pub game_state: Option<State>,
-    pub keys_held: BTreeSet<u32>,
+
+    /// maps each physically held source key/button to the effective key/button it holds
+    pub keys_held: BTreeMap<u32, u32>,
+
     pub windows: BTreeMap<u32, WindowInfo>,
 
     pub(crate) pending_spawns: Vec<(String, Vec<String>, Option<Arc<String>>)>,

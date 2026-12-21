@@ -630,6 +630,8 @@ impl App {
     fn press_remapped_input(&mut self, source: &PlainBinding, remap: &PlainBinding, time: u32) {
         trace!(?source, ?remap, "applying remap");
 
+        self.config.set_key_held(source.evdev_key, remap.evdev_key);
+
         if is_pointer_button(remap.evdev_key) {
             self.guest.handle(HostEvent::PointerButton {
                 button: remap.evdev_key,
@@ -692,6 +694,7 @@ impl App {
         let Some(hold) = self.remap_holds.remove(&code) else {
             return false;
         };
+        self.config.release_key_held(code);
 
         if is_pointer_button(hold.dst) {
             self.guest.handle(HostEvent::PointerButton {
@@ -755,7 +758,11 @@ impl App {
                 .is_some_and(|(_, disp)| disp == Disposition::Consume)
         };
 
-        self.config.set_key_held(code, pressed);
+        if pressed {
+            self.config.set_key_held(code, code);
+        } else {
+            self.config.release_key_held(code);
+        }
 
         Ok(consumed)
     }

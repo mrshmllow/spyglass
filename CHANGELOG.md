@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix not immediately propagating host size to guest.
 - XDG Portal dbus linking in nix packages.
+- Fixed `unless-held` and `when-held` only using the raw evdev key instead of the "effective" remapped key.
 
 ### Changed
 

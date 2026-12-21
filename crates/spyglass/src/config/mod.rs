@@ -308,15 +308,22 @@ impl ConfigEngine {
         disposition
     }
 
-    pub(crate) fn set_key_held(&mut self, key: u32, pressed: bool) {
-        let changed = if pressed {
-            self.state.keys_held.insert(key)
-        } else {
-            self.state.keys_held.remove(&key)
-        };
+    pub(crate) fn set_key_held(&mut self, source: u32, effective: u32) {
+        let changed = self.state.keys_held.insert(source, effective) != Some(effective);
         if changed && self.compiled.debug {
             self.dirty = true;
         }
+    }
+
+    pub(crate) fn release_key_held(&mut self, source: u32) {
+        let changed = self.state.keys_held.remove(&source).is_some();
+        if changed && self.compiled.debug {
+            self.dirty = true;
+        }
+    }
+
+    fn is_key_held(&self, key: u32) -> bool {
+        self.state.keys_held.values().any(|&held| held == key)
     }
 
     fn apply_event_matching(&mut self, now: Instant, mut pred: impl FnMut(Event) -> bool) -> bool {
@@ -388,7 +395,9 @@ impl ConfigEngine {
 
     pub(crate) fn clear_keyboard_held(&mut self) {
         let before = self.state.keys_held.len();
-        self.state.keys_held.retain(|&key| is_pointer_button(key));
+        self.state
+            .keys_held
+            .retain(|&source, _| is_pointer_button(source));
 
         if self.state.keys_held.len() != before && self.compiled.debug {
             self.dirty = true;
@@ -497,10 +506,8 @@ impl ConfigEngine {
                 .find(|a| {
                     a.r#while
                         .is_none_or(|cond| self.state.game_state == Some(cond))
-                        && a.when_held
-                            .is_none_or(|k| self.state.keys_held.contains(&k))
-                        && a.unless_held
-                            .is_none_or(|k| !self.state.keys_held.contains(&k))
+                        && a.when_held.is_none_or(|k| self.is_key_held(k))
+                        && a.unless_held.is_none_or(|k| !self.is_key_held(k))
                 })
                 .map(|a| a.id)
         })
@@ -543,11 +550,11 @@ impl ConfigEngine {
             return Vec::new();
         }
 
-        let active_layers: Vec<String> = self
+        let active_layers: Vec<_> = self
             .state
             .active_layers
             .keys()
-            .map(|id| id.0.to_string())
+            .map(|id| self.compiled.layers[id.0].name.clone())
             .collect();
 
         vec![DebugWindow {
