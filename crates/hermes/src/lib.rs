@@ -93,7 +93,7 @@ pub enum PathOrigin {
     Other(String),
 }
 
-#[instrument(ret)]
+#[instrument(level = "debug", ret)]
 pub fn get_pid_instance_directory() -> Result<PathBuf, HermesError> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)

@@ -73,7 +73,7 @@ use smithay::{
         shm::{ShmHandler, ShmState},
     },
 };
-use tracing::{debug, error, info, trace, warn};
+use tracing::{debug, error, trace, warn};
 use wayland_protocols::xdg::{
     decoration::zv1::server::zxdg_toplevel_decoration_v1,
     shell::client::xdg_toplevel::State as HostToplevelState,
@@ -266,7 +266,7 @@ impl Guest {
 
         let data_device_state = DataDeviceState::new::<Self>(display);
         let data_control_state = DataControlState::new::<Self, _>(display, None, |client| {
-            info!(?client, "data control state accepted client");
+            debug!(?client, "data control state accepted client");
 
             true
         });
@@ -452,7 +452,7 @@ impl Guest {
             HostEvent::KeyboardKey { key, state, time } => {
                 let keycode = Keycode::new(key + KEYCODE_OFFSET);
 
-                debug!(key, ?state, "guest receives key");
+                trace!(key, ?state, "guest receives key");
 
                 let serial = SERIAL_COUNTER.next_serial();
 
@@ -495,7 +495,7 @@ impl Guest {
                 mods_locked,
                 group,
             } => {
-                debug!(
+                trace!(
                     mods_depressed,
                     mods_latched, mods_locked, group, "guest receives modifiers"
                 );
@@ -928,7 +928,7 @@ impl Guest {
         });
 
         if activated {
-            info!("pointer lock activated");
+            debug!("pointer lock activated");
 
             if self.pointer_handle.current_focus().as_ref() != Some(surface) {
                 let serial = SERIAL_COUNTER.next_serial();
@@ -1203,7 +1203,7 @@ impl PointerConstraintsHandler for Guest {
         self.pointer_locked = false;
         self.requests
             .push(GuestRequest::PointerLock { is_locked: false });
-        info!(?constraint_remove, "guest pointer constraint removed");
+        debug!(?constraint_remove, "guest pointer constraint removed");
     }
 
     fn cursor_position_hint(
@@ -1418,7 +1418,7 @@ impl XdgShellHandler for Guest {
             .and_then(|c| c.get_data::<ServerClient>().map(|d| d.is_xwayland))
             .unwrap_or(false);
 
-        info!(top_level = ?surface, ?is_xwayland, "new toplevel");
+        debug!(top_level = ?surface, ?is_xwayland, "new toplevel");
 
         self.output.enter(surface.wl_surface());
 
@@ -1577,7 +1577,7 @@ pub struct ServerClient {
 
 impl ClientData for ServerClient {
     fn initialized(&self, id: ClientId) {
-        info!(
+        debug!(
             ?id,
             pid = self.pid,
             is_xwayland = self.is_xwayland,
@@ -1586,7 +1586,7 @@ impl ClientData for ServerClient {
     }
 
     fn disconnected(&self, id: ClientId, _reason: DisconnectReason) {
-        info!(
+        debug!(
             ?id,
             pid = self.pid,
             is_xwayland = self.is_xwayland,

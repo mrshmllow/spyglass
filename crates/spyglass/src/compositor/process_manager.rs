@@ -89,7 +89,7 @@ impl WorkerState {
         }
     }
 
-    #[instrument(skip(self))]
+    #[instrument(level = "debug", skip(self))]
     fn event(&mut self, event: ProcessCmd, handle: &LoopHandle<Self>) {
         let ProcessCmd::Spawn {
             command,

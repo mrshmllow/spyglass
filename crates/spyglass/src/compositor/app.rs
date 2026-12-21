@@ -20,7 +20,7 @@ use smithay::{
     utils::{Logical, Physical, Point, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
-use tracing::{debug, error, info, trace};
+use tracing::{debug, error, trace};
 use wayland_client::{
     EventQueue,
     protocol::{
@@ -318,7 +318,7 @@ impl App {
     fn set_mode(&mut self, mode: AppMode) {
         match mode {
             AppMode::Playing => {
-                info!("switched to playing mode!");
+                debug!("switched to playing mode!");
 
                 self.egui_swallowed.clear();
                 self.host.dirty = true;
@@ -331,7 +331,7 @@ impl App {
                 }
             }
             AppMode::VisualEdit => {
-                info!("switched to visual edit mode!");
+                debug!("switched to visual edit mode!");
 
                 let holds: Vec<u32> = self.remap_holds.keys().copied().collect();
 
@@ -842,12 +842,12 @@ impl App {
         // a real key press supersedes any synthesised key with the same keycode: the
         // host's own release event then owns clearing it
         if pressed {
-            debug!(key, "plain-forwarding key press");
+            trace!(key, "plain-forwarding key press");
             for hold in self.remap_holds.values_mut() {
                 let before = hold.synthesised.len();
                 hold.synthesised.retain(|&synthetic| synthetic != key);
                 if hold.synthesised.len() != before {
-                    debug!(key, "real key press supersedes synthesised modifier");
+                    trace!(key, "real key press supersedes synthesised modifier");
                 }
             }
         }

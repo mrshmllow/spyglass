@@ -9,7 +9,7 @@ use std::{
 use backend_kdl::schema::{ConfigDoc, Event, Position, State, XkbLayout};
 use rgb::Rgb;
 use smithay::utils::{Physical, Scale, Size};
-use tracing::{info, instrument};
+use tracing::{debug, instrument};
 
 use crate::{
     compositor::app::is_pointer_button,
@@ -218,7 +218,7 @@ impl ConfigEngine {
         }
     }
 
-    #[instrument()]
+    #[instrument(level = "debug")]
     pub(crate) fn new() -> Result<Self, SpyglassError> {
         let compiled = backend_kdl::load()?;
 
@@ -387,7 +387,7 @@ impl ConfigEngine {
         self.remaps = remaps;
         self.actions = actions;
 
-        info!(remaps = ?self.remaps, "recompiled bindings for keymap");
+        debug!(remaps = ?self.remaps, "recompiled bindings for keymap");
 
         Ok(())
     }

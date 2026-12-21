@@ -13,8 +13,7 @@ use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::renderer::ImportDma;
 use smithay::output::Mode;
 use smithay::utils::{Logical, Physical, Point, Size};
-use tracing::warn;
-use tracing::{debug, error, info};
+use tracing::{debug, error, trace, warn};
 use wayland_client::WEnum;
 use wayland_client::protocol::wl_callback;
 use wayland_client::protocol::wl_callback::WlCallback;
@@ -696,12 +695,12 @@ impl Host {
 
     fn hide_cursor(&self) {
         let Some(ref pointer) = self.pointer else {
-            info!("could not hide cursor: no pointer");
+            debug!("could not hide cursor: no pointer");
             return;
         };
 
         let Some(serial) = self.latest_wl_pointer_enter_serial else {
-            info!("could not hide cursor: no previous wl_pointer enter serial");
+            debug!("could not hide cursor: no previous wl_pointer enter serial");
             return;
         };
 
@@ -746,7 +745,7 @@ impl Host {
             (),
         );
 
-        info!("locked cursor");
+        debug!("locked cursor");
 
         self.locked_pointer = Some(locked);
         self.hide_cursor();
@@ -1011,7 +1010,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for Host {
             version,
         } = event
         {
-            info!(?interface, "got global");
+            trace!(?interface, "got global");
             if interface == WlOutput::interface().name {
                 let info = Arc::new(Mutex::new(OutputInfo::default()));
 
@@ -1036,7 +1035,7 @@ impl Dispatch<WlRegistry, GlobalListContents> for Host {
 
                 state.data_device = Some(state.data_device_manager.get_data_device(&seat, qh, ()));
 
-                info!(?seat, "hotswapped to new seat");
+                debug!(?seat, "hotswapped to new seat");
                 state.seat = Some(seat);
             }
         }

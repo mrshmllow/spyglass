@@ -21,7 +21,7 @@ smithay = { workspace = true, features = [
 ] }
 x11rb = { version = "0.14.0", features = ["xkb", "xtest"] }
 tracing.workspace = true
-tracing-subscriber = "0.3.23"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 wayland-client = "0.31.15"
 wayland-egl = "0.32.11"
 wayland-protocols = { version = "0.32", features = [

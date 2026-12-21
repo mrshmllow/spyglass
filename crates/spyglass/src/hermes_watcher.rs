@@ -1,14 +1,12 @@
+use calloop::LoopHandle;
+use hermes::{InstanceInfo, State, get_pid_instance_directory};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher};
 use std::{
     fs::{self, File},
     io::BufReader,
     path::{Path, PathBuf},
 };
-use tracing::info;
-
-use calloop::LoopHandle;
-use hermes::{InstanceInfo, State, get_pid_instance_directory};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher, recommended_watcher};
-use tracing::error;
+use tracing::{debug, error};
 
 use crate::{compositor::app::App, error::SpyglassError};
 
@@ -137,7 +135,7 @@ impl HermesWatcher {
                 self.unwatch_state_dir();
                 self.info = None;
                 if self.last_state.take().is_some() {
-                    info!("hermes pid file removed! clearing game state");
+                    debug!("hermes pid file removed! clearing game state");
                     return Ok(Some(HermesUpdate::Cleared));
                 }
             }
@@ -150,7 +148,7 @@ impl HermesWatcher {
                     match State::parse_state(info) {
                         Ok(state) => {
                             self.last_state = Some(state.clone());
-                            info!(state = ?self.last_state);
+                            debug!(state = ?self.last_state);
 
                             return Ok(Some(HermesUpdate::State(state)));
                         }
@@ -164,7 +162,7 @@ impl HermesWatcher {
                         }
                     }
                 } else if self.last_state.take().is_some() {
-                    info!("hermes state file removed! clearing game state");
+                    debug!("hermes state file removed! clearing game state");
                     return Ok(Some(HermesUpdate::Cleared));
                 }
             }

@@ -16,7 +16,7 @@ use std::process::{Command, Stdio};
 
 use calloop::EventLoop;
 use smithay::reexports::wayland_server::Display;
-use tracing::{info, instrument};
+use tracing::{debug, info, instrument};
 use wayland_client::{Connection, globals::registry_queue_init};
 
 use crate::compositor::pointer::RelativeMotionScaler;
@@ -117,7 +117,7 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
 
     app.satellite = Some(satellite);
 
-    info!(?arguments);
+    debug!(?arguments);
 
     let mut command = Command::new(first);
     command.args(rest).stdin(Stdio::inherit());
@@ -153,7 +153,7 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
 }
 
 /// Gets `XDG_SESSION_TYPE` and falls back to wayland if it's unknown
-#[instrument(ret)]
+#[instrument(level = "debug", ret)]
 fn get_session_type() -> SessionType {
     if let Ok(session) = std::env::var("XDG_SESSION_TYPE") {
         match session.to_lowercase().as_str() {
