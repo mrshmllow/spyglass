@@ -1,5 +1,6 @@
 use bitflags::bitflags;
 use std::collections::HashMap;
+use std::fmt::Display;
 use std::ops::RangeInclusive;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -8,7 +9,7 @@ use std::{path::PathBuf, time::Duration};
 use hex_color::HexColor;
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use regex::Regex;
-use typed_floats::NonNaNFinite;
+pub use typed_floats::NonNaNFinite;
 
 use crate::binding::{KeyTarget, PlainBindingSpec, WildCardBindingSpec};
 use crate::de::{
@@ -50,7 +51,7 @@ impl FromKdlValue for State {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, Hash, PartialEq, Eq, Clone)]
 pub struct XkbLayout {
     pub layout: String,
     pub options: Option<String>,
@@ -65,7 +66,7 @@ impl Default for XkbLayout {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Hash, Default, Clone)]
 pub struct PartialInput {
     pub layout: Option<Arc<XkbLayout>>,
     pub repeat_rate: Option<u32>,
@@ -92,7 +93,7 @@ impl Default for Input {
     }
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Hash, Default, Clone, PartialEq, Eq)]
 pub struct PartialTheme {
     pub background: Option<HexColor>,
     pub cursor_theme: Option<String>,
@@ -216,12 +217,22 @@ pub struct Remap {
     pub remapped: PlainBindingSpec,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Hash, Clone, Copy, PartialEq, Eq, Default)]
 enum ScalarKind {
     #[default]
     Px,
     WPercent,
     HPercent,
+}
+
+impl Display for ScalarKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Px => write!(f, "Pixels"),
+            Self::WPercent => write!(f, "Screen Width %"),
+            Self::HPercent => write!(f, "Screen Height %"),
+        }
+    }
 }
 
 impl FromStr for ScalarKind {
@@ -237,14 +248,14 @@ impl FromStr for ScalarKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Hash, Clone, Copy, PartialEq, Eq)]
 pub enum Scalar<P> {
     Px(P),
-    WPercent(f64),
-    HPercent(f64),
+    WPercent(NonNaNFinite),
+    HPercent(NonNaNFinite),
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Hash, Default, Clone)]
 pub struct Resolution {
     pub w: Option<Scalar<u32>>,
     pub h: Option<Scalar<u32>>,
@@ -294,7 +305,7 @@ pub struct OnEvent {
     pub statements: Vec<ActionStatement>,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Hash, Default, Clone)]
 pub struct LayerProps {
     pub uses: Vec<ComponentId>,
     pub input: Option<PartialInput>,
@@ -303,7 +314,7 @@ pub struct LayerProps {
     pub clear_remaps: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Hash, Clone)]
 pub struct Layer {
     pub name: Arc<String>,
     pub group: Option<Arc<String>>,
@@ -315,6 +326,33 @@ pub enum Component {
     Image(Image),
     Mirror(Mirror),
     WindowRule(WindowRule),
+}
+
+impl Component {
+    pub const fn name(&mut self) -> &mut Arc<String> {
+        match self {
+            Self::Image(image) => &mut image.name,
+            Self::Mirror(mirror) => &mut mirror.name,
+            Self::WindowRule(window_rule) => &mut window_rule.name,
+        }
+    }
+
+    #[must_use]
+    pub const fn depth(&self) -> i32 {
+        match self {
+            Self::Image(image) => image.depth,
+            Self::Mirror(mirror) => mirror.depth,
+            Self::WindowRule(window_rule) => window_rule.depth,
+        }
+    }
+
+    pub const fn set_depth(&mut self, depth: i32) {
+        match self {
+            Self::Image(image) => image.depth = depth,
+            Self::Mirror(mirror) => mirror.depth = depth,
+            Self::WindowRule(window_rule) => window_rule.depth = depth,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -563,11 +601,11 @@ impl ScalarPixel for i32 {
     const ALLOW_NEGATIVE: bool = true;
 }
 
-fn parse_percent(entry: &KdlEntry, allow_negative: bool) -> Result<f64, LocatedError> {
-    let value = decode_value::<NonNaNFinite>(entry)?.get();
-    if !allow_negative && value < 0.0 {
+fn parse_percent(entry: &KdlEntry, allow_negative: bool) -> Result<NonNaNFinite, LocatedError> {
+    let value = decode_value::<NonNaNFinite>(entry)?;
+    if !allow_negative && value.get() < 0.0 {
         return Err(LocatedError::new(
-            format!("expected non-negative number, got {value}"),
+            format!("expected non-negative number, got {}", value.get()),
             entry.span(),
         ));
     }
@@ -999,6 +1037,7 @@ layer "thin" group="mode" {
         );
         assert!(doc.debug);
         assert!(doc.tearing);
+        let nf = |v: f64| NonNaNFinite::try_from(v).unwrap();
         assert_matches!(
             doc.layers.as_slice(),
             [Layer {
@@ -1006,12 +1045,12 @@ layer "thin" group="mode" {
                 group: Some(group),
                 props: LayerProps {
                     resolution: Some(Resolution {
-                        w: Some(Scalar::WPercent(100.0)),
-                        h: Some(Scalar::HPercent(28.0)),
+                        w: Some(Scalar::WPercent(w)),
+                        h: Some(Scalar::HPercent(h)),
                     }),
                     ..
                 },
-            }] if **name == "thin" && **group == "mode"
+            }] if **name == "thin" && **group == "mode" && *w == nf(100.0) && *h == nf(28.0)
         );
     }
 
@@ -1577,37 +1616,50 @@ layer "thin" {
 
         let doc: ConfigDoc = parse_config(src, "floats.kdl".into()).unwrap();
 
+        let nf = |v: f64| NonNaNFinite::try_from(v).unwrap();
+
         assert_matches!(
             doc.components.as_slice(),
             [
                 Component::Mirror(Mirror {
                     src: Rect {
                         anchor: None,
-                        x: Scalar::WPercent(-2.5),
-                        y: Scalar::HPercent(12.25),
-                        w: Scalar::WPercent(33.33),
-                        h: Scalar::HPercent(50.5),
+                        x: Scalar::WPercent(sx),
+                        y: Scalar::HPercent(sy),
+                        w: Scalar::WPercent(sw),
+                        h: Scalar::HPercent(sh),
                     },
                     dst: Rect {
                         anchor: Some(AnchorPosition::Center),
-                        x: Scalar::WPercent(1.5),
-                        y: Scalar::HPercent(-0.75),
-                        w: Some(Scalar::WPercent(42.5)),
-                        h: Some(Scalar::HPercent(55.25)),
+                        x: Scalar::WPercent(dx),
+                        y: Scalar::HPercent(dy),
+                        w: Some(Scalar::WPercent(dw)),
+                        h: Some(Scalar::HPercent(dh)),
                     },
                     ..
                 }),
                 Component::Image(Image {
                     dst: Rect {
                         anchor: None,
-                        x: Scalar::WPercent(-1.25),
-                        y: Scalar::HPercent(0.5),
-                        w: Some(Scalar::WPercent(100.0)),
-                        h: Some(Scalar::HPercent(28.5)),
+                        x: Scalar::WPercent(ix),
+                        y: Scalar::HPercent(iy),
+                        w: Some(Scalar::WPercent(iw)),
+                        h: Some(Scalar::HPercent(ih)),
                     },
                     ..
                 }),
-            ]
+            ] if *sx == nf(-2.5)
+                && *sy == nf(12.25)
+                && *sw == nf(33.33)
+                && *sh == nf(50.5)
+                && *dx == nf(1.5)
+                && *dy == nf(-0.75)
+                && *dw == nf(42.5)
+                && *dh == nf(55.25)
+                && *ix == nf(-1.25)
+                && *iy == nf(0.5)
+                && *iw == nf(100.0)
+                && *ih == nf(28.5)
         );
 
         assert_matches!(
@@ -1615,13 +1667,13 @@ layer "thin" {
             [Layer {
                 props: LayerProps {
                     resolution: Some(Resolution {
-                        w: Some(Scalar::HPercent(28.5)),
-                        h: Some(Scalar::HPercent(99.5)),
+                        w: Some(Scalar::HPercent(rw)),
+                        h: Some(Scalar::HPercent(rh)),
                     }),
                     ..
                 },
                 ..
-            }]
+            }] if *rw == nf(28.5) && *rh == nf(99.5)
         );
     }
 

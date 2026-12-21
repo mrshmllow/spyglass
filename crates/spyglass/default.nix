@@ -26,6 +26,9 @@
             pkgs.libGL
             pkgs.libxkbcommon
             pkgs.wayland
+            pkgs.glib
+            pkgs.gtk4
+            pkgs.atk
           ];
 
           postInstall = ''

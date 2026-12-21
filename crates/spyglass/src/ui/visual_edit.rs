@@ -1,12 +1,57 @@
 use egui::{Color32, Frame, RichText, Stroke};
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc},
+};
+
+use backend_kdl::schema::{Component, ComponentId, ConfigDoc, NonNaNFinite, Scalar, WindowMatch};
+
+use egui::{AsIdSalt, WidgetText, emath::Numeric};
+
+use egui_dnd::dnd;
+
+use regex::Regex;
 use smithay::utils::{Physical, Size};
 
-use crate::ui::about::About;
+use crate::{config::ConfigEngine, ui::about::About};
+
+pub struct ConfigDraft {
+    _baseline: ConfigDoc,
+    current: ConfigDoc,
+    _gesture_start: Option<ConfigDoc>,
+    undo_stack: Vec<ConfigDoc>,
+    redo_stack: Vec<ConfigDoc>,
+
+    selected_component: Option<ComponentId>,
+}
 
 #[derive(Default)]
 pub struct VisualEditor {
+    // items: Vec<String>,
+    draft: Option<ConfigDraft>,
+    pending_file_pick: Option<(ComponentId, mpsc::Receiver<Option<PathBuf>>)>,
+
     about: Option<About>,
     about_open: bool,
+}
+
+pub enum EditorOutcome {
+    SetPreview(ConfigDoc),
+    Commit(ConfigDoc),
+    Quit,
+    Continue,
+}
+
+#[derive(Hash, Debug)]
+enum ComponentRow {
+    Minecraft,
+    Component(ComponentId),
+}
+
+enum MenuBarOption {
+    Quit,
+    Save,
 }
 
 impl VisualEditor {
@@ -14,24 +59,48 @@ impl VisualEditor {
     pub fn draw(
         &mut self,
         ui: &mut egui::Ui,
-        preview: egui::TextureId,
-        preview_size: Size<i32, Physical>,
-    ) {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("Spyglass", |ui| {
-                ui.hyperlink_to(
-                    "Report Issue",
-                    "https://github.com/mrshmllow/spyglass/issues/new",
-                );
+        preview: (egui::TextureId, Size<i32, Physical>),
+        config: &ConfigEngine,
+    ) -> EditorOutcome {
+        let draft = self.draft.get_or_insert_with(|| {
+            let doc = config.doc();
 
-                ui.hyperlink_to("Documentation", "https://mrshmllow.github.io/spyglass/");
-
-                if ui.button("About").clicked() {
-                    self.about = Some(About::default());
-                    self.about_open = true;
-                }
-            });
+            ConfigDraft {
+                _baseline: doc.clone(),
+                current: doc.clone(),
+                _gesture_start: None,
+                undo_stack: Vec::new(),
+                redo_stack: Vec::new(),
+                selected_component: None,
+            }
         });
+
+        let mut preview_dirty = false;
+
+        if let Some((target_id, rx)) = &self.pending_file_pick {
+            match rx.try_recv() {
+                Ok(Some(path)) => {
+                    let target_id = *target_id;
+                    self.pending_file_pick = None;
+                    if let Some(Component::Image(image)) =
+                        draft.current.components.get_mut(target_id.0)
+                    {
+                        image.path = path;
+                        preview_dirty = true;
+                    }
+                }
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pending_file_pick = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        match Self::menu_bar(ui, &mut self.about, &mut self.about_open) {
+            Some(MenuBarOption::Save) => return EditorOutcome::Commit(draft.current.clone()),
+            Some(MenuBarOption::Quit) => return EditorOutcome::Quit,
+            None => {}
+        }
 
         let red = Color32::from_rgb(220, 60, 60);
         Frame::new()
@@ -46,10 +115,65 @@ impl VisualEditor {
                 });
             });
 
-        if let Some(about) = self.about.as_mut() {
+        Self::about(ui, &mut self.about, &mut self.about_open);
+
+        egui::Panel::left("layer_components_panel")
+            .resizable(true)
+            .default_size(500.0)
+            .size_range(150.0..=500.0)
+            .show(ui, |ui| {
+                // without this, the resizable panels are broken.
+                ui.set_min_width(ui.available_width());
+
+                egui::Panel::top("components_panel")
+                    .resizable(true)
+                    .default_size(200.0)
+                    .size_range(50.0..=600.0)
+                    .show(ui, |ui| {
+                        ui.set_min_height(ui.available_height());
+                        Self::layer_panel(ui, draft);
+                    });
+
+                preview_dirty |= egui::CentralPanel::default()
+                    .show(ui, |ui| Self::component_panel(ui, draft))
+                    .inner;
+            });
+
+        egui::Panel::right("property_panel")
+            .resizable(true)
+            .default_size(500.0)
+            .size_range(150.0..=500.0)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+
+                preview_dirty |=
+                    Self::component_properties_panel(ui, draft, &mut self.pending_file_pick);
+            });
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            let available = ui.available_rect_before_wrap();
+            let canvas_size = egui::vec2(preview.1.w as f32, preview.1.h as f32);
+            let scale = (available.width() / canvas_size.x)
+                .min(available.height() / canvas_size.y)
+                .min(1.0); // matches shrink_to_fit(); drop .min(1.0) to allow upscaling
+            let preview_rect =
+                egui::Rect::from_center_size(available.center(), canvas_size * scale);
+            egui::Image::new(egui::load::SizedTexture::new(preview.0, canvas_size))
+                .paint_at(ui, preview_rect);
+        });
+
+        if preview_dirty {
+            EditorOutcome::SetPreview(draft.current.clone())
+        } else {
+            EditorOutcome::Continue
+        }
+    }
+
+    fn about(ui: &egui::Ui, about: &mut Option<About>, about_open: &mut bool) {
+        if let Some(about) = about.as_mut() {
             egui::Window::new("About Spyglass")
                 .resizable(true)
-                .open(&mut self.about_open)
+                .open(about_open)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .movable(true)
@@ -57,17 +181,471 @@ impl VisualEditor {
                     about.ui(ui);
                 });
         }
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            let available = ui.available_rect_before_wrap();
-            let canvas_size = egui::vec2(preview_size.w as f32, preview_size.h as f32);
-            let scale = (available.width() / canvas_size.x)
-                .min(available.height() / canvas_size.y)
-                .min(1.0); // matches shrink_to_fit(); drop .min(1.0) to allow upscaling
-            let preview_rect =
-                egui::Rect::from_center_size(available.center(), canvas_size * scale);
-            egui::Image::new(egui::load::SizedTexture::new(preview, canvas_size))
-                .paint_at(ui, preview_rect);
-        });
     }
+
+    fn menu_bar(
+        ui: &mut egui::Ui,
+        about: &mut Option<About>,
+        about_open: &mut bool,
+    ) -> Option<MenuBarOption> {
+        let menu_bar = egui::MenuBar::new().ui(ui, |ui| {
+            if let Some(option) = ui
+                .menu_button("Spyglass", |ui| {
+                    ui.hyperlink_to(
+                        "Report Issue",
+                        "https://github.com/mrshmllow/spyglass/issues/new",
+                    );
+
+                    ui.hyperlink_to("Documentation", "https://mrshmllow.github.io/spyglass/");
+
+                    if ui.button("About").clicked() {
+                        *about = Some(About::default());
+                        *about_open = true;
+                    }
+
+                    None
+                })
+                .inner
+                .flatten()
+            {
+                return Some(option);
+            }
+
+            ui.menu_button("File", |ui| {
+                if ui.button("Save").clicked() {
+                    return Some(MenuBarOption::Save);
+                }
+
+                if ui.button("Close Visual Editor").clicked() {
+                    return Some(MenuBarOption::Quit);
+                }
+
+                None
+            })
+            .inner
+            .flatten()
+        });
+
+        menu_bar.inner
+    }
+
+    fn layer_panel(ui: &mut egui::Ui, _draft: &mut ConfigDraft) -> bool {
+        ui.heading("Layers");
+        egui::ScrollArea::vertical().show(ui, |_ui| {
+            // ui.label("hello :3");
+        });
+
+        false
+    }
+
+    fn component_panel(ui: &mut egui::Ui, draft: &mut ConfigDraft) -> bool {
+        let mut order: Vec<ComponentRow> = std::iter::once(ComponentRow::Minecraft)
+            .chain(
+                draft
+                    .current
+                    .components
+                    .iter()
+                    .enumerate()
+                    .map(|(id, _)| ComponentRow::Component(ComponentId(id))),
+            )
+            .collect();
+
+        order.sort_by_key(|id| match id {
+            ComponentRow::Minecraft => std::cmp::Reverse(0),
+            ComponentRow::Component(component_id) => {
+                std::cmp::Reverse(draft.current.components[component_id.0].depth())
+            }
+        });
+
+        ui.heading("Components");
+
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let resp = dnd(ui, egui::Id::unique("components_list")).show_vec(
+                    &mut order,
+                    |ui, item, handle, _state| {
+                        ui.horizontal(|ui| {
+                            handle.ui(ui, |ui| {
+                                ui.label("☰");
+                            });
+
+                            ui.radio_value(
+                                &mut draft.selected_component,
+                                match item {
+                                    ComponentRow::Minecraft => None,
+                                    ComponentRow::Component(id) => Some(*id),
+                                },
+                                match item {
+                                    ComponentRow::Minecraft => "Minecraft",
+                                    ComponentRow::Component(component_id) => {
+                                        match &draft.current.components[component_id.0] {
+                                            backend_kdl::schema::Component::Image(image) => {
+                                                image.name.as_str()
+                                            }
+                                            backend_kdl::schema::Component::Mirror(mirror) => {
+                                                mirror.name.as_str()
+                                            }
+                                            backend_kdl::schema::Component::WindowRule(
+                                                window_rule,
+                                            ) => window_rule.name.as_str(),
+                                        }
+                                    }
+                                },
+                            );
+                        });
+                    },
+                );
+
+                if let Some(update) = resp.final_update()
+                    && update.from != update.to
+                {
+                    draft.undo_stack.push(draft.current.clone());
+                    draft.redo_stack.clear();
+
+                    let minecraft_pos = order
+                        .iter()
+                        .position(|idx| matches!(idx, ComponentRow::Minecraft))
+                        .and_then(|pos| i32::try_from(pos).ok())
+                        .unwrap_or(0);
+
+                    for (pos, item) in order.iter().enumerate() {
+                        if let ComponentRow::Component(id) = item
+                            && let Ok(pos) = i32::try_from(pos)
+                        {
+                            draft.current.components[id.0].set_depth(minecraft_pos - pos);
+                        }
+                    }
+
+                    return true;
+                }
+
+                false
+            })
+            .inner
+    }
+
+    fn component_properties_panel(
+        ui: &mut egui::Ui,
+        draft: &mut ConfigDraft,
+        pending_file_pick: &mut Option<(ComponentId, mpsc::Receiver<Option<PathBuf>>)>,
+    ) -> bool {
+        let Some(id) = draft.selected_component else {
+            return false;
+        };
+
+        let selected = &mut draft.current.components[id.0];
+        let valid_name = selected.name().clone();
+        let name = Arc::make_mut(selected.name());
+
+        let mut preview_dirty = false;
+
+        ui.group(|ui| {
+            ui.heading("Component Properties");
+
+            ui.label("Name");
+            let name_resp = ui.text_edit_singleline(name);
+
+            if name_resp.changed() {
+                if name.is_empty() {
+                    *name = valid_name.to_string();
+                } else {
+                    preview_dirty = true;
+                }
+            }
+        });
+
+        match selected {
+            Component::Image(image) => {
+                ui.group(|ui| {
+                    ui.heading("Image Properties");
+
+                    ui.label(format!("Image: {}", image.path.display()));
+
+                    if ui
+                        .add_enabled(pending_file_pick.is_none(), egui::Button::new("Open file…"))
+                        .clicked()
+                    {
+                        let (tx, rx) = mpsc::channel();
+                        *pending_file_pick = Some((id, rx));
+                        std::thread::spawn(move || {
+                            let picked = pollster::block_on(
+                                rfd::AsyncFileDialog::new()
+                                    .add_filter("Images", &["png", "jpg", "webp"])
+                                    .pick_file(),
+                            )
+                            .map(|file| file.path().to_path_buf());
+
+                            let _ = tx.send(picked);
+                        });
+                    }
+                });
+
+                preview_dirty |= Self::placement_implicit(ui, &mut image.dst, "image.dst");
+            }
+            Component::Mirror(mirror) => {
+                preview_dirty |= Self::placement(ui, &mut mirror.src, "mirror.src");
+                preview_dirty |= Self::placement_implicit(ui, &mut mirror.dst, "mirror.dst");
+            }
+            Component::WindowRule(rule) => {
+                preview_dirty |= Self::rule_position(ui, &mut rule.place, &mut rule.opacity);
+                preview_dirty |= Self::rule_match(ui, &mut rule.r#match);
+            }
+        }
+
+        preview_dirty
+    }
+
+    fn rule_match(ui: &mut egui::Ui, r#match: &mut WindowMatch) -> bool {
+        let mut dirty = false;
+
+        ui.group(|ui| {
+            ui.heading("Window Rule");
+
+            ui.horizontal(|ui| {
+                ui.label("Title Regex (Unimplmented Field)");
+                dirty |= Self::regex_input(ui, &mut r#match.title);
+            });
+
+            ui.horizontal(|ui| {
+                ui.label("appid Regex (Unimplmented Field)");
+                dirty |= Self::regex_input(ui, &mut r#match.app_id);
+            });
+        });
+
+        dirty
+    }
+
+    fn regex_input(ui: &mut egui::Ui, _input: &mut Regex) -> bool {
+        ui.add(
+            egui::TextEdit::singleline(&mut String::new())
+                .hint_text("regex...")
+                .desired_width(f32::INFINITY),
+        )
+        .changed()
+    }
+
+    fn rule_position(
+        ui: &mut egui::Ui,
+        position: &mut backend_kdl::schema::Position,
+        opacity: &mut f32,
+    ) -> bool {
+        let mut preview_dirty = false;
+        ui.group(|ui| {
+            ui.heading("Placement");
+
+            ui.horizontal(|ui| {
+                ui.label("X Offset");
+                preview_dirty |= ui
+                    .add(egui::DragValue::new(&mut position.x).suffix(ScalarUnit::Px.suffix()))
+                    .changed();
+            });
+            ui.horizontal(|ui| {
+                ui.label("Y Offset");
+                preview_dirty |= ui
+                    .add(egui::DragValue::new(&mut position.y).suffix(ScalarUnit::Px.suffix()))
+                    .changed();
+            });
+
+            ui.horizontal(|ui| {
+                ui.label("Opacity");
+                preview_dirty |= ui
+                    .add(
+                        egui::Slider::new(opacity, 0.0..=1.0)
+                            .custom_formatter(|n, _| format!("{:.1}%", n * 100.0))
+                            .custom_parser(|s| {
+                                s.trim()
+                                    .trim_end_matches('%')
+                                    .parse::<f64>()
+                                    .ok()
+                                    .map(|n| n / 100.0)
+                            }),
+                    )
+                    .changed();
+            });
+        });
+
+        preview_dirty
+    }
+
+    fn placement(
+        ui: &mut egui::Ui,
+        value: &mut backend_kdl::schema::Rect<Scalar<u32>>,
+        salt: impl AsIdSalt + Copy,
+    ) -> bool {
+        let mut preview_dirty = false;
+        ui.group(|ui| {
+            ui.heading("Source");
+
+            preview_dirty |= Self::required_value(ui, &mut value.x, "X", (salt, "x"));
+            preview_dirty |= Self::required_value(ui, &mut value.y, "Y", (salt, "y"));
+            preview_dirty |= Self::required_value(ui, &mut value.w, "Width", (salt, "w"));
+            preview_dirty |= Self::required_value(ui, &mut value.h, "Height", (salt, "h"));
+        });
+
+        preview_dirty
+    }
+
+    fn placement_implicit(
+        ui: &mut egui::Ui,
+        value: &mut backend_kdl::schema::Rect<Option<Scalar<u32>>>,
+        salt: impl AsIdSalt + Copy,
+    ) -> bool {
+        let mut preview_dirty = false;
+        ui.group(|ui| {
+            ui.heading("Placement");
+
+            preview_dirty |= Self::required_value(ui, &mut value.x, "X", (salt, "x"));
+            preview_dirty |= Self::required_value(ui, &mut value.y, "Y", (salt, "y"));
+            preview_dirty |= Self::optional_value(ui, &mut value.w, "Override Width", (salt, "w"));
+            preview_dirty |= Self::optional_value(ui, &mut value.h, "Override Height", (salt, "h"));
+        });
+
+        preview_dirty
+    }
+
+    fn scalar_editor<T: Numeric + Copy>(
+        ui: &mut egui::Ui,
+        value: &mut Scalar<T>,
+        salt: impl AsIdSalt,
+    ) -> bool {
+        let mut dirty = false;
+
+        let unit = ScalarUnit::of(value);
+        dirty |= match value {
+            Scalar::Px(v) => ui
+                .add(egui::DragValue::new(v).suffix(unit.suffix()))
+                .changed(),
+            Scalar::WPercent(v) | Scalar::HPercent(v) => {
+                let mut raw = v.get();
+                let changed = ui
+                    .add(
+                        egui::DragValue::new(&mut raw)
+                            .speed(0.1)
+                            .suffix(unit.suffix()),
+                    )
+                    .changed();
+                if changed && let Ok(next) = NonNaNFinite::try_from(raw) {
+                    *v = next;
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+
+        ui.label("Unit");
+
+        let mut selected = unit;
+        egui::ComboBox::from_id_salt(salt)
+            .selected_text(selected.label())
+            .show_ui(ui, |ui| {
+                for option in [ScalarUnit::Px, ScalarUnit::WPercent, ScalarUnit::HPercent] {
+                    ui.selectable_value(&mut selected, option, option.label());
+                }
+            });
+
+        if selected != unit {
+            let current = match *value {
+                Scalar::Px(v) => v.to_f64(),
+                Scalar::WPercent(v) | Scalar::HPercent(v) => v.get(),
+            };
+            *value = match selected {
+                ScalarUnit::Px => Scalar::Px(T::from_f64(current)),
+                ScalarUnit::WPercent => Scalar::WPercent(finite(current)),
+                ScalarUnit::HPercent => Scalar::HPercent(finite(current)),
+            };
+            dirty = true;
+        }
+
+        dirty
+    }
+
+    fn required_value<T: Numeric + Copy>(
+        ui: &mut egui::Ui,
+        value: &mut Scalar<T>,
+        name: impl Into<WidgetText>,
+        salt: impl AsIdSalt,
+    ) -> bool {
+        let mut dirty = false;
+        ui.horizontal(|ui| {
+            ui.label(name);
+            dirty |= Self::scalar_editor(ui, value, salt);
+        });
+
+        dirty
+    }
+
+    fn optional_value(
+        ui: &mut egui::Ui,
+        value: &mut Option<Scalar<u32>>,
+        name: impl Into<WidgetText>,
+        salt: impl AsIdSalt,
+    ) -> bool {
+        let mut dirty = false;
+
+        ui.horizontal(|ui| {
+            ui.label(name);
+
+            let mut enabled = value.is_some();
+            let resp = ui.checkbox(&mut enabled, "");
+
+            if resp.changed() {
+                *value = enabled.then_some(Scalar::Px(100));
+                dirty = true;
+            }
+
+            if let Some(v) = value {
+                dirty |= Self::scalar_editor(ui, v, salt);
+            } else {
+                ui.add_enabled(false, egui::DragValue::new(&mut 100));
+                ui.label("Unit");
+                ui.add_enabled_ui(false, |ui| {
+                    egui::ComboBox::from_id_salt(salt)
+                        .selected_text(ScalarUnit::Px.label())
+                        .show_ui(ui, |_| {});
+                });
+            }
+            resp
+        });
+
+        dirty
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScalarUnit {
+    Px,
+    WPercent,
+    HPercent,
+}
+
+impl ScalarUnit {
+    const fn of<P>(scalar: &Scalar<P>) -> Self {
+        match scalar {
+            Scalar::Px(_) => Self::Px,
+            Scalar::WPercent(_) => Self::WPercent,
+            Scalar::HPercent(_) => Self::HPercent,
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Px => "Pixels",
+            Self::WPercent => "Screen Width %",
+            Self::HPercent => "Screen Height %",
+        }
+    }
+
+    const fn suffix(self) -> &'static str {
+        match self {
+            Self::Px => " px",
+            Self::WPercent => " w%",
+            Self::HPercent => " h%",
+        }
+    }
+}
+
+fn finite(v: f64) -> NonNaNFinite {
+    NonNaNFinite::try_from(v).unwrap_or_else(|_| NonNaNFinite::try_from(0.0).unwrap())
 }

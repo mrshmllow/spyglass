@@ -124,6 +124,8 @@ struct CompiledAction {
 
 pub struct ConfigEngine {
     compiled: ConfigDoc,
+    preview: Option<ConfigDoc>,
+
     state: RuntimeState,
     view: ResolvedView,
     canvas_size: Option<Size<i32, Physical>>,
@@ -206,6 +208,7 @@ impl ConfigEngine {
         let view = ResolvedView::evaluate(&compiled, &state, Size::new(0, 0));
 
         Self {
+            preview: None,
             compiled,
             state,
             view,
@@ -228,6 +231,7 @@ impl ConfigEngine {
         let view = ResolvedView::evaluate(&compiled, &state, Size::new(0, 0));
 
         Ok(Self {
+            preview: None,
             compiled,
             state,
             view,
@@ -240,9 +244,35 @@ impl ConfigEngine {
         })
     }
 
+    pub const fn doc(&self) -> &ConfigDoc {
+        &self.compiled
+    }
+
+    pub fn preview(&mut self, doc: ConfigDoc) {
+        self.preview = Some(doc);
+        self.reevaluate();
+    }
+
+    pub fn clear_preview(&mut self) -> Result<(), SpyglassError> {
+        self.preview = None;
+        self.reevaluate();
+        self.rebuild_bindings()
+    }
+
+    pub fn commit_doc(&mut self, doc: ConfigDoc) -> Result<(), SpyglassError> {
+        self.preview = None;
+        self.compiled = doc;
+        self.reevaluate();
+        self.rebuild_bindings()
+    }
+
     fn reevaluate(&mut self) {
         let canvas = self.canvas_size.unwrap_or_else(|| Size::new(0, 0));
-        let new_view = ResolvedView::evaluate(&self.compiled, &self.state, canvas);
+        let new_view = ResolvedView::evaluate(
+            self.preview.as_ref().unwrap_or(&self.compiled),
+            &self.state,
+            canvas,
+        );
 
         self.visual_dirty |= self.view.objects != new_view.objects
             || self.view.window_states != new_view.window_states

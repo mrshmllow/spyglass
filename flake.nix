@@ -65,6 +65,9 @@
 
             buildInputs = [
               pkgs.wayland
+              pkgs.glib
+              pkgs.gtk4
+              pkgs.atk
             ];
 
             preBuild = ''

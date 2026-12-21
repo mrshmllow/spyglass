@@ -42,7 +42,7 @@ use crate::{
     error::SpyglassError,
     hermes_watcher::HermesWatcher,
     image_thread::{ImageLoaderMsg, LoadImageResult, LoadImagesRequest},
-    ui::visual_edit::VisualEditor,
+    ui::visual_edit::{EditorOutcome, VisualEditor},
     xkb_state::{Modifiers, PlainBinding},
 };
 use backend_kdl::schema::XkbLayout;
@@ -469,14 +469,38 @@ impl App {
                     .present(self.config.objects(), &guest_texture, &egui_data);
             }
             AppMode::VisualEdit => {
+                let mut outcome = EditorOutcome::Continue;
                 let objects = self.config.objects().to_vec();
                 self.host.present_visual_edit(
                     &objects,
                     &guest_texture,
                     |ui, preview, preview_size| {
-                        self.visual_editor.draw(ui, preview, preview_size);
+                        outcome =
+                            self.visual_editor
+                                .draw(ui, (preview, preview_size), &self.config);
                     },
                 );
+
+                match outcome {
+                    EditorOutcome::SetPreview(config_doc) => {
+                        self.host.dirty = true;
+                        self.config.preview(config_doc);
+                        self.apply_config_changes()?;
+                    }
+                    EditorOutcome::Commit(config_doc) => {
+                        self.mode = AppMode::Playing;
+                        self.host.dirty = true;
+                        self.config.commit_doc(config_doc)?;
+                        self.apply_config_changes()?;
+                    }
+                    EditorOutcome::Quit => {
+                        self.mode = AppMode::Playing;
+                        self.host.dirty = true;
+                        self.config.clear_preview()?;
+                        self.apply_config_changes()?;
+                    }
+                    EditorOutcome::Continue => {}
+                }
             }
         }
 

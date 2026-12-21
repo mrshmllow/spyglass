@@ -22,7 +22,6 @@
           pkgs.cargo-mutants
 
           pkgs.rust-analyzer
-          # Native dependencies for the `comp` binary (smithay/winit).
           pkgs.pkg-config
           pkgs.udev
           pkgs.seatd
@@ -34,6 +33,8 @@
           pkgs.libgbm
           pkgs.libdisplay-info
           pkgs.alsa-lib
+          pkgs.gtk4
+          pkgs.atk
 
           pkgs.xwayland-satellite
 
@@ -59,6 +60,7 @@
               pkgs.lib.makeLibraryPath [
                 pkgs.libglvnd
                 pkgs.libxkbcommon
+                pkgs.pango
               ]
             }:$LD_LIBRARY_PATH"
           ''

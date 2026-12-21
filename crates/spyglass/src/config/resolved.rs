@@ -7,7 +7,7 @@ use std::{
 
 use backend_kdl::schema::{
     ActionStatement, AnchorPosition, Component, ComponentId, ConfigDoc, Input, LayerId, LayerProps,
-    Position, Resolution, Scalar, State, Theme, WindowRule,
+    NonNaNFinite, Position, Resolution, Scalar, State, Theme, WindowRule,
 };
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
@@ -120,8 +120,8 @@ fn saturate_i32(v: u32) -> i32 {
 fn resolve_scalar(scalar: Scalar<u32>, outer: Size<i32, Physical>) -> u32 {
     let (base, percent) = match scalar {
         Scalar::Px(px) => return px,
-        Scalar::WPercent(p) => (outer.w, p),
-        Scalar::HPercent(p) => (outer.h, p),
+        Scalar::WPercent(p) => (outer.w, p.get()),
+        Scalar::HPercent(p) => (outer.h, p.get()),
     };
 
     (f64::from(base) * percent / 100.0)
@@ -133,8 +133,8 @@ fn resolve_scalar(scalar: Scalar<u32>, outer: Size<i32, Physical>) -> u32 {
 fn resolve_offset(scalar: Scalar<i32>, outer: Size<i32, Physical>) -> i32 {
     let (base, percent) = match scalar {
         Scalar::Px(px) => return px,
-        Scalar::WPercent(p) => (outer.w, p),
-        Scalar::HPercent(p) => (outer.h, p),
+        Scalar::WPercent(p) => (outer.w, p.get()),
+        Scalar::HPercent(p) => (outer.h, p.get()),
     };
 
     (f64::from(base) * percent / 100.0)
@@ -143,8 +143,9 @@ fn resolve_offset(scalar: Scalar<i32>, outer: Size<i32, Physical>) -> i32 {
 }
 
 fn resolve_resolution(res: &Resolution, canvas_size: Size<i32, Physical>) -> (u32, u32) {
-    let w = res.w.unwrap_or(Scalar::WPercent(100.0));
-    let h = res.h.unwrap_or(Scalar::HPercent(100.0));
+    let full = NonNaNFinite::try_from(100.0).unwrap();
+    let w = res.w.unwrap_or(Scalar::WPercent(full));
+    let h = res.h.unwrap_or(Scalar::HPercent(full));
     (
         resolve_scalar(w, canvas_size),
         resolve_scalar(h, canvas_size),
@@ -543,17 +544,18 @@ mod tests {
     #[test]
     fn resolves_float_relative_units() {
         let outer = Size::new(1920, 1080);
+        let nf = |v: f64| NonNaNFinite::try_from(v).unwrap();
 
         assert_eq!(resolve_scalar(Scalar::Px(384), outer), 384);
-        assert_eq!(resolve_scalar(Scalar::WPercent(12.5), outer), 240);
-        assert_eq!(resolve_scalar(Scalar::HPercent(28.5), outer), 308);
+        assert_eq!(resolve_scalar(Scalar::WPercent(nf(12.5)), outer), 240);
+        assert_eq!(resolve_scalar(Scalar::HPercent(nf(28.5)), outer), 308);
 
         assert_eq!(resolve_offset(Scalar::Px(-10), outer), -10);
-        assert_eq!(resolve_offset(Scalar::WPercent(-2.5), outer), -48);
-        assert_eq!(resolve_offset(Scalar::HPercent(12.5), outer), 135);
+        assert_eq!(resolve_offset(Scalar::WPercent(nf(-2.5)), outer), -48);
+        assert_eq!(resolve_offset(Scalar::HPercent(nf(12.5)), outer), 135);
 
         let res = Resolution {
-            w: Some(Scalar::HPercent(28.5)),
+            w: Some(Scalar::HPercent(nf(28.5))),
             h: None,
         };
         assert_eq!(resolve_resolution(&res, outer), (308, 1080));
