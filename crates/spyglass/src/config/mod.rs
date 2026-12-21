@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Instant,
 };
 
@@ -490,6 +490,12 @@ impl ConfigEngine {
 
     pub(crate) fn take_visual_dirty(&mut self) -> bool {
         std::mem::take(&mut self.visual_dirty)
+    }
+
+    pub(crate) fn take_pending_spawns(
+        &mut self,
+    ) -> impl IntoIterator<Item = (String, Vec<String>, Option<Arc<String>>)> {
+        self.state.pending_spawns.drain(..)
     }
 
     pub(crate) const fn debug_enabled(&self) -> bool {

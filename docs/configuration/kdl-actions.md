@@ -2,6 +2,22 @@
 
 These action children can be used by both [`action` blocks](./kdl-keybindings.md){ data-preview } and [`on` blocks](./kdl-events.md){ data-preview }.
 
+## Spawn Process
+
+Spawns a process. If `key` is provided, only one process will be spawned until the previous process with the same key quits.
+
+```kdl
+// only one process with the "ninb" key will ever be spawned (until the previous dies)
+on "startup" {
+    spawn key="ninb" "java" "-jar" "/path/to/ninb.jar"
+}
+
+// spawns every time Ctrl-P is pressed.
+action "Ctrl-P" {
+    spawn "some-program" "with" "args"
+}
+```
+
 ## Toggle Layer
 
 The `#!kdl toggle-layer` child toggles the layer with the given name.
