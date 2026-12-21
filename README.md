@@ -23,14 +23,14 @@ little experimental minecraft compositor for speedrunning configured with KDL
 - [ ] WebP / GIF animated images
 - [x] Actions
 - [x] Sensitivity
-- [ ] ~~Lua API~~
+- [ ] ~~Lua API~~ (not planned, anymore.)
 - [x] Ninjabrainbot
     - [x] XWayland support
     - [x] Multiple top-level guests
     - [x] Clipboard Sharing
     - [x] Window Rules (Anchoring, opacity)
     - [ ] Pop-out Ninjabrainbot
-- [ ] Documentation
+- [x] Documentation
 
 Right now, the KDL config (`~/.config/spyglass/config.kdl`) looks something like this:
 
