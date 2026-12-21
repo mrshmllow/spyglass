@@ -541,6 +541,7 @@ impl App {
 
         if let Some(ref display_name) = self.xserver_name
             && let Some(ref socket) = self.socket_name
+            && self.guest.has_main()
         {
             for (command, args, key) in self.config.take_pending_spawns() {
                 self.process_manager
