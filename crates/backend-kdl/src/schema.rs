@@ -262,6 +262,11 @@ pub enum ActionStatement {
     ToggleLayer {
         layer: LayerId,
     },
+    Spawn {
+        once_key: Option<Arc<String>>,
+        command: String,
+        arguments: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -644,6 +649,22 @@ fn parse_toggle_layer(
     Ok(ActionStatement::ToggleLayer { layer })
 }
 
+fn parse_spawn(node: &KdlNode) -> Result<ActionStatement, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let command = r.arg("command")?;
+    let mut arguments = Vec::new();
+    while let Some(arg) = r.opt_arg()? {
+        arguments.push(arg);
+    }
+    let once_key = r.opt_prop("key")?;
+    r.finish()?;
+    Ok(ActionStatement::Spawn {
+        once_key,
+        command,
+        arguments,
+    })
+}
+
 fn parse_action_statements(
     children: &[KdlNode],
     layer_ids: &HashMap<Arc<String>, LayerId>,
@@ -655,6 +676,7 @@ fn parse_action_statements(
             "enable-layer" => statements.push(parse_enable_layer(child, layer_ids)?),
             "disable-layer" => statements.push(parse_disable_layer(child, layer_ids)?),
             "toggle-layer" => statements.push(parse_toggle_layer(child, layer_ids)?),
+            "spawn" => statements.push(parse_spawn(child)?),
             _ => return Err(unknown_node(child)),
         }
     }
@@ -1361,6 +1383,14 @@ layer "wide" { }
             r#"on "leave" "in-game" "extra" {}"#,
             r#"on "startup" { bogus }"#,
             r#"on "startup" { enable-layer "missing" }"#,
+            r#"on "startup" { spawn }"#,
+            r#"on "startup" { spawn key="ninb" }"#,
+            r#"on "startup" { spawn 123 }"#,
+            r#"on "startup" { spawn "java" 123 }"#,
+            r#"on "startup" { spawn "java" key=123 }"#,
+            r#"on "startup" { spawn "java" bogus="x" }"#,
+            r#"on "startup" { spawn "java" key="a" key="b" }"#,
+            r#"on "startup" { spawn "java" { child } }"#,
         ];
 
         for src in cases {
@@ -1592,6 +1622,52 @@ layer "thin" {
                 },
                 ..
             }]
+        );
+    }
+
+    #[test]
+    fn spawn_statements() {
+        let src = r#"
+on "startup" {
+    spawn "ninjabrain-bot"
+    spawn "java" "-jar" "ninb.jar" key="ninb"
+}
+
+action "a" {
+    spawn key="echo" "echo" "hello" "world"
+}
+"#;
+
+        let doc: ConfigDoc = parse_config(src, "spawn.kdl".into()).unwrap();
+
+        assert_matches!(
+            doc.on_events.as_slice(),
+            [OnEvent {
+                event: Event::Startup,
+                statements,
+            }] if statements.as_slice() == [
+                ActionStatement::Spawn {
+                    once_key: None,
+                    command: "ninjabrain-bot".to_string(),
+                    arguments: vec![],
+                },
+                ActionStatement::Spawn {
+                    once_key: Some(Arc::new("ninb".to_string())),
+                    command: "java".to_string(),
+                    arguments: vec!["-jar".to_string(), "ninb.jar".to_string()],
+                },
+            ]
+        );
+
+        assert_matches!(
+            doc.actions.as_slice(),
+            [Action { statements, .. }] if statements.as_slice() == [
+                ActionStatement::Spawn {
+                    once_key: Some(Arc::new("echo".to_string())),
+                    command: "echo".to_string(),
+                    arguments: vec!["hello".to_string(), "world".to_string()],
+                },
+            ]
         );
     }
 }

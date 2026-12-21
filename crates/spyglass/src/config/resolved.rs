@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
+    sync::Arc,
     time::Instant,
 };
 
@@ -79,6 +80,8 @@ pub struct RuntimeState {
     pub game_state: Option<State>,
     pub keys_held: BTreeSet<u32>,
     pub windows: BTreeMap<u32, WindowInfo>,
+
+    pub(crate) pending_spawns: Vec<(String, Vec<String>, Option<Arc<String>>)>,
 }
 
 fn active_layer_props<'a>(
@@ -225,6 +228,13 @@ pub fn apply_statements(
                 }
                 changed = true;
             }
+            ActionStatement::Spawn {
+                ref once_key,
+                ref command,
+                ref arguments,
+            } => state
+                .pending_spawns
+                .push((command.clone(), arguments.clone(), once_key.clone())),
         }
     }
 

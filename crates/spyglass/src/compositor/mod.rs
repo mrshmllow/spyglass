@@ -4,10 +4,12 @@ pub mod fit;
 mod guest;
 mod host;
 mod pointer;
+mod process_manager;
 mod satellite;
 mod x11_bridge;
 
 use crate::compositor::app::AppMode;
+use crate::compositor::process_manager::ProcessManager;
 use backend_kdl::schema::XkbLayout;
 use std::collections::{HashMap, HashSet};
 use std::process::{Command, Stdio};
@@ -88,6 +90,9 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
         hermes_watcher: None,
         mode: AppMode::Playing,
         visual_editor: VisualEditor::default(),
+        process_manager: ProcessManager::new(),
+        socket_name: None,
+        xserver_name: None,
     };
 
     app.startup()?;
@@ -99,6 +104,8 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
         .map_err(SpyglassError::XWaylandSatelliteError)?;
     let display_name = satellite.display_name();
     info!(display_name = ?&display_name, pid = ?satellite.pid(), "satellite spawn");
+
+    app.set_display_name(&display_name);
 
     let x11_channel = X11Bridge::spawn(satellite.display_name())?;
     handle.insert_source(x11_channel, |event, (), app| {

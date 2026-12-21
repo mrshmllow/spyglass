@@ -35,6 +35,7 @@ use crate::{
         guest::{Guest, ServerClient},
         host::{Host, OutputInfo},
         pointer::RelativeMotionScaler,
+        process_manager::ProcessManager,
         satellite::Satellite,
     },
     config::{ConfigEngine, Disposition, RepeatValues},
@@ -213,13 +214,14 @@ pub struct App {
     pub(crate) pointer_frame_forwarded: bool,
 
     pub(crate) image_loader_sender: mpsc::Sender<ImageLoaderMsg>,
-
     pub(crate) motion_scaler: RelativeMotionScaler,
-
-    pub(crate) satellite: Option<Satellite>,
 
     pub(crate) mode: AppMode,
     pub(crate) visual_editor: VisualEditor,
+    pub(crate) satellite: Option<Satellite>,
+    pub(crate) process_manager: ProcessManager,
+    pub(crate) socket_name: Option<OsString>,
+    pub(crate) xserver_name: Option<String>,
 }
 
 impl App {
@@ -229,8 +231,12 @@ impl App {
         }
     }
 
+    pub(crate) fn set_display_name(&mut self, name: &str) {
+        self.xserver_name = Some(name.to_string());
+    }
+
     pub(crate) fn init(
-        &self,
+        &mut self,
         display: Display<Guest>,
         queue: EventQueue<Host>,
         handle: &LoopHandle<Self>,
@@ -266,7 +272,7 @@ impl App {
         )?;
 
         let socket = ListeningSocketSource::new_auto()?;
-        let socket_name = socket.socket_name().to_owned();
+        let socket_name = self.socket_name.insert(socket.socket_name().to_owned());
 
         handle.insert_source(socket, |client: UnixStream, (), state| {
             let pid = socket_peercred(&client)
@@ -300,7 +306,7 @@ impl App {
             TimeoutAction::ToDuration(ANIMATION_TICK)
         })?;
 
-        Ok(socket_name)
+        Ok(socket_name.to_owned())
     }
 
     pub(crate) fn startup(&mut self) -> Result<(), SpyglassError> {
@@ -532,6 +538,15 @@ impl App {
 
         self.sync_resolution();
         self.sync_windows();
+
+        if let Some(ref display_name) = self.xserver_name
+            && let Some(ref socket) = self.socket_name
+        {
+            for (command, args, key) in self.config.take_pending_spawns() {
+                self.process_manager
+                    .spawn(command, args, key, socket, display_name);
+            }
+        }
 
         let bg = self.config.get_background();
         if bg != self.last_background {
