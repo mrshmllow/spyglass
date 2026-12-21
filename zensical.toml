@@ -11,8 +11,10 @@ repo_name = "mrshmllow/spyglass"
 edit_uri = "edit/trunk/docs/"
 
 nav = [
-  { "Welcome" = "index.md" },
-  { "Installation" = "installation.md" },
+  { "Usage" = [
+    "installation.md",
+    "usage.md",
+  ] },
   { "KDL Configuration" = [
     "configuration/kdl-intro.md",
     "configuration/kdl-components.md",

@@ -52,7 +52,7 @@ image "background" depth=-1 {
 
 Mirrors take a source and destination. Both can be [Anchored](./kdl-intro#anchored-positions) and support [Scalar Units](./kdl-intro#scalar-units).
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Boat-eye measurement mirror for 384x16384 tall resolution
 mirror "eye-measure" depth=2 {
     src x=162 y=7902 w=60 h=580
@@ -80,7 +80,7 @@ The `place` child is [Anchored](./kdl-intro#anchored-positions) and supports [Sc
 
 The `match` child's `tilte` and `app-id` both support Regex.
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Anchor Ninjabrain Bot in the top-right corner with slight transparency
 window-rule "ninb" depth=10 {
     match title="^Ninjabrain Bot" app-id="ninjabrainbot-Main"

@@ -10,7 +10,7 @@ A layer can contain any number of `use`es.
 For example, this enables a [Mirror](./kdl-components.md#mirrors){ data-preview }
 only while while the  thin layer is enabled:
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Show the debug pie-chart mirror only while thin mode is active
 mirror "pie-chart" depth=2 {
     src anchor="bottom-right" x=0 y=-180 w=320 h=170
@@ -25,7 +25,7 @@ layer "thin" group="mode" {
 
 While this would enable a background image at all times:
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Draw a full-screen background image behind Minecraft at all times
 image "background" depth=-10 {
     path "/home/user/.config/spyglass/background.png"
@@ -39,7 +39,7 @@ use "background"
 
 A layer can change the [theme](./kdl-intro/#theme) (alongside, of course, [enabling a background image](#use-component)).
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Set a dark compositor background and Xcursor theme by default
 theme background="#1e1e2e" cursor-theme="Adwaita" cursor-icon="default" cursor-size=24
 
@@ -53,7 +53,7 @@ layer "thin" group="mode" {
 
 A layer can change the sensitivity, repeat values, and keyboard layout.
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Base sensitivity, fast key repeat for F3+F render distance, and custom MCSR layout
 input {
     sensitivity 1.5
@@ -82,7 +82,7 @@ layer "chat-mode" {
 
 A layer can change the game's resolution.
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Fill the full Spyglass window by default
 resolution w=(w%)100 h=(h%)100
 

@@ -27,7 +27,7 @@ For example, an image with `#!kdl w=(w%)100 h=(h%)100` will take up 100% of the 
 
 Examples of valid unit types:
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Full-screen background image drawn behind Minecraft
 image "background" depth=-1 {
     path "/home/user/.config/spyglass/background.png"

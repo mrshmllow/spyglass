@@ -2,7 +2,7 @@
 
 Actions let you bind some key to an action. They can activate [Layers](./kdl-layers){ data-preview }.
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Toggle thin, eye-measure, and wide modes while in-game (ignoring F3 chords)
 action "*-r" while="in-game" unless-held="F3" { toggle-layer "thin" }
 action "*-g" while="in-game" unless-held="F3" { toggle-layer "eye" }
@@ -36,7 +36,7 @@ If the `passthrough` boolean is `#true`, then the action will still be delivered
 
 The default value is `#false`.
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Show Ninjabrain Bot for 10 seconds on F3+C while still letting Minecraft copy coordinates
 action "*-c" when-held="F3" passthrough=#true {
     enable-layer "ninb" duration=10

@@ -11,7 +11,7 @@ Read [Shared Children](./kdl-scene-properties.md){ data-preview } for the childr
 
 ## Example
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 image "crosshair" depth=5 {
     path "/home/user/.config/spyglass/crosshair.png"
     dst anchor="center" x=0 y=0

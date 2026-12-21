@@ -2,15 +2,26 @@
 
 ## From a package manager
 
-=== ":material-nix: Nix"
+=== ":simple-flatpak: Flatpak"
 
-    You can build and use spyglass with this command:
+    Download the latest `.flatpak` file from https://github.com/mrshmllow/spyglass/releases.
+
+    Development builds can be found here https://github.com/mrshmllow/spyglass/actions/workflows/build.yml?query=branch%3Atrunk+is%3Acompleted
+    and by downloading the `spyglass-x86_64.flatpak` artifact.
+
+    Double click or otherwise `flatpak install` this `.flatpak` file.
+
+    Use `/app/extensions/bin/spyglass wrap --` as your wrapper program.
+
+=== ":simple-nixos: Nix"
+
+    You can build spyglass with this command:
 
     ```sh
-    nix build github:mrshmllow/spyglass#spyglass
+    nix build github:mrshmllow/spyglass#spyglass --print-out-paths
     ```
 
-    There is no further documentation written yet.
+    Use `spyglass wrap --` as your wrapper program.
 
 ## In your instance
 

@@ -1,4 +1,4 @@
-# Welcome
+# Spyglass
 
 <div style="text-align: center;">
     <a href="https://github.com/mrshmllow/spyglass"><img alt="github" height="40" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/compact/available/github_vector.svg"></a>

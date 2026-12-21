@@ -9,7 +9,7 @@ You must have the [Hermes](https://github.com/DuncanRuns/Hermes) mod installed o
 The `#!kdl "enter"` and `#!kdl "leave"` events take a second state argument. They are triggered when these states first become applicable and when they stop becoming applicable.
 Possible states are `#!kdl "in-game"`, `#!kdl "in-gui"`, `#!kdl "paused"`, `#!kdl "no-world"`.
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Lifecycle events
 on "startup" { /* ... */ }
 on "world-join" { /* ... */ }
@@ -30,7 +30,7 @@ on "leave" "no-world" { /* ... */ }
 
 ## Examples
 
-```kdl
+```kdl title="~/.config/spyglass/config.kdl"
 // Reset resolution modes and overlays when quitting to title/wall
 on "world-leave" {
     disable-layer "thin"
