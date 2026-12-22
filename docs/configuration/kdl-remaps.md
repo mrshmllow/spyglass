@@ -3,8 +3,6 @@
 Remaps can be declared at the top level of the configuration, and they can be completely disabled by a layer.
 
 ```kdl title="~/.config/spyglass/config.kdl"
-// Remap side mouse button 5 to F3
-remap "MB5" "F3"
 // Remap side mouse button 4 to Backspace
 remap "MB4" "BackSpace"
 // Remap Caps Lock to Right Shift
