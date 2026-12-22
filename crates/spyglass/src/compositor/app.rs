@@ -459,9 +459,11 @@ impl App {
 
         let egui_data = self.config.tick();
 
-        let guest_texture = self
-            .guest
-            .surface_textures(&mut self.host.presenter.renderer, self.config.get_windows())?;
+        let guest_texture = self.guest.surface_textures(
+            &mut self.host.presenter.renderer,
+            self.config.get_windows(),
+            self.host_size,
+        )?;
 
         match self.mode {
             AppMode::Playing => {
@@ -930,6 +932,7 @@ impl App {
                 // configure always handled regardless of mode
                 (_, HostEvent::Configure { size, states }) => {
                     self.host_size = Some(size);
+                    self.guest.set_host_size(size);
                     self.config.set_canvas_size(size);
 
                     // a scale in the reconfigure change can affect the cursor size selection

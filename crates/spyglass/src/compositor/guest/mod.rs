@@ -798,10 +798,15 @@ impl Guest {
         std::mem::take(&mut self.dirty)
     }
 
+    pub(crate) const fn set_host_size(&mut self, size: Size<i32, Physical>) {
+        self.last_host_size = Some(size);
+    }
+
     pub fn surface_textures(
         &mut self,
         renderer: &mut GlowRenderer,
         window_states: &HashMap<u32, WindowState>,
+        host_size: Option<Size<i32, Physical>>,
     ) -> Result<OverlayTextures, SpyglassError> {
         let id = renderer.context_id();
 
@@ -827,9 +832,7 @@ impl Guest {
             }
 
             let alpha = state.map_or(1.0, |s| s.opacity);
-            if let Some(quad) =
-                window.get_overlay_quad(renderer, &id, alpha, self.last_host_size)?
-            {
+            if let Some(quad) = window.get_overlay_quad(renderer, &id, alpha, host_size)? {
                 if state.is_some() {
                     overlays.insert(window.id, quad);
                 } else {
