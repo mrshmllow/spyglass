@@ -1611,8 +1611,8 @@ impl Dispatch<WlDataSource, ()> for Host {
 
 #[allow(clippy::cast_possible_truncation)]
 fn to_physical(logical: Size<i32, Logical>, scale_120: i32) -> Size<i32, Physical> {
-    let w = (i64::from(logical.w) * i64::from(scale_120) + 60) / 120;
-    let h = (i64::from(logical.h) * i64::from(scale_120) + 60) / 120;
+    let w = ((i64::from(logical.w) * i64::from(scale_120) + 60) / 120).max(1);
+    let h = ((i64::from(logical.h) * i64::from(scale_120) + 60) / 120).max(1);
     Size::new(w as i32, h as i32)
 }
 

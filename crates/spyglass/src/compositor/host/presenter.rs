@@ -166,6 +166,18 @@ impl HostPresenter {
         })
     }
 
+    fn clear_offscreen(&mut self) -> Result<(), SpyglassError> {
+        if let Some(old) = self.offscreen.take() {
+            let egui_id = old.egui_id;
+            drop(old);
+
+            self.renderer.cleanup_texture_cache()?;
+            self.egui_context.painter.free_texture(egui_id);
+        }
+
+        Ok(())
+    }
+
     pub(crate) fn ensure_offscreen(
         &mut self,
         size: Size<i32, Physical>,
@@ -178,9 +190,7 @@ impl HostPresenter {
             return Ok(self.offscreen.as_ref().unwrap());
         }
 
-        if let Some(old) = self.offscreen.take() {
-            self.egui_context.painter.free_texture(old.egui_id);
-        }
+        self.clear_offscreen()?;
 
         let texture: GlesTexture = self
             .renderer
@@ -297,7 +307,7 @@ impl HostPresenter {
             (offscreen.egui_id, offscreen.size)
         };
 
-        {
+        let offscreen_result: Result<(), SpyglassError> = (|| {
             let offscreen = self.offscreen.as_mut().expect("offscreen just ensured");
             let mut target = self.renderer.bind(&mut offscreen.texture)?;
             let mut frame = self
@@ -313,7 +323,12 @@ impl HostPresenter {
                 &self.image_textures,
             )?;
 
-            drop(frame.finish()?);
+            frame.finish().map(drop).map_err(Into::into)
+        })();
+
+        if let Err(err) = offscreen_result {
+            let _ = self.clear_offscreen();
+            return Err(err);
         }
 
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
