@@ -5,7 +5,9 @@ use std::{
     sync::{Arc, mpsc},
 };
 
-use backend_kdl::schema::{Component, ComponentId, ConfigDoc, NonNaNFinite, Scalar, WindowMatch};
+use backend_kdl::schema::{
+    Component, ComponentId, ConfigDoc, LayerId, NonNaNFinite, Scalar, WindowMatch,
+};
 
 use egui::{AsIdSalt, WidgetText, emath::Numeric};
 
@@ -23,6 +25,7 @@ pub struct ConfigDraft {
     undo_stack: Vec<ConfigDoc>,
     redo_stack: Vec<ConfigDoc>,
 
+    selected_layer: LayerId,
     selected_component: Option<ComponentId>,
 }
 
@@ -72,6 +75,7 @@ impl VisualEditor {
                 undo_stack: Vec::new(),
                 redo_stack: Vec::new(),
                 selected_component: None,
+                selected_layer: LayerId(0),
             }
         });
 
@@ -229,10 +233,13 @@ impl VisualEditor {
         menu_bar.inner
     }
 
-    fn layer_panel(ui: &mut egui::Ui, _draft: &mut ConfigDraft) -> bool {
+    fn layer_panel(ui: &mut egui::Ui, draft: &mut ConfigDraft) -> bool {
         ui.heading("Layers");
-        egui::ScrollArea::vertical().show(ui, |_ui| {
-            // ui.label("hello :3");
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (id, layer) in draft.current.layers.iter().enumerate() {
+                ui.radio_value(&mut draft.selected_layer, LayerId(id), layer.name.as_str());
+            }
         });
 
         false
@@ -276,6 +283,11 @@ impl VisualEditor {
                                     ComponentRow::Minecraft => None,
                                     ComponentRow::Component(id) => Some(*id),
                                 },
+                                "",
+                            );
+
+                            ui.checkbox(
+                                &mut false,
                                 match item {
                                     ComponentRow::Minecraft => "Minecraft",
                                     ComponentRow::Component(component_id) => {
