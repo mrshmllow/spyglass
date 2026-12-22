@@ -29,6 +29,7 @@ use wayland_client::{
     },
 };
 use wayland_protocols::xdg::shell::client::xdg_toplevel::State;
+use xkbcommon::xkb::Keysym;
 
 use crate::{
     compositor::{
@@ -914,28 +915,33 @@ impl App {
         self.guest.handle(HostEvent::KeyboardLeave);
     }
 
-    fn is_open_editor_key(key: u32, state: KeyState, held: Modifiers) -> bool {
-        state == KeyState::Pressed && key == input_event_codes::KEY_I!() && held == Modifiers::CTRL
+    fn is_open_editor_key(&self, key: u32, state: KeyState) -> bool {
+        if state != KeyState::Pressed {
+            return false;
+        }
+
+        let xkb = self.config.xkb_state.lock().unwrap();
+        xkb.held_modifiers() == Some(Modifiers::CTRL)
+            && xkb
+                .key_get_one_sym(key)
+                .is_some_and(|sym| matches!(sym, Keysym::i | Keysym::I))
     }
 
     #[expect(clippy::too_many_lines)]
     pub(crate) fn pump(&mut self) -> Result<(), SpyglassError> {
         let now = Instant::now();
-        let held = self.config.xkb_state.lock().unwrap().held_modifiers();
 
         for (ev, pointer_locked) in self.host.drain_events() {
             match (self.mode, ev) {
                 (AppMode::VisualEdit, HostEvent::KeyboardKey { key, state, .. })
-                    if let Some(mods) = held
-                        && Self::is_open_editor_key(key, state, mods) =>
+                    if self.is_open_editor_key(key, state) =>
                 {
                     self.set_mode(AppMode::Playing);
                     self.config.clear_preview()?;
                     self.apply_config_changes()?;
                 }
                 (AppMode::Playing, HostEvent::KeyboardKey { key, state, .. })
-                    if let Some(mods) = held
-                        && Self::is_open_editor_key(key, state, mods) =>
+                    if self.is_open_editor_key(key, state) =>
                 {
                     self.set_mode(AppMode::VisualEdit);
                     self.visual_editor.enter(&mut self.config);

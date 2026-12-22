@@ -150,6 +150,12 @@ impl XkbState {
         })
     }
 
+    pub fn key_get_one_sym(&self, evdev_key: u32) -> Option<Keysym> {
+        self.state
+            .as_ref()
+            .map(|state| state.key_get_one_sym((evdev_key + 8).into()))
+    }
+
     pub fn key_get_utf8(&self, key: u32) -> Option<String> {
         let text = self
             .state
