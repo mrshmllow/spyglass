@@ -1,4 +1,5 @@
 use egui::{Color32, Frame, RichText, Stroke};
+use egui_extras::{Column, TableBuilder};
 
 use std::{
     path::PathBuf,
@@ -11,8 +12,6 @@ use backend_kdl::schema::{
 
 use egui::{AsIdSalt, WidgetText, emath::Numeric};
 
-use egui_dnd::dnd;
-
 use regex::Regex;
 use smithay::utils::{Physical, Size};
 
@@ -22,8 +21,6 @@ pub struct ConfigDraft {
     _baseline: ConfigDoc,
     current: ConfigDoc,
     _gesture_start: Option<ConfigDoc>,
-    undo_stack: Vec<ConfigDoc>,
-    redo_stack: Vec<ConfigDoc>,
 
     selected_layer: LayerId,
     selected_component: Option<ComponentId>,
@@ -72,8 +69,6 @@ impl VisualEditor {
                 _baseline: doc.clone(),
                 current: doc.clone(),
                 _gesture_start: None,
-                undo_stack: Vec::new(),
-                redo_stack: Vec::new(),
                 selected_component: None,
                 selected_layer: LayerId(0),
             }
@@ -266,75 +261,125 @@ impl VisualEditor {
 
         ui.heading("Components");
 
-        egui::ScrollArea::vertical()
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                let resp = dnd(ui, egui::Id::unique("components_list")).show_vec(
-                    &mut order,
-                    |ui, item, handle, _state| {
-                        ui.horizontal(|ui| {
-                            handle.ui(ui, |ui| {
-                                ui.label("☰");
-                            });
+        let mut moved = None;
+        let mut toggled = None;
+        let selected_layer_uses = draft
+            .current
+            .layers
+            .get(draft.selected_layer.0)
+            .map(|layer| layer.props.uses.as_slice());
 
-                            ui.radio_value(
-                                &mut draft.selected_component,
-                                match item {
-                                    ComponentRow::Minecraft => None,
-                                    ComponentRow::Component(id) => Some(*id),
-                                },
-                                "",
-                            );
+        ui.style_mut().interaction.selectable_labels = false;
 
-                            ui.checkbox(
-                                &mut false,
-                                match item {
-                                    ComponentRow::Minecraft => "Minecraft",
-                                    ComponentRow::Component(component_id) => {
-                                        match &draft.current.components[component_id.0] {
-                                            backend_kdl::schema::Component::Image(image) => {
-                                                image.name.as_str()
-                                            }
-                                            backend_kdl::schema::Component::Mirror(mirror) => {
-                                                mirror.name.as_str()
-                                            }
-                                            backend_kdl::schema::Component::WindowRule(
-                                                window_rule,
-                                            ) => window_rule.name.as_str(),
-                                        }
-                                    }
-                                },
-                            );
-                        });
-                    },
-                );
-
-                if let Some(update) = resp.final_update()
-                    && update.from != update.to
-                {
-                    draft.undo_stack.push(draft.current.clone());
-                    draft.redo_stack.clear();
-
-                    let minecraft_pos = order
-                        .iter()
-                        .position(|idx| matches!(idx, ComponentRow::Minecraft))
-                        .and_then(|pos| i32::try_from(pos).ok())
-                        .unwrap_or(0);
-
-                    for (pos, item) in order.iter().enumerate() {
-                        if let ComponentRow::Component(id) = item
-                            && let Ok(pos) = i32::try_from(pos)
-                        {
-                            draft.current.components[id.0].set_depth(minecraft_pos - pos);
-                        }
-                    }
-
-                    return true;
-                }
-
-                false
+        TableBuilder::new(ui)
+            .striped(true)
+            .sense(egui::Sense::click_and_drag())
+            .column(Column::auto())
+            .column(Column::remainder())
+            .header(20.0, |mut header| {
+                header.col(|ui| {
+                    ui.label("Name");
+                });
+                header.col(|ui| {
+                    ui.label("Enabled in Layer");
+                });
             })
-            .inner
+            .body(|mut body| {
+                for (i, component) in order.iter().enumerate() {
+                    // let is_selected = &mut draft.selected_component == Some(row);
+                    body.row(28.0, |mut row| {
+                        row.set_selected(false);
+
+                        row.col(|ui| {
+                            ui.label(match component {
+                                ComponentRow::Minecraft => "Minecraft",
+                                ComponentRow::Component(component_id) => {
+                                    draft.current.components[component_id.0].name()
+                                }
+                            });
+                        });
+
+                        row.col(|ui| {
+                            if let ComponentRow::Component(component_id) = component {
+                                let mut enabled = selected_layer_uses
+                                    .is_some_and(|uses| uses.contains(component_id));
+
+                                if ui
+                                    .add_enabled_ui(selected_layer_uses.is_some(), |ui| {
+                                        ui.checkbox(&mut enabled, "")
+                                    })
+                                    .inner
+                                    .changed()
+                                {
+                                    toggled = Some((*component_id, enabled));
+                                }
+                            }
+                        });
+
+                        let r = row.response();
+                        r.dnd_set_drag_payload(i);
+                        if let Some(from) = r.dnd_hover_payload::<usize>()
+                            && *from != i
+                        {
+                            let y = if *from < i {
+                                r.rect.bottom()
+                            } else {
+                                r.rect.top()
+                            };
+                            r.ctx.layer_painter(r.layer_id).hline(
+                                r.rect.x_range(),
+                                y,
+                                egui::Stroke::new(2.0, egui::Color32::LIGHT_BLUE),
+                            );
+                        }
+
+                        if let Some(from) = r.dnd_release_payload::<usize>() {
+                            moved = Some((*from, i));
+                        }
+                    });
+                }
+            });
+
+        let mut dirty = false;
+
+        if let Some((component_id, enabled)) = toggled
+            && let Some(layer) = draft.current.layers.get_mut(draft.selected_layer.0)
+        {
+            if enabled {
+                if !layer.props.uses.contains(&component_id) {
+                    layer.props.uses.push(component_id);
+                }
+            } else {
+                layer.props.uses.retain(|&id| id != component_id);
+            }
+
+            dirty = true;
+        }
+
+        if let Some((from, to)) = moved
+            && from != to
+        {
+            let item = order.remove(from);
+            order.insert(to, item);
+
+            let minecraft_pos = order
+                .iter()
+                .position(|idx| matches!(idx, ComponentRow::Minecraft))
+                .and_then(|pos| i32::try_from(pos).ok())
+                .unwrap_or(0);
+
+            for (pos, item) in order.iter().enumerate() {
+                if let ComponentRow::Component(id) = item
+                    && let Ok(pos) = i32::try_from(pos)
+                {
+                    draft.current.components[id.0].set_depth(minecraft_pos - pos);
+                }
+            }
+
+            dirty = true;
+        }
+
+        dirty
     }
 
     fn component_properties_panel(
