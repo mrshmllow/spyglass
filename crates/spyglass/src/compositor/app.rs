@@ -44,28 +44,12 @@ use crate::{
     hermes_watcher::HermesWatcher,
     image_thread::{ImageLoaderMsg, LoadImageResult, LoadImagesRequest},
     ui::visual_edit::{EditorOutcome, VisualEditor},
-    xkb_state::{Modifiers, PlainBinding},
+    xkb_state::Modifiers,
 };
 use backend_kdl::schema::XkbLayout;
 
 pub const SPYGLASS_CLIPBOARD_MIME: &str = "application/x-spyglass-clipboard";
 const ANIMATION_TICK: Duration = Duration::from_millis(33);
-
-/// evdev keycodes used to synthesise destination modifiers as real key events
-const MODIFIER_KEYS: [(Modifiers, u32); 5] = [
-    (Modifiers::SHIFT, input_event_codes::KEY_LEFTSHIFT!()),
-    (Modifiers::CTRL, input_event_codes::KEY_LEFTCTRL!()),
-    (Modifiers::ALT, input_event_codes::KEY_LEFTALT!()),
-    (Modifiers::LOGO, input_event_codes::KEY_LEFTMETA!()),
-    (Modifiers::ALTGR, input_event_codes::KEY_RIGHTALT!()),
-];
-
-/// an active remap hold
-#[derive(Default)]
-pub struct RemapHold {
-    pub dst: u32,
-    pub synthesised: Vec<u32>,
-}
 
 #[derive(Copy, Clone)]
 pub enum AppMode {
@@ -203,8 +187,8 @@ pub struct App {
     /// the config resolution override currently applied to the guest
     pub(crate) resolution_override: Option<Size<i32, Physical>>,
 
-    /// remaps resolved by held keys
-    pub(crate) remap_holds: HashMap<u32, RemapHold>,
+    /// remaps resolved by held keys (source evdev code -> remapped evdev code)
+    pub(crate) remap_holds: HashMap<u32, u32>,
     pub(crate) active_actions: HashMap<u32, (u32, Disposition)>,
     pub(crate) egui_swallowed: HashSet<u32>,
 
@@ -633,103 +617,46 @@ impl App {
         Ok(())
     }
 
-    fn press_remapped_input(&mut self, source: &PlainBinding, remap: &PlainBinding, time: u32) {
-        trace!(?source, ?remap, "applying remap");
+    fn press_remapped_input(&mut self, source: u32, dst: u32, time: u32) {
+        trace!(source, dst, "applying remap");
 
-        self.config.set_key_held(source.evdev_key, remap.evdev_key);
+        self.config.set_key_held(source, dst);
 
-        if is_pointer_button(remap.evdev_key) {
+        if is_pointer_button(dst) {
             self.guest.handle(HostEvent::PointerButton {
-                button: remap.evdev_key,
+                button: dst,
                 time,
                 state: ButtonState::Pressed,
             });
-            self.remap_holds.insert(
-                source.evdev_key,
-                RemapHold {
-                    dst: remap.evdev_key,
-                    synthesised: Vec::new(),
-                },
-            );
-            return;
+        } else {
+            self.guest.handle(HostEvent::KeyboardKey {
+                key: dst,
+                state: KeyState::Pressed,
+                time,
+            });
         }
 
-        let held_modifiers = self.config.xkb_state.lock().unwrap().held_modifiers();
-        // modifiers the host holds are left alone, so we use a bitmask operation to clear the held
-        // keys
-        let synth_modifiers =
-            held_modifiers.map_or(remap.modifiers, |held| remap.modifiers & !held);
-
-        debug!(
-            source = ?source,
-            lookup = ?remap,
-            ?held_modifiers,
-            ?synth_modifiers,
-            "dispatching remapped key press"
-        );
-
-        let mut synthesised = Vec::new();
-        for (mods, keycode) in MODIFIER_KEYS {
-            if synth_modifiers.contains(mods) {
-                debug!(key = keycode, "remap -> guest key pressed");
-                self.guest.handle(HostEvent::KeyboardKey {
-                    key: keycode,
-                    state: KeyState::Pressed,
-                    time,
-                });
-                synthesised.push(keycode);
-            }
-        }
-
-        self.guest.handle(HostEvent::KeyboardKey {
-            key: remap.evdev_key,
-            state: KeyState::Pressed,
-            time,
-        });
-
-        self.remap_holds.insert(
-            source.evdev_key,
-            RemapHold {
-                dst: remap.evdev_key,
-                synthesised,
-            },
-        );
+        self.remap_holds.insert(source, dst);
     }
 
     fn release_remap_hold(&mut self, code: u32, time: u32) -> bool {
-        let Some(hold) = self.remap_holds.remove(&code) else {
+        let Some(dst) = self.remap_holds.remove(&code) else {
             return false;
         };
         self.config.release_key_held(code);
 
-        if is_pointer_button(hold.dst) {
+        if is_pointer_button(dst) {
             self.guest.handle(HostEvent::PointerButton {
-                button: hold.dst,
+                button: dst,
                 time,
                 state: ButtonState::Released,
             });
-            return true;
-        }
-
-        self.guest.handle(HostEvent::KeyboardKey {
-            key: hold.dst,
-            state: KeyState::Released,
-            time,
-        });
-
-        for keycode in hold.synthesised {
-            // another held remap may still be using the same modifier key
-            if !self
-                .remap_holds
-                .values()
-                .any(|active| active.synthesised.contains(&keycode))
-            {
-                self.guest.handle(HostEvent::KeyboardKey {
-                    key: keycode,
-                    state: KeyState::Released,
-                    time,
-                });
-            }
+        } else {
+            self.guest.handle(HostEvent::KeyboardKey {
+                key: dst,
+                state: KeyState::Released,
+                time,
+            });
         }
 
         true
@@ -806,20 +733,12 @@ impl App {
             return Ok(());
         }
 
-        if pressed {
-            let binding = {
-                let xkb = self.config.xkb_state.lock().unwrap();
-                xkb.event_binding(button)
-            };
-            if let Some(binding) = binding
-                && let Some(remap) = self.config.lookup_remap(&binding).cloned()
-            {
-                self.press_remapped_input(&binding, &remap, time);
-                if is_pointer_button(remap.evdev_key) {
-                    self.pointer_frame_forwarded = true;
-                }
-                return Ok(());
+        if pressed && let Some(dst) = self.config.lookup_remap(button) {
+            self.press_remapped_input(button, dst, time);
+            if is_pointer_button(dst) {
+                self.pointer_frame_forwarded = true;
             }
+            return Ok(());
         }
 
         self.pointer_frame_forwarded = true;
@@ -865,30 +784,16 @@ impl App {
             return Ok(());
         }
 
-        if pressed && self.guest.focused_is_minecraft() {
-            let binding = {
-                let xkb = self.config.xkb_state.lock().unwrap();
-                xkb.event_binding(key)
-            };
-            if let Some(binding) = binding
-                && let Some(remap) = self.config.lookup_remap(&binding).cloned()
-            {
-                self.press_remapped_input(&binding, &remap, time);
-                return Ok(());
-            }
+        if pressed
+            && self.guest.focused_is_minecraft()
+            && let Some(dst) = self.config.lookup_remap(key)
+        {
+            self.press_remapped_input(key, dst, time);
+            return Ok(());
         }
 
-        // a real key press supersedes any synthesised key with the same keycode: the
-        // host's own release event then owns clearing it
         if pressed {
             trace!(key, "plain-forwarding key press");
-            for hold in self.remap_holds.values_mut() {
-                let before = hold.synthesised.len();
-                hold.synthesised.retain(|&synthetic| synthetic != key);
-                if hold.synthesised.len() != before {
-                    trace!(key, "real key press supersedes synthesised modifier");
-                }
-            }
         }
 
         self.guest

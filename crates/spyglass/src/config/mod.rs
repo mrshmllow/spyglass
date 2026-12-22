@@ -134,7 +134,7 @@ pub struct ConfigEngine {
     state: RuntimeState,
     view: ResolvedView,
     canvas_size: Option<Size<i32, Physical>>,
-    remaps: HashMap<u32, BTreeMap<Modifiers, PlainBinding>>,
+    remaps: HashMap<u32, u32>,
     actions: ActionBindings,
 
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
@@ -190,16 +190,14 @@ fn compile_actions(compiled: &ConfigDoc, xkb: &XkbState) -> Result<ActionBinding
 fn compile_remaps(
     compiled: &ConfigDoc,
     xkb: &XkbState,
-) -> Result<HashMap<u32, BTreeMap<Modifiers, PlainBinding>>, SpyglassError> {
-    let mut remaps = HashMap::<u32, BTreeMap<Modifiers, PlainBinding>>::new();
+) -> Result<HashMap<u32, u32>, SpyglassError> {
+    let mut remaps = HashMap::new();
 
     for remap in &compiled.remaps {
-        let src = xkb.resolve_plain_binding(&remap.original)?;
-        let dst = xkb.resolve_plain_binding(&remap.remapped)?;
-        remaps
-            .entry(src.evdev_key)
-            .or_default()
-            .insert(src.modifiers, dst);
+        let src = xkb.resolve_key(remap.original)?;
+        let dst = xkb.resolve_key(remap.remapped)?;
+
+        remaps.insert(src, dst);
     }
 
     Ok(remaps)
@@ -514,17 +512,12 @@ impl ConfigEngine {
     }
 
     #[instrument(skip(self), ret(level = "TRACE"))]
-    pub fn lookup_remap(&self, event: &PlainBinding) -> Option<&PlainBinding> {
+    pub fn lookup_remap(&self, key: u32) -> Option<u32> {
         if self.view.clear_remaps {
             return None;
         }
 
-        self.remaps
-            .get(&event.evdev_key)?
-            .iter()
-            .rev()
-            .find(|(mods, _)| event.modifiers.contains(**mods))
-            .map(|(_, remap)| remap)
+        self.remaps.get(&key).copied()
     }
 
     pub(crate) fn take_dirty(&mut self) -> bool {

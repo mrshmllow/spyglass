@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Key events passed to egui not being agnostic to the xkbcommon layout.
+- Remaps no longer accept modifiers in any shape or form.
 
 ## [v0.2.0]
 

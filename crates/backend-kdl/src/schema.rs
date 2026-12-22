@@ -11,7 +11,7 @@ use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
 use regex::Regex;
 pub use typed_floats::NonNaNFinite;
 
-use crate::binding::{KeyTarget, PlainBindingSpec, WildCardBindingSpec};
+use crate::binding::{KeyTarget, WildCardBindingSpec};
 use crate::de::{
     FromKdlValue, NodeReader, decode_value, from_kdl_str, missing_child, parse_flag_node,
     parse_scalar_node, set_once, undefined_layer, undefined_uses, unknown_node,
@@ -213,8 +213,8 @@ pub struct WindowRule {
 
 #[derive(Debug, Clone)]
 pub struct Remap {
-    pub original: PlainBindingSpec,
-    pub remapped: PlainBindingSpec,
+    pub original: KeyTarget,
+    pub remapped: KeyTarget,
 }
 
 #[derive(Debug, Hash, Clone, Copy, PartialEq, Eq, Default)]
@@ -1188,8 +1188,8 @@ remap "MB5" "F3"
         assert_matches!(
             doc.remaps.as_slice(),
             [Remap { original, remapped }]
-                if *original == crate::binding::parse_binding("MB5").unwrap().inner
-                    && *remapped == crate::binding::parse_binding("F3").unwrap().inner
+                if *original == crate::binding::parse_binding("MB5").unwrap().inner.key
+                    && *remapped == crate::binding::parse_binding("F3").unwrap().inner.key
         );
     }
 
@@ -1402,6 +1402,9 @@ layer "wide" { }
             "image \"bad\" {\n    path \"/tmp/a.png\"\n    dst x=(w%)#-inf y=0\n}",
             r#"action "a" while="hi" { }"#,
             r#"remap "*-a" "b""#,
+            r#"remap "a" "*-b""#,
+            r#"remap "Ctrl-a" "b""#,
+            r#"remap "a" "Shift-F3""#,
             r#"remap "not_a_real_key_xyz" "b""#,
             r#"action "a" when-held="Ctrl-F3" { }"#,
             r#"action "a" unless-held="Shift-F3" { }"#,
