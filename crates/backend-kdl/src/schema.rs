@@ -19,6 +19,7 @@ use crate::de::{
 use crate::types::LocatedError;
 
 const OPACITY_RANGE: RangeInclusive<f32> = 0.0..=1.0;
+const MAXIMUM_PX: i32 = 16384;
 
 bitflags! {
     /// Modifiers ordered by specificity (number of set bits).

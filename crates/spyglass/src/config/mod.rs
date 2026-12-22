@@ -195,15 +195,15 @@ fn compile_remaps(compiled: &ConfigDoc, xkb: &XkbState) -> Result<BiMap<u32, u32
         let src = xkb.resolve_key(remap.original)?;
         let dst = xkb.resolve_key(remap.remapped)?;
 
-        let overriden = remaps.insert(src, dst);
+        let overridden = remaps.insert(src, dst);
 
-        if matches!(overriden, bimap::Overwritten::Neither) {
+        if matches!(overridden, bimap::Overwritten::Neither) {
             continue;
         }
 
         error!(
-            ?overriden,
-            "Remaps are one-to-one, and a previous remap pair was overriden"
+            ?overridden,
+            "Remaps are one-to-one, and a previous remap pair was overridden"
         );
     }
 

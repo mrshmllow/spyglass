@@ -320,6 +320,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/bimap/bimap-0.6.3.crate",
+        "sha256": "230c5f1ca6a325a32553f8640d31ac9b49f2411e901e427570154868b46da4f7",
+        "dest": "cargo/vendor/bimap-0.6.3"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"230c5f1ca6a325a32553f8640d31ac9b49f2411e901e427570154868b46da4f7\", \"files\": {}}",
+        "dest": "cargo/vendor/bimap-0.6.3",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/bit_field/bit_field-0.10.4.crate",
         "sha256": "cb2907cc03d08cdb1c6724ad0670ce67c4a71e1c45a6d7635224011714cfc4b1",
         "dest": "cargo/vendor/bit_field-0.10.4"
