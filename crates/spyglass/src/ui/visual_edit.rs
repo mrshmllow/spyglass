@@ -403,12 +403,12 @@ impl VisualEditor {
             ui.heading("Window Rule");
 
             ui.horizontal(|ui| {
-                ui.label("Title Regex (Unimplmented Field)");
+                ui.label("Title Regex (Unimplemented Field)");
                 dirty |= Self::regex_input(ui, &mut r#match.title);
             });
 
             ui.horizontal(|ui| {
-                ui.label("appid Regex (Unimplmented Field)");
+                ui.label("appid Regex (Unimplemented Field)");
                 dirty |= Self::regex_input(ui, &mut r#match.app_id);
             });
         });

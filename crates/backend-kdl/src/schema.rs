@@ -1642,7 +1642,7 @@ layer "thin" {
                     dst: Rect {
                         anchor: None,
                         x: Scalar::WPercent(ix),
-                        y: Scalar::HPercent(iy),
+                        y: Scalar::HPercent(image_y),
                         w: Some(Scalar::WPercent(iw)),
                         h: Some(Scalar::HPercent(ih)),
                     },
@@ -1657,7 +1657,7 @@ layer "thin" {
                 && *dw == nf(42.5)
                 && *dh == nf(55.25)
                 && *ix == nf(-1.25)
-                && *iy == nf(0.5)
+                && *image_y == nf(0.5)
                 && *iw == nf(100.0)
                 && *ih == nf(28.5)
         );
