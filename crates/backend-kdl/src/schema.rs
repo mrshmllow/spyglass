@@ -19,7 +19,7 @@ use crate::de::{
 use crate::types::LocatedError;
 
 const OPACITY_RANGE: RangeInclusive<f32> = 0.0..=1.0;
-const MAXIMUM_PX: i32 = 16384;
+pub const MAXIMUM_RESOLUTION_PX: u32 = 16384;
 
 bitflags! {
     /// Modifiers ordered by specificity (number of set bits).
@@ -592,14 +592,22 @@ fn parse_remap(node: &KdlNode) -> Result<Remap, LocatedError> {
 
 trait ScalarPixel: FromKdlValue {
     const ALLOW_NEGATIVE: bool;
+
+    fn above_max_resolution(&self) -> bool;
 }
 
 impl ScalarPixel for u32 {
     const ALLOW_NEGATIVE: bool = false;
+    fn above_max_resolution(&self) -> bool {
+        *self > MAXIMUM_RESOLUTION_PX
+    }
 }
 
 impl ScalarPixel for i32 {
     const ALLOW_NEGATIVE: bool = true;
+    fn above_max_resolution(&self) -> bool {
+        *self > MAXIMUM_RESOLUTION_PX.try_into().unwrap()
+    }
 }
 
 fn parse_percent(entry: &KdlEntry, allow_negative: bool) -> Result<NonNaNFinite, LocatedError> {
@@ -623,7 +631,16 @@ fn parse_dimension<P: ScalarPixel>(entry: &KdlEntry) -> Result<Scalar<P>, Locate
     };
 
     match kind {
-        ScalarKind::Px => Ok(Scalar::Px(decode_value(entry)?)),
+        ScalarKind::Px => Ok(Scalar::Px(match decode_value::<P>(entry) {
+            Ok(value) if value.above_max_resolution() => {
+                return Err(LocatedError::new(
+                    format!("pixel values above {MAXIMUM_RESOLUTION_PX} are not allowed."),
+                    entry.span(),
+                ));
+            }
+            Ok(value) => value,
+            Err(err) => return Err(err),
+        })),
         ScalarKind::WPercent => Ok(Scalar::WPercent(parse_percent(entry, P::ALLOW_NEGATIVE)?)),
         ScalarKind::HPercent => Ok(Scalar::HPercent(parse_percent(entry, P::ALLOW_NEGATIVE)?)),
     }
@@ -1434,6 +1451,8 @@ layer "wide" { }
             r#"on "startup" { spawn "java" bogus="x" }"#,
             r#"on "startup" { spawn "java" key="a" key="b" }"#,
             r#"on "startup" { spawn "java" { child } }"#,
+            r"resolution w=1920 h=16385",
+            r"resolution w=16385 h=1080",
         ];
 
         for src in cases {

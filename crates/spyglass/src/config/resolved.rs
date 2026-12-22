@@ -7,7 +7,7 @@ use std::{
 
 use backend_kdl::schema::{
     ActionStatement, AnchorPosition, Component, ComponentId, ConfigDoc, Input, LayerId, LayerProps,
-    NonNaNFinite, Position, Resolution, Scalar, State, Theme, WindowRule,
+    MAXIMUM_RESOLUTION_PX, NonNaNFinite, Position, Resolution, Scalar, State, Theme, WindowRule,
 };
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
@@ -150,8 +150,8 @@ fn resolve_resolution(res: &Resolution, canvas_size: Size<i32, Physical>) -> (u3
     let w = res.w.unwrap_or(Scalar::WPercent(full));
     let h = res.h.unwrap_or(Scalar::HPercent(full));
     (
-        resolve_scalar(w, canvas_size),
-        resolve_scalar(h, canvas_size),
+        resolve_scalar(w, canvas_size).clamp(u32::MIN, MAXIMUM_RESOLUTION_PX),
+        resolve_scalar(h, canvas_size).clamp(u32::MIN, MAXIMUM_RESOLUTION_PX),
     )
 }
 
@@ -583,5 +583,52 @@ mod tests {
             h: None,
         };
         assert_eq!(resolve_resolution(&res, outer), (308, 1080));
+    }
+
+    #[test]
+    fn resolution_above_max_dim() {
+        assert_eq!(
+            resolve_resolution(
+                &Resolution {
+                    w: Some(Scalar::Px(16385)),
+                    h: None,
+                },
+                Size::new(1920, 1080),
+            ),
+            (16384, 1080)
+        );
+
+        assert_eq!(
+            resolve_resolution(
+                &Resolution {
+                    w: None,
+                    h: Some(Scalar::Px(16385)),
+                },
+                Size::new(1920, 1080),
+            ),
+            (1920, 16384)
+        );
+
+        assert_eq!(
+            resolve_resolution(
+                &Resolution {
+                    w: None,
+                    h: Some(Scalar::HPercent(NonNaNFinite::try_from(10_000.0).unwrap())),
+                },
+                Size::new(1920, 1080),
+            ),
+            (1920, 16384)
+        );
+
+        assert_eq!(
+            resolve_resolution(
+                &Resolution {
+                    w: Some(Scalar::HPercent(NonNaNFinite::try_from(10_000.0).unwrap())),
+                    h: None,
+                },
+                Size::new(1920, 1080),
+            ),
+            (16384, 1080)
+        );
     }
 }
