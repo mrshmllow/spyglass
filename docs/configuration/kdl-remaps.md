@@ -1,18 +1,15 @@
 # Remapping
 
-Remaps can be declared at the top level of the configuration, and they can be completely disabled by a layer.
+Remaps can be declared at the top level of the configuration.
 
 ```kdl title="~/.config/spyglass/config.kdl"
 // Remap side mouse button 4 to Backspace
 remap "MB4" "BackSpace"
 // Remap Caps Lock to Right Shift
 remap "Caps_Lock" "Shift_R"
-
-// Disable all remaps while typing in chat or menus
-layer "chat-mode" {
-    clear-remaps
-}
 ```
+
+Remaps are stored as one-to-one, and any duplicate (source or destination) will be overridden or removed.
 
 ## Examples
 

@@ -7,9 +7,10 @@ use std::{
 };
 
 use backend_kdl::schema::{ConfigDoc, Event, LayerId, Position, State, XkbLayout};
+use bimap::BiMap;
 use rgb::Rgb;
 use smithay::utils::{Physical, Scale, Size};
-use tracing::{debug, instrument};
+use tracing::{debug, error, instrument, warn};
 
 use crate::{
     compositor::app::is_pointer_button,
@@ -134,7 +135,7 @@ pub struct ConfigEngine {
     state: RuntimeState,
     view: ResolvedView,
     canvas_size: Option<Size<i32, Physical>>,
-    remaps: HashMap<u32, u32>,
+    remaps: BiMap<u32, u32>,
     actions: ActionBindings,
 
     pub(crate) xkb_state: Rc<Mutex<XkbState>>,
@@ -187,17 +188,23 @@ fn compile_actions(compiled: &ConfigDoc, xkb: &XkbState) -> Result<ActionBinding
 }
 
 /// takes raw remaps and checks it against our xkb state
-fn compile_remaps(
-    compiled: &ConfigDoc,
-    xkb: &XkbState,
-) -> Result<HashMap<u32, u32>, SpyglassError> {
-    let mut remaps = HashMap::new();
+fn compile_remaps(compiled: &ConfigDoc, xkb: &XkbState) -> Result<BiMap<u32, u32>, SpyglassError> {
+    let mut remaps = BiMap::new();
 
     for remap in &compiled.remaps {
         let src = xkb.resolve_key(remap.original)?;
         let dst = xkb.resolve_key(remap.remapped)?;
 
-        remaps.insert(src, dst);
+        let overriden = remaps.insert(src, dst);
+
+        if matches!(overriden, bimap::Overwritten::Neither) {
+            continue;
+        }
+
+        error!(
+            ?overriden,
+            "Remaps are one-to-one, and a previous remap pair was overriden"
+        );
     }
 
     Ok(remaps)
@@ -216,7 +223,7 @@ impl ConfigEngine {
             state,
             view,
             canvas_size: None,
-            remaps: HashMap::new(),
+            remaps: BiMap::new(),
             actions: ActionBindings::default(),
             xkb_state,
             dirty: true,
@@ -239,7 +246,7 @@ impl ConfigEngine {
             state,
             view,
             canvas_size: None,
-            remaps: HashMap::new(),
+            remaps: BiMap::new(),
             actions: ActionBindings::default(),
             xkb_state,
             dirty: true,
@@ -517,7 +524,7 @@ impl ConfigEngine {
             return None;
         }
 
-        self.remaps.get(&key).copied()
+        self.remaps.get_by_left(&key).copied()
     }
 
     pub(crate) fn take_dirty(&mut self) -> bool {

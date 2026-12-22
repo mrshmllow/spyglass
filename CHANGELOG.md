@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Key events passed to egui not being agnostic to the xkbcommon layout.
 - Remaps no longer accept modifiers in any shape or form.
+- Remaps are now enforced as one-to-one. Duplicate destinations or source keys are removed.
 
 ## [v0.2.0]
 
