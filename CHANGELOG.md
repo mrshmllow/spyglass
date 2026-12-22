@@ -7,4 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Basic visual editor property inspection.
+
+## Fixed
+
+- Fix not immediately propagating host size to guest.
+
+### Changed
+
 - Reduced logging verbosity.
