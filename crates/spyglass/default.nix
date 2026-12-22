@@ -26,14 +26,12 @@
             pkgs.libGL
             pkgs.libxkbcommon
             pkgs.wayland
-            pkgs.glib
-            pkgs.gtk4
-            pkgs.atk
           ];
 
           postInstall = ''
             wrapProgram $out/bin/spyglass \
-              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.xwayland-satellite ]}
+              --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.xwayland-satellite ]} \
+              --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath [ pkgs.dbus ]}
           '';
         }
       );

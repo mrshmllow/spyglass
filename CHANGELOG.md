@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Fixed
 
 - Fix not immediately propagating host size to guest.
+- XDG Portal dbus linking in nix packages.
 
 ### Changed
 
