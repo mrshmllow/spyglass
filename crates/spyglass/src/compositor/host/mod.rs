@@ -1253,14 +1253,26 @@ impl Dispatch<WlKeyboard, ()> for Host {
                     time,
                 });
 
-                state.presenter.egui_context.push_key(
-                    (key, key_state == KeyState::Pressed),
-                    state.xkb_state.lock().unwrap().held_modifiers(),
-                );
+                let (sym, mods, text) = {
+                    let xkb = state.xkb_state.lock().unwrap();
+                    (
+                        xkb.key_get_one_sym(key),
+                        xkb.held_modifiers(),
+                        (key_state == KeyState::Pressed)
+                            .then(|| xkb.key_get_utf8(key))
+                            .flatten(),
+                    )
+                };
 
-                if key_state == KeyState::Pressed
-                    && let Some(text) = state.xkb_state.lock().unwrap().key_get_utf8(key)
-                {
+                if let Some(sym) = sym {
+                    state.presenter.egui_context.push_key(
+                        sym,
+                        key_state == KeyState::Pressed,
+                        mods,
+                    );
+                }
+
+                if let Some(text) = text {
                     state.presenter.egui_context.push_text(text);
                 }
             }

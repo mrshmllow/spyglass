@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Key events passed to egui not being agnostic to the xkbcommon layout.
+
+## [v0.2.0]
+
 ### Added
 
 - Basic visual editor property inspection.
