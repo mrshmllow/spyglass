@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use backend_kdl::schema::{ConfigDoc, Event, Position, State, XkbLayout};
+use backend_kdl::schema::{ConfigDoc, Event, LayerId, Position, State, XkbLayout};
 use rgb::Rgb;
 use smithay::utils::{Physical, Scale, Size};
 use tracing::{debug, instrument};
@@ -122,9 +122,14 @@ struct CompiledAction {
     unless_held: Option<u32>,
 }
 
+struct Preview {
+    doc: ConfigDoc,
+    layer: Option<LayerId>,
+}
+
 pub struct ConfigEngine {
     compiled: ConfigDoc,
-    preview: Option<ConfigDoc>,
+    preview: Option<Preview>,
 
     state: RuntimeState,
     view: ResolvedView,
@@ -248,8 +253,8 @@ impl ConfigEngine {
         &self.compiled
     }
 
-    pub fn preview(&mut self, doc: ConfigDoc) {
-        self.preview = Some(doc);
+    pub fn preview(&mut self, doc: ConfigDoc, layer: Option<LayerId>) {
+        self.preview = Some(Preview { doc, layer });
         self.reevaluate();
     }
 
@@ -268,11 +273,12 @@ impl ConfigEngine {
 
     fn reevaluate(&mut self) {
         let canvas = self.canvas_size.unwrap_or_else(|| Size::new(0, 0));
-        let new_view = ResolvedView::evaluate(
-            self.preview.as_ref().unwrap_or(&self.compiled),
-            &self.state,
-            canvas,
-        );
+        let new_view = match &self.preview {
+            Some(preview) => {
+                ResolvedView::evaluate_layer(&preview.doc, preview.layer, &self.state, canvas)
+            }
+            None => ResolvedView::evaluate(&self.compiled, &self.state, canvas),
+        };
 
         self.visual_dirty |= self.view.objects != new_view.objects
             || self.view.window_states != new_view.window_states

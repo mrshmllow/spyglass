@@ -36,8 +36,31 @@ pub struct VisualEditor {
     about_open: bool,
 }
 
+impl ConfigDraft {
+    fn new(doc: ConfigDoc) -> Self {
+        Self {
+            _baseline: doc.clone(),
+            current: doc,
+            _gesture_start: None,
+            selected_component: None,
+            selected_layer: LayerId(0),
+        }
+    }
+
+    const fn selected_layer_id(&self) -> Option<LayerId> {
+        if self.selected_layer.0 < self.current.layers.len() {
+            Some(self.selected_layer)
+        } else {
+            None
+        }
+    }
+}
+
 pub enum EditorOutcome {
-    SetPreview(ConfigDoc),
+    SetPreview {
+        doc: ConfigDoc,
+        layer: Option<LayerId>,
+    },
     Commit(ConfigDoc),
     Quit,
     Continue,
@@ -55,6 +78,13 @@ enum MenuBarOption {
 }
 
 impl VisualEditor {
+    pub fn enter(&mut self, config: &mut ConfigEngine) {
+        let draft = self
+            .draft
+            .get_or_insert_with(|| ConfigDraft::new(config.doc().clone()));
+        config.preview(draft.current.clone(), draft.selected_layer_id());
+    }
+
     #[expect(clippy::cast_precision_loss)]
     pub fn draw(
         &mut self,
@@ -62,17 +92,9 @@ impl VisualEditor {
         preview: (egui::TextureId, Size<i32, Physical>),
         config: &ConfigEngine,
     ) -> EditorOutcome {
-        let draft = self.draft.get_or_insert_with(|| {
-            let doc = config.doc();
-
-            ConfigDraft {
-                _baseline: doc.clone(),
-                current: doc.clone(),
-                _gesture_start: None,
-                selected_component: None,
-                selected_layer: LayerId(0),
-            }
-        });
+        let draft = self
+            .draft
+            .get_or_insert_with(|| ConfigDraft::new(config.doc().clone()));
 
         let mut preview_dirty = false;
 
@@ -124,14 +146,15 @@ impl VisualEditor {
                 // without this, the resizable panels are broken.
                 ui.set_min_width(ui.available_width());
 
-                egui::Panel::top("components_panel")
+                preview_dirty |= egui::Panel::top("components_panel")
                     .resizable(true)
                     .default_size(200.0)
                     .size_range(50.0..=600.0)
                     .show(ui, |ui| {
                         ui.set_min_height(ui.available_height());
-                        Self::layer_panel(ui, draft);
-                    });
+                        Self::layer_panel(ui, draft)
+                    })
+                    .inner;
 
                 preview_dirty |= egui::CentralPanel::default()
                     .show(ui, |ui| Self::component_panel(ui, draft))
@@ -162,7 +185,10 @@ impl VisualEditor {
         });
 
         if preview_dirty {
-            EditorOutcome::SetPreview(draft.current.clone())
+            EditorOutcome::SetPreview {
+                doc: draft.current.clone(),
+                layer: draft.selected_layer_id(),
+            }
         } else {
             EditorOutcome::Continue
         }
@@ -231,13 +257,16 @@ impl VisualEditor {
     fn layer_panel(ui: &mut egui::Ui, draft: &mut ConfigDraft) -> bool {
         ui.heading("Layers");
 
+        let mut changed = false;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (id, layer) in draft.current.layers.iter().enumerate() {
-                ui.radio_value(&mut draft.selected_layer, LayerId(id), layer.name.as_str());
+                changed |= ui
+                    .radio_value(&mut draft.selected_layer, LayerId(id), layer.name.as_str())
+                    .changed();
             }
         });
 
-        false
+        changed
     }
 
     fn component_panel(ui: &mut egui::Ui, draft: &mut ConfigDraft) -> bool {
@@ -281,14 +310,21 @@ impl VisualEditor {
                     ui.label("Name");
                 });
                 header.col(|ui| {
-                    ui.label("Enabled in Layer");
+                    ui.label("Enable in Layer");
                 });
             })
             .body(|mut body| {
                 for (i, component) in order.iter().enumerate() {
-                    // let is_selected = &mut draft.selected_component == Some(row);
+                    let row_component_id = match component {
+                        ComponentRow::Minecraft => None,
+                        ComponentRow::Component(id) => Some(*id),
+                    };
+
                     body.row(28.0, |mut row| {
-                        row.set_selected(false);
+                        row.set_selected(
+                            row_component_id.is_some()
+                                && draft.selected_component == row_component_id,
+                        );
 
                         row.col(|ui| {
                             ui.label(match component {
@@ -299,25 +335,44 @@ impl VisualEditor {
                             });
                         });
 
+                        let mut disabled_base_hover = false;
+
                         row.col(|ui| {
                             if let ComponentRow::Component(component_id) = component {
-                                let mut enabled = selected_layer_uses
-                                    .is_some_and(|uses| uses.contains(component_id));
+                                let in_base = draft.current.base.uses.contains(component_id);
+                                let mut enabled = in_base
+                                    || selected_layer_uses
+                                        .is_some_and(|uses| uses.contains(component_id));
 
-                                if ui
-                                    .add_enabled_ui(selected_layer_uses.is_some(), |ui| {
-                                        ui.checkbox(&mut enabled, "")
-                                    })
-                                    .inner
-                                    .changed()
-                                {
+                                let resp = ui
+                                    .add_enabled_ui(
+                                        selected_layer_uses.is_some() && !in_base,
+                                        |ui| ui.checkbox(&mut enabled, ""),
+                                    )
+                                    .inner;
+
+                                if in_base && resp.contains_pointer() {
+                                    disabled_base_hover = true;
+                                }
+
+                                if resp.changed() {
                                     toggled = Some((*component_id, enabled));
                                 }
                             }
                         });
 
-                        let r = row.response();
+                        let mut r = row.response();
+
+                        if r.clicked() {
+                            draft.selected_component = row_component_id;
+                        }
+
+                        if disabled_base_hover {
+                            r = r.on_hover_text("Component enabled at the top level.");
+                        }
+
                         r.dnd_set_drag_payload(i);
+
                         if let Some(from) = r.dnd_hover_payload::<usize>()
                             && *from != i
                         {

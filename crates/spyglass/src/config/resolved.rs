@@ -465,14 +465,35 @@ impl ResolvedView {
         canvas_size: Size<i32, Physical>,
     ) -> Self {
         let active_layers = active_layer_props(compiled, state).collect::<Vec<_>>();
+        Self::evaluate_layers(compiled, &active_layers, state, canvas_size)
+    }
 
+    pub fn evaluate_layer(
+        compiled: &ConfigDoc,
+        layer: Option<LayerId>,
+        state: &RuntimeState,
+        canvas_size: Size<i32, Physical>,
+    ) -> Self {
+        let mut active_layers = vec![&compiled.base];
+        if let Some(layer) = layer.and_then(|id| compiled.layers.get(id.0)) {
+            active_layers.push(&layer.props);
+        }
+        Self::evaluate_layers(compiled, &active_layers, state, canvas_size)
+    }
+
+    fn evaluate_layers(
+        compiled: &ConfigDoc,
+        active_layers: &[&LayerProps],
+        state: &RuntimeState,
+        canvas_size: Size<i32, Physical>,
+    ) -> Self {
         let mut input = Input::default();
         let mut theme = Theme::default();
         let mut res_w = None;
         let mut res_h = None;
         let mut clear_remaps = false;
 
-        for layer in &active_layers {
+        for layer in active_layers {
             if let Some(ref layer_input) = layer.input {
                 if let Some(ref layout) = layer_input.layout {
                     input.layout.clone_from(layout);
@@ -524,7 +545,7 @@ impl ResolvedView {
             |(w, h)| Size::new(saturate_i32(w), saturate_i32(h)),
         );
         let (objects, window_states) =
-            resolve_objects(compiled, &active_layers, state, guest_size, canvas_size);
+            resolve_objects(compiled, active_layers, state, guest_size, canvas_size);
 
         Self {
             resolution,

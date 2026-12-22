@@ -482,9 +482,9 @@ impl App {
                 );
 
                 match outcome {
-                    EditorOutcome::SetPreview(config_doc) => {
+                    EditorOutcome::SetPreview { doc, layer } => {
                         self.host.dirty = true;
-                        self.config.preview(config_doc);
+                        self.config.preview(doc, layer);
                         self.apply_config_changes()?;
                     }
                     EditorOutcome::Commit(config_doc) => {
@@ -916,12 +916,16 @@ impl App {
                         && Self::is_open_editor_key(key, state, mods) =>
                 {
                     self.set_mode(AppMode::Playing);
+                    self.config.clear_preview()?;
+                    self.apply_config_changes()?;
                 }
                 (AppMode::Playing, HostEvent::KeyboardKey { key, state, .. })
                     if let Some(mods) = held
                         && Self::is_open_editor_key(key, state, mods) =>
                 {
                     self.set_mode(AppMode::VisualEdit);
+                    self.visual_editor.enter(&mut self.config);
+                    self.apply_config_changes()?;
                 }
                 // configure always handled regardless of mode
                 (_, HostEvent::Configure { size, states }) => {
