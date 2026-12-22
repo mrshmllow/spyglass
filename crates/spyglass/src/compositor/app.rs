@@ -489,6 +489,11 @@ impl App {
                         self.config.preview(doc, layer);
                         self.apply_config_changes()?;
                     }
+                    EditorOutcome::SetDebug(enabled) => {
+                        self.host.dirty = true;
+                        self.config.set_debug(enabled);
+                        self.apply_config_changes()?;
+                    }
                     EditorOutcome::Commit(config_doc) => {
                         self.mode = AppMode::Playing;
                         self.host.dirty = true;

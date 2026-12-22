@@ -61,6 +61,7 @@ pub enum EditorOutcome {
         doc: ConfigDoc,
         layer: Option<LayerId>,
     },
+    SetDebug(bool),
     Commit(ConfigDoc),
     Quit,
     Continue,
@@ -75,6 +76,7 @@ enum ComponentRow {
 enum MenuBarOption {
     Quit,
     Save,
+    SetDebug(bool),
 }
 
 type ComponentTableResponse = (Option<(usize, usize)>, Option<(ComponentId, bool)>);
@@ -119,9 +121,17 @@ impl VisualEditor {
             }
         }
 
-        match Self::menu_bar(ui, &mut self.about, &mut self.about_open) {
+        let mut debug_toggled = None;
+
+        match Self::menu_bar(
+            ui,
+            &mut self.about,
+            &mut self.about_open,
+            &mut draft.current.debug,
+        ) {
             Some(MenuBarOption::Save) => return EditorOutcome::Commit(draft.current.clone()),
             Some(MenuBarOption::Quit) => return EditorOutcome::Quit,
+            Some(MenuBarOption::SetDebug(enabled)) => debug_toggled = Some(enabled),
             None => {}
         }
 
@@ -186,7 +196,9 @@ impl VisualEditor {
                 .paint_at(ui, preview_rect);
         });
 
-        if preview_dirty {
+        if let Some(enabled) = debug_toggled {
+            EditorOutcome::SetDebug(enabled)
+        } else if preview_dirty {
             EditorOutcome::SetPreview {
                 doc: draft.current.clone(),
                 layer: draft.selected_layer_id(),
@@ -214,10 +226,15 @@ impl VisualEditor {
         ui: &mut egui::Ui,
         about: &mut Option<About>,
         about_open: &mut bool,
+        debug_open: &mut bool,
     ) -> Option<MenuBarOption> {
         let menu_bar = egui::MenuBar::new().ui(ui, |ui| {
             if let Some(option) = ui
                 .menu_button("Spyglass", |ui| {
+                    if ui.checkbox(debug_open, "Show Debug Window").changed() {
+                        return Some(MenuBarOption::SetDebug(*debug_open));
+                    }
+
                     ui.hyperlink_to(
                         "Report Issue",
                         "https://github.com/mrshmllow/spyglass/issues/new",

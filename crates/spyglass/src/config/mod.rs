@@ -545,6 +545,13 @@ impl ConfigEngine {
         self.compiled.debug
     }
 
+    pub(crate) const fn set_debug(&mut self, enabled: bool) {
+        if self.compiled.debug != enabled {
+            self.compiled.debug = enabled;
+            self.dirty = true;
+        }
+    }
+
     pub(crate) fn tick(&self) -> Vec<DebugWindow> {
         if !self.compiled.debug {
             return Vec::new();

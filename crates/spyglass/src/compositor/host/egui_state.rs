@@ -200,11 +200,13 @@ impl EguiContext {
 
         for window in windows {
             egui::Window::new(&window.title)
-                .open(&mut true) // Adds a close button tied to a bool
-                .default_size(window.size) //
+                .open(&mut true)
+                .title_bar(false)
+                .default_size(window.size)
                 .resizable(true)
                 .collapsible(true)
                 .movable(true)
+                .drag_area(egui::WindowDrag::Anywhere)
                 .show(ui, |ui| {
                     for line in &window.lines {
                         ui.label(line);
