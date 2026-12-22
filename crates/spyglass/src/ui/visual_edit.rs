@@ -77,6 +77,8 @@ enum MenuBarOption {
     Save,
 }
 
+type ComponentTableResponse = (Option<(usize, usize)>, Option<(ComponentId, bool)>);
+
 impl VisualEditor {
     pub fn enter(&mut self, config: &mut ConfigEngine) {
         let draft = self
@@ -290,6 +292,57 @@ impl VisualEditor {
 
         ui.heading("Components");
 
+        let (moved, toggled) = Self::component_table(ui, draft, &order);
+
+        let toggled_dirty = if let Some((component_id, enabled)) = toggled
+            && let Some(layer) = draft.current.layers.get_mut(draft.selected_layer.0)
+        {
+            if enabled {
+                if !layer.props.uses.contains(&component_id) {
+                    layer.props.uses.push(component_id);
+                }
+            } else {
+                layer.props.uses.retain(|&id| id != component_id);
+            }
+
+            true
+        } else {
+            false
+        };
+
+        let moved_dirty = if let Some((from, to)) = moved
+            && from != to
+        {
+            let item = order.remove(from);
+            order.insert(to, item);
+
+            let minecraft_pos = order
+                .iter()
+                .position(|idx| matches!(idx, ComponentRow::Minecraft))
+                .and_then(|pos| i32::try_from(pos).ok())
+                .unwrap_or(0);
+
+            for (pos, item) in order.iter().enumerate() {
+                if let ComponentRow::Component(id) = item
+                    && let Ok(pos) = i32::try_from(pos)
+                {
+                    draft.current.components[id.0].set_depth(minecraft_pos - pos);
+                }
+            }
+
+            true
+        } else {
+            false
+        };
+
+        toggled_dirty || moved_dirty
+    }
+
+    fn component_table(
+        ui: &mut egui::Ui,
+        draft: &mut ConfigDraft,
+        order: &[ComponentRow],
+    ) -> ComponentTableResponse {
         let mut moved = None;
         let mut toggled = None;
         let selected_layer_uses = draft
@@ -325,7 +378,6 @@ impl VisualEditor {
                             row_component_id.is_some()
                                 && draft.selected_component == row_component_id,
                         );
-
                         row.col(|ui| {
                             ui.label(match component {
                                 ComponentRow::Minecraft => "Minecraft",
@@ -336,14 +388,12 @@ impl VisualEditor {
                         });
 
                         let mut disabled_base_hover = false;
-
                         row.col(|ui| {
                             if let ComponentRow::Component(component_id) = component {
                                 let in_base = draft.current.base.uses.contains(component_id);
                                 let mut enabled = in_base
                                     || selected_layer_uses
                                         .is_some_and(|uses| uses.contains(component_id));
-
                                 let resp = ui
                                     .add_enabled_ui(
                                         selected_layer_uses.is_some() && !in_base,
@@ -351,10 +401,7 @@ impl VisualEditor {
                                     )
                                     .inner;
 
-                                if in_base && resp.contains_pointer() {
-                                    disabled_base_hover = true;
-                                }
-
+                                disabled_base_hover = in_base && resp.contains_pointer();
                                 if resp.changed() {
                                     toggled = Some((*component_id, enabled));
                                 }
@@ -362,15 +409,12 @@ impl VisualEditor {
                         });
 
                         let mut r = row.response();
-
                         if r.clicked() {
                             draft.selected_component = row_component_id;
                         }
-
                         if disabled_base_hover {
                             r = r.on_hover_text("Component enabled at the top level.");
                         }
-
                         r.dnd_set_drag_payload(i);
 
                         if let Some(from) = r.dnd_hover_payload::<usize>()
@@ -395,46 +439,7 @@ impl VisualEditor {
                 }
             });
 
-        let mut dirty = false;
-
-        if let Some((component_id, enabled)) = toggled
-            && let Some(layer) = draft.current.layers.get_mut(draft.selected_layer.0)
-        {
-            if enabled {
-                if !layer.props.uses.contains(&component_id) {
-                    layer.props.uses.push(component_id);
-                }
-            } else {
-                layer.props.uses.retain(|&id| id != component_id);
-            }
-
-            dirty = true;
-        }
-
-        if let Some((from, to)) = moved
-            && from != to
-        {
-            let item = order.remove(from);
-            order.insert(to, item);
-
-            let minecraft_pos = order
-                .iter()
-                .position(|idx| matches!(idx, ComponentRow::Minecraft))
-                .and_then(|pos| i32::try_from(pos).ok())
-                .unwrap_or(0);
-
-            for (pos, item) in order.iter().enumerate() {
-                if let ComponentRow::Component(id) = item
-                    && let Ok(pos) = i32::try_from(pos)
-                {
-                    draft.current.components[id.0].set_depth(minecraft_pos - pos);
-                }
-            }
-
-            dirty = true;
-        }
-
-        dirty
+        (moved, toggled)
     }
 
     fn component_properties_panel(
@@ -605,10 +610,11 @@ impl VisualEditor {
         let mut dirty = false;
 
         egui::ComboBox::from_label("Anchor Position")
-            .selected_text(match value {
-                Some(anchor) => format!("{anchor:?}"),
-                None => "No Anchor".to_string(),
-            })
+            .selected_text(
+                value
+                    .as_mut()
+                    .map_or_else(|| "No Anchor".to_string(), |anchor| format!("{anchor:?}")),
+            )
             .show_ui(ui, |ui| {
                 dirty |= ui.selectable_value(value, None, "No Anchor").changed();
 
