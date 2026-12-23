@@ -61,6 +61,8 @@
 
             nativeBuildInputs = [
               pkgs.pkg-config
+              pkgs.clang
+              pkgs.mold
             ];
 
             buildInputs = [
