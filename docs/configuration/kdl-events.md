@@ -40,13 +40,6 @@ on "world-leave" {
     disable-layer "chat-mode"
 }
 
-// Un-squish the pause menu
-on "enter" "paused" {
-    disable-layer "thin"
-    disable-layer "wide"
-    disable-layer "eye"
-}
-
 // Restore Keymaps on gameplay
 on "enter" "in-game" {
     disable-layer "chat-mode"

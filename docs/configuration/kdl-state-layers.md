@@ -23,12 +23,6 @@ while "in-game" {
     use "crosshair"
 }
 
-// Un-squish the window and pause remaps while the pause menu is open
-while "paused" {
-    resolution w=(w%)100 h=(h%)100
-    clear-remaps
-}
-
 // Disable remaps and restore a US layout on title screens
 while "no-world" {
     input { layout "us" }
