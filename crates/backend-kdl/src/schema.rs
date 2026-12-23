@@ -592,22 +592,26 @@ fn parse_remap(node: &KdlNode) -> Result<Remap, LocatedError> {
 
 trait ScalarPixel: FromKdlValue {
     const ALLOW_NEGATIVE: bool;
-
-    fn above_max_resolution(&self) -> bool;
 }
 
 impl ScalarPixel for u32 {
     const ALLOW_NEGATIVE: bool = false;
-    fn above_max_resolution(&self) -> bool {
-        *self > MAXIMUM_RESOLUTION_PX
+}
+
+impl Scalar<u32> {
+    // this is later checked clamped at runtime so this error is just to check pixel values at parse
+    // time and relative units will be checked later.
+    const fn known_above_max_resolution(self) -> bool {
+        if let Self::Px(px) = self {
+            return px > MAXIMUM_RESOLUTION_PX;
+        }
+
+        false
     }
 }
 
 impl ScalarPixel for i32 {
     const ALLOW_NEGATIVE: bool = true;
-    fn above_max_resolution(&self) -> bool {
-        *self > MAXIMUM_RESOLUTION_PX.try_into().unwrap()
-    }
 }
 
 fn parse_percent(entry: &KdlEntry, allow_negative: bool) -> Result<NonNaNFinite, LocatedError> {
@@ -631,16 +635,7 @@ fn parse_dimension<P: ScalarPixel>(entry: &KdlEntry) -> Result<Scalar<P>, Locate
     };
 
     match kind {
-        ScalarKind::Px => Ok(Scalar::Px(match decode_value::<P>(entry) {
-            Ok(value) if value.above_max_resolution() => {
-                return Err(LocatedError::new(
-                    format!("pixel values above {MAXIMUM_RESOLUTION_PX} are not allowed."),
-                    entry.span(),
-                ));
-            }
-            Ok(value) => value,
-            Err(err) => return Err(err),
-        })),
+        ScalarKind::Px => Ok(Scalar::Px(decode_value(entry)?)),
         ScalarKind::WPercent => Ok(Scalar::WPercent(parse_percent(entry, P::ALLOW_NEGATIVE)?)),
         ScalarKind::HPercent => Ok(Scalar::HPercent(parse_percent(entry, P::ALLOW_NEGATIVE)?)),
     }
@@ -652,10 +647,24 @@ fn parse_resolution(node: &KdlNode) -> Result<Resolution, LocatedError> {
 
     if let Some(entry) = r.opt_prop_entry("w") {
         res.w = Some(parse_dimension(entry)?);
+
+        if res.w.is_some_and(Scalar::<u32>::known_above_max_resolution) {
+            return Err(LocatedError::new(
+                format!("width above {MAXIMUM_RESOLUTION_PX} is not allowed."),
+                entry.span(),
+            ));
+        }
     }
 
     if let Some(entry) = r.opt_prop_entry("h") {
         res.h = Some(parse_dimension(entry)?);
+
+        if res.h.is_some_and(Scalar::<u32>::known_above_max_resolution) {
+            return Err(LocatedError::new(
+                format!("height above {MAXIMUM_RESOLUTION_PX} is not allowed."),
+                entry.span(),
+            ));
+        }
     }
 
     r.finish()?;
