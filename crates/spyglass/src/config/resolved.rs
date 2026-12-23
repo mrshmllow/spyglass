@@ -102,13 +102,7 @@ fn active_layer_props<'a>(
             compiled
                 .while_layers
                 .iter()
-                .filter(|(cond, _)| {
-                    if state.game_state.contains(*cond) {
-                        true
-                    } else {
-                        false
-                    }
-                })
+                .filter(|(cond, _)| state.game_state.contains(*cond))
                 .map(|(_, props)| props),
         )
 }

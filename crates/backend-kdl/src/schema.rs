@@ -34,7 +34,7 @@ bitflags! {
 
 impl Default for State {
     fn default() -> Self {
-        State::CURSOR_FREE
+        Self::CURSOR_FREE
     }
 }
 
@@ -300,8 +300,6 @@ pub struct Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Event {
     Startup,
-    WorldJoin,
-    WorldLeave,
     Enter(State),
     Leave(State),
 }
@@ -780,8 +778,6 @@ fn parse_action(
 
 enum EventKind {
     Startup,
-    WorldJoin,
-    WorldLeave,
     Enter,
     Leave,
 }
@@ -792,8 +788,6 @@ impl FromStr for EventKind {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "startup" => Ok(Self::Startup),
-            "world-join" => Ok(Self::WorldJoin),
-            "world-leave" => Ok(Self::WorldLeave),
             "enter" => Ok(Self::Enter),
             "leave" => Ok(Self::Leave),
             _ => Err(format!("unknown event `{s}`")),
@@ -815,8 +809,6 @@ fn parse_on(
     let kind: EventKind = r.arg("event")?;
     let event = match kind {
         EventKind::Startup => Event::Startup,
-        EventKind::WorldJoin => Event::WorldJoin,
-        EventKind::WorldLeave => Event::WorldLeave,
         EventKind::Enter => Event::Enter(r.arg("state")?),
         EventKind::Leave => Event::Leave(r.arg("state")?),
     };
@@ -1350,7 +1342,7 @@ window-rule "ninb" depth=10 {
     fn action_with_layer_statements() {
         let src = r#"
 action "a" { }
-action "b" while="in-game" unless-held="F3" { toggle-layer "thin" }
+action "b" while="cursor-grabbed" unless-held="F3" { toggle-layer "thin" }
 action "c" when-held="F3" passthrough=#true {
     enable-layer "ninb" duration=10
     disable-layer "wide"
@@ -1450,12 +1442,11 @@ layer "wide" { }
             "image \"dup\" {\n    path \"/tmp/a.png\"\n    dst x=0 y=0\n}\nmirror \"dup\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n}",
             "on {}",
             r#"on "bogus" {}"#,
-            r#"on "startup" "in-game" {}"#,
-            r#"on "world-join" "paused" {}"#,
+            r#"on "startup" "cursor-grabbed" {}"#,
             r#"on "enter" {}"#,
             r#"on "leave" {}"#,
             r#"on "enter" "bogus" {}"#,
-            r#"on "leave" "in-game" "extra" {}"#,
+            r#"on "leave" "cursor-grabbed" "extra" {}"#,
             r#"on "startup" { bogus }"#,
             r#"on "startup" { enable-layer "missing" }"#,
             r#"on "startup" { spawn }"#,
@@ -1527,12 +1518,12 @@ image "hud" {
     dst x=0 y=0
 }
 
-while "in-game" {
+while "cursor-grabbed" {
     use "hud"
     resolution w=384 h=16384
 }
 
-while "in-gui" {
+while "cursor-free" {
     input { layout "us" }
     clear-remaps
 }
@@ -1580,20 +1571,11 @@ on "startup" {
     enable-layer "thin" duration=5
 }
 
-on "world-join" {
-    toggle-layer "thin"
-}
-
-on "world-leave" {
-    disable-layer "ninb"
+on "enter" "cursor-grabbed" {
     disable-layer "chat-mode"
 }
 
-on "enter" "in-game" {
-    disable-layer "chat-mode"
-}
-
-on "leave" "paused" {
+on "leave" "world" {
     enable-layer "ninb"
 }
 "#;
@@ -1608,29 +1590,16 @@ on "leave" "paused" {
                     statements: s0,
                 },
                 OnEvent {
-                    event: Event::WorldJoin,
+                    event: Event::Enter(State::CURSOR_GRABBED),
                     statements: s1,
                 },
                 OnEvent {
-                    event: Event::WorldLeave,
+                    event: Event::Leave(State::WORLD),
                     statements: s2,
                 },
-                OnEvent {
-                    event: Event::Enter(State::CURSOR_GRABBED),
-                    statements: s3,
-                },
-                OnEvent {
-                    event: Event::Leave(State::PAUSED),
-                    statements: s4,
-                },
             ] if s0.as_slice() == [ActionStatement::EnableLayer { layer: LayerId(0), duration: Some(Duration::from_secs(5)) }]
-                && s1.as_slice() == [ActionStatement::ToggleLayer { layer: LayerId(0) }]
-                && s2.as_slice() == [
-                    ActionStatement::DisableLayer { layer: LayerId(1) },
-                    ActionStatement::DisableLayer { layer: LayerId(2) },
-                ]
-                && s3.as_slice() == [ActionStatement::DisableLayer { layer: LayerId(2) }]
-                && s4.as_slice() == [ActionStatement::EnableLayer { layer: LayerId(1), duration: None }]
+                && s1.as_slice() == [ActionStatement::DisableLayer { layer: LayerId(2) }]
+                && s2.as_slice() == [ActionStatement::EnableLayer { layer: LayerId(1), duration: None }]
         );
     }
 

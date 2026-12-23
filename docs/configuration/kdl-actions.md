@@ -25,8 +25,8 @@ The `#!kdl toggle-layer` child toggles the layer with the given name.
 ```kdl title="~/.config/spyglass/config.kdl"
 action "Ctrl-N" { toggle-layer "ninb" }
 
-// Toggle thin mode while in-game without interfering with F3 chords
-action "*-r" while="in-game" unless-held="F3" { toggle-layer "thin" }
+// Toggle thin mode while in game without interfering with F3 chords
+action "*-r" while="cursor-grabbed" unless-held="F3" { toggle-layer "thin" }
 
 // Toggle chat mode to pause remaps and restore layout
 action "Insert" { toggle-layer "chat-mode" }
@@ -40,7 +40,7 @@ It also takes an optional `duration` in seconds, after which the layer is disabl
 
 ```kdl title="~/.config/spyglass/config.kdl"
 // Enter chat mode automatically when pressing T, passing T through to open Minecraft chat
-action "*-t" while="in-game" unless-held="F3" passthrough=#true {
+action "*-t" while="cursor-grabbed" unless-held="F3" passthrough=#true {
     enable-layer "chat-mode"
 }
 

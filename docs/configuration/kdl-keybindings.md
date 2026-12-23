@@ -3,10 +3,10 @@
 Actions let you bind some key to an action. They can activate [Layers](./kdl-layers){ data-preview }.
 
 ```kdl title="~/.config/spyglass/config.kdl"
-// Toggle thin, eye-measure, and wide modes while in-game (ignoring F3 chords)
-action "*-r" while="in-game" unless-held="F3" { toggle-layer "thin" }
-action "*-g" while="in-game" unless-held="F3" { toggle-layer "eye" }
-action "*-v" while="in-game" unless-held="F3" { toggle-layer "wide" }
+// Toggle thin, eye-measure, and wide modes while in game (ignoring F3 chords)
+action "*-r" while="cursor-grabbed" unless-held="F3" { toggle-layer "thin" }
+action "*-g" while="cursor-grabbed" unless-held="F3" { toggle-layer "eye" }
+action "*-v" while="cursor-grabbed" unless-held="F3" { toggle-layer "wide" }
 
 // Manually toggle the Ninjabrain Bot overlay and chat-mode remap pause
 action "Ctrl-N" { toggle-layer "ninb" }
@@ -20,9 +20,9 @@ The `*-` wild-card modifier means pressing the key will always trigger the actio
 
 The `while` property makes an action only apply while that state is active.
 
-You must have the [Hermes](https://github.com/DuncanRuns/Hermes) mod installed on the instance to use this feature (the older state output mod is not supported).
+You must have the [Hermes](https://github.com/DuncanRuns/Hermes) mod installed on the instance to use `#!kdl "no-world"` and `#!kdl "world"` (the older state output mod is not supported).
 
-Possible states are `#!kdl "in-game"`, `#!kdl "in-gui"`, `#!kdl "paused"`, `#!kdl "no-world"`.
+Possible states are `#!kdl "cursor-grabbed"`, `#!kdl "cursor-free"`, `#!kdl "no-world"`, `#!kdl "world"`.
 
 ## Key Hold Gating
 
@@ -43,7 +43,7 @@ action "*-c" when-held="F3" passthrough=#true {
 }
 
 // Open Minecraft chat normally with T while activating chat mode to pause remaps
-action "*-t" while="in-game" unless-held="F3" passthrough=#true {
+action "*-t" while="cursor-grabbed" unless-held="F3" passthrough=#true {
     enable-layer "chat-mode"
 }
 ```

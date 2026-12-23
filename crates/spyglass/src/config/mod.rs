@@ -387,17 +387,7 @@ impl ConfigEngine {
         let left = prev & !next;
         let entered = next & !prev;
 
-        let was_in_world = prev.contains(State::WORLD);
-        let is_in_world = next.contains(State::WORLD);
-
         self.apply_event_matching(now, |ev| matches!(ev, Event::Leave(s) if left.contains(s)));
-
-        if was_in_world && !is_in_world {
-            self.apply_event_matching(now, |ev| ev == Event::WorldLeave);
-        }
-        if !was_in_world && is_in_world {
-            self.apply_event_matching(now, |ev| ev == Event::WorldJoin);
-        }
 
         self.apply_event_matching(
             now,
@@ -730,10 +720,10 @@ mod tests {
     }
 
     #[test]
-    fn clearing_game_state_withdraws_while_layer() {
+    fn clearing_world_state_withdraws_while_layer() {
         let doc = backend_kdl::schema::parse_config_doc(
             &r#"
-            while "in-game" {
+            while "world" {
                 resolution w=350 h=1100
             }
             "#
@@ -745,10 +735,10 @@ mod tests {
         engine.set_canvas_size(Size::new(1920, 1080));
         let now = Instant::now();
 
-        engine.set_game_state(Some(State::CURSOR_GRABBED), now);
+        engine.set_world_state(Some(true), now);
         assert_eq!(engine.get_resolution_override(), Some(Size::new(350, 1100)));
 
-        engine.set_game_state(None, now);
+        engine.set_world_state(None, now);
         assert_eq!(engine.get_resolution_override(), None);
     }
 }

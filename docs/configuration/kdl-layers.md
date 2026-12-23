@@ -78,10 +78,10 @@ layer "chat-mode" {
 
 layer "ninb" { use "ninb" }
 
-// Toggle resolution modes while in-game (ignoring F3 chords)
-action "*-r" while="in-game" unless-held="F3" { toggle-layer "thin" }
-action "*-g" while="in-game" unless-held="F3" { toggle-layer "eye" }
-action "*-v" while="in-game" unless-held="F3" { toggle-layer "wide" }
+// Toggle resolution modes while in game (ignoring F3 chords)
+action "*-r" while="cursor-grabbed" unless-held="F3" { toggle-layer "thin" }
+action "*-g" while="cursor-grabbed" unless-held="F3" { toggle-layer "eye" }
+action "*-v" while="cursor-grabbed" unless-held="F3" { toggle-layer "wide" }
 
 // Toggle Ninjabrain Bot and chat mode manually
 action "Ctrl-N" { toggle-layer "ninb" }

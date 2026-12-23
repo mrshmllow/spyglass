@@ -16,12 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The `cursor-free` and `cursor-grabbed` events where added.
-- The `world`, and `no-world` hermes states where added.
+- Added the `cursor-free` and `cursor-grabbed` states.
+- Added the `world` Hermes state.
 
 ### Removed
 
-- `in-game`, `in-gui`, `paused`, `no-world` states.
+- `in-game`, `in-gui`, `paused` states.
+- Removed the `on "world-join"` and `on "world-leave"` events.
 
 ## [v0.2.0]
 
