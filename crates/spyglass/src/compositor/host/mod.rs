@@ -895,6 +895,10 @@ impl Host {
 
         self.pending_configure_commit || (self.dirty && !self.frame_pending)
     }
+
+    pub(crate) const fn is_pointer_locked(&self) -> bool {
+        self.pointer_locked
+    }
 }
 
 impl Dispatch<WlOutput, Arc<Mutex<OutputInfo>>> for Host {

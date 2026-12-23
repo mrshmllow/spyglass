@@ -25,10 +25,16 @@ bitflags! {
     /// Modifiers ordered by specificity (number of set bits).
     #[derive(PartialEq, Eq, Hash, Debug, Clone, Copy)]
     pub struct State: u32 {
-        const IN_GAME = 1 << 0;
-        const IN_GUI = 1 << 1;
-        const PAUSED = 1 << 2;
+        const CURSOR_GRABBED = 1 << 0;
+        const CURSOR_FREE = 1 << 1;
+        const WORLD = 1 << 2;
         const NO_WORLD = 1 << 3;
+    }
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State::CURSOR_FREE
     }
 }
 
@@ -37,10 +43,10 @@ impl FromStr for State {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "in-game" => Ok(Self::IN_GAME),
-            "in-gui" => Ok(Self::IN_GUI),
-            "paused" => Ok(Self::PAUSED),
+            "cursor-grabbed" => Ok(Self::CURSOR_GRABBED),
+            "cursor-free" => Ok(Self::CURSOR_FREE),
             "no-world" => Ok(Self::NO_WORLD),
+            "world" => Ok(Self::WORLD),
             _ => Err(format!("unknown state `{s}`")),
         }
     }
@@ -1371,7 +1377,7 @@ layer "wide" { }
                 },
                 Action {
                     source: s1,
-                    r#while: Some(State::IN_GAME),
+                    r#while: Some(State::CURSOR_GRABBED),
                     unless_held: Some(uh1),
                     when_held: None,
                     passthrough: None,
@@ -1539,7 +1545,7 @@ while "in-gui" {
             doc.while_layers.as_slice(),
             [
                 (
-                    State::IN_GAME,
+                    State::CURSOR_GRABBED,
                     LayerProps {
                         uses,
                         resolution: Some(Resolution {
@@ -1551,7 +1557,7 @@ while "in-gui" {
                     },
                 ),
                 (
-                    State::IN_GUI,
+                    State::CURSOR_FREE,
                     LayerProps {
                         input: Some(PartialInput { layout: Some(layout), .. }),
                         clear_remaps: true,
@@ -1610,7 +1616,7 @@ on "leave" "paused" {
                     statements: s2,
                 },
                 OnEvent {
-                    event: Event::Enter(State::IN_GAME),
+                    event: Event::Enter(State::CURSOR_GRABBED),
                     statements: s3,
                 },
                 OnEvent {

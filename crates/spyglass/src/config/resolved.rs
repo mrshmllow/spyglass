@@ -77,7 +77,7 @@ pub struct WindowInfo {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RuntimeState {
     pub active_layers: BTreeMap<LayerId, Option<Instant>>,
-    pub game_state: Option<State>,
+    pub game_state: State,
 
     /// maps each physically held source key/button to the effective key/button it holds
     pub keys_held: BTreeMap<u32, u32>,
@@ -103,9 +103,7 @@ fn active_layer_props<'a>(
                 .while_layers
                 .iter()
                 .filter(|(cond, _)| {
-                    if let Some(game_state) = state.game_state
-                        && game_state.contains(*cond)
-                    {
+                    if state.game_state.contains(*cond) {
                         true
                     } else {
                         false

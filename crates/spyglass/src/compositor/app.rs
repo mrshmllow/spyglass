@@ -392,29 +392,9 @@ impl App {
         &mut self,
         state: Option<&hermes::State>,
     ) -> Result<(), SpyglassError> {
-        let mapped = state.map(|state| {
-            let mut mapped = backend_kdl::schema::State::empty();
+        self.config
+            .set_world_state(state.map(|s| s.world.is_some()), Instant::now());
 
-            if state.world.is_some() && !state.screen.is_pause {
-                if state.screen.class.is_some() {
-                    mapped |= backend_kdl::schema::State::IN_GUI;
-                } else {
-                    mapped |= backend_kdl::schema::State::IN_GAME;
-                }
-            }
-
-            if state.world.is_some() && state.screen.is_pause {
-                mapped |= backend_kdl::schema::State::PAUSED;
-            }
-
-            if state.world.is_none() {
-                mapped |= backend_kdl::schema::State::NO_WORLD;
-            }
-
-            mapped
-        });
-
-        self.config.set_game_state(mapped, Instant::now());
         self.schedule_wakeup(self.config.next_wakeup())?;
         self.finish_config_event()
     }
@@ -978,6 +958,9 @@ impl App {
         }
 
         self.host.flush_pending_unlock();
+        self.config
+            .set_cursor_grabbed(self.host.is_pointer_locked(), now);
+        self.schedule_wakeup(self.config.next_wakeup())?;
 
         for event in std::mem::take(&mut self.guest.window_events) {
             self.config.handle_window_event(event);

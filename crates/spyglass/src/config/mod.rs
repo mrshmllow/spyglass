@@ -158,6 +158,9 @@ pub enum GuestWindowEvent {
     Closed(u32),
 }
 
+const STATE_CURSOR_MASK: State = State::CURSOR_GRABBED.union(State::CURSOR_FREE);
+const STATE_WORLD_MASK: State = State::WORLD.union(State::NO_WORLD);
+
 /// takes raw actions and checks it against our xkb state
 fn compile_actions(compiled: &ConfigDoc, xkb: &XkbState) -> Result<ActionBindings, SpyglassError> {
     let mut actions = ActionBindings::default();
@@ -352,7 +355,28 @@ impl ConfigEngine {
         }
     }
 
-    pub(crate) fn set_game_state(&mut self, next: Option<State>, now: Instant) {
+    pub(crate) fn set_cursor_grabbed(&mut self, grabbed: bool, now: Instant) {
+        let bit = if grabbed {
+            State::CURSOR_GRABBED
+        } else {
+            State::CURSOR_FREE
+        };
+
+        let next = (self.state.game_state - STATE_CURSOR_MASK) | bit;
+        self.set_state(next, now);
+    }
+
+    pub(crate) fn set_world_state(&mut self, in_world: Option<bool>, now: Instant) {
+        let bits = match in_world {
+            Some(true) => State::WORLD,
+            Some(false) => State::NO_WORLD,
+            None => State::empty(),
+        };
+        let next = (self.state.game_state - STATE_WORLD_MASK) | bits;
+        self.set_state(next, now);
+    }
+
+    pub(crate) fn set_state(&mut self, next: State, now: Instant) {
         let prev = self.state.game_state;
         if prev == next {
             return;
@@ -360,20 +384,21 @@ impl ConfigEngine {
 
         self.state.game_state = next;
 
-        let prev_state = prev.unwrap_or_else(State::empty);
-        let next_state = next.unwrap_or_else(State::empty);
-        let left = prev_state & !next_state;
-        let entered = next_state & !prev_state;
-        let was_in_world = prev.is_some_and(|s| !s.is_empty() && !s.contains(State::NO_WORLD));
-        let is_in_world = next.is_some_and(|s| !s.is_empty() && !s.contains(State::NO_WORLD));
+        let left = prev & !next;
+        let entered = next & !prev;
+
+        let was_in_world = prev.contains(State::WORLD);
+        let is_in_world = next.contains(State::WORLD);
 
         self.apply_event_matching(now, |ev| matches!(ev, Event::Leave(s) if left.contains(s)));
+
         if was_in_world && !is_in_world {
             self.apply_event_matching(now, |ev| ev == Event::WorldLeave);
         }
         if !was_in_world && is_in_world {
             self.apply_event_matching(now, |ev| ev == Event::WorldJoin);
         }
+
         self.apply_event_matching(
             now,
             |ev| matches!(ev, Event::Enter(s) if entered.contains(s)),
@@ -510,7 +535,7 @@ impl ConfigEngine {
                 .rev()
                 .find(|a| {
                     a.r#while
-                        .is_none_or(|cond| self.state.game_state == Some(cond))
+                        .is_none_or(|cond| self.state.game_state.contains(cond))
                         && a.when_held.is_none_or(|k| self.is_key_held(k))
                         && a.unless_held.is_none_or(|k| !self.is_key_held(k))
                 })
@@ -720,7 +745,7 @@ mod tests {
         engine.set_canvas_size(Size::new(1920, 1080));
         let now = Instant::now();
 
-        engine.set_game_state(Some(State::IN_GAME), now);
+        engine.set_game_state(Some(State::CURSOR_GRABBED), now);
         assert_eq!(engine.get_resolution_override(), Some(Size::new(350, 1100)));
 
         engine.set_game_state(None, now);

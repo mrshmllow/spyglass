@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remaps are now enforced as one-to-one. Duplicate destinations or source keys are removed.
 - Resolutions not being clamped to 16384.
 
+### Added
+
+- The `cursor-free` and `cursor-grabbed` events where added.
+- The `world`, and `no-world` hermes states where added.
+
+### Removed
+
+- `in-game`, `in-gui`, `paused`, `no-world` states.
+
 ## [v0.2.0]
 
 ### Added
