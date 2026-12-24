@@ -36,6 +36,11 @@ pub enum SceneObject {
         place: Position,
         opacity: f32,
     },
+    Text {
+        depth: i32,
+        place: Point<i32, Physical>,
+        text: String,
+    },
 }
 
 impl SceneObject {
@@ -44,13 +49,16 @@ impl SceneObject {
         match self {
             Self::Image { depth, .. }
             | Self::Mirror { depth, .. }
+            | Self::Text { depth, .. }
             | Self::Overlay { depth, .. } => *depth,
         }
     }
 
     const fn sort_key(&self) -> (i32, Option<u32>) {
         match self {
-            Self::Image { depth, .. } | Self::Mirror { depth, .. } => (*depth, None),
+            Self::Image { depth, .. } | Self::Mirror { depth, .. } | Self::Text { depth, .. } => {
+                (*depth, None)
+            }
             Self::Overlay {
                 depth, window_id, ..
             } => (*depth, Some(*window_id)),
@@ -448,6 +456,12 @@ fn resolve_objects(
 
     let window_states =
         resolve_window_states(compiled, &state.windows, &matched_windows, &mut objects);
+
+    objects.push(SceneObject::Text {
+        depth: 10,
+        place: Point::new(100, 100),
+        text: "Hi".to_string(),
+    });
 
     objects.sort_by_key(SceneObject::sort_key);
     (objects, window_states)
