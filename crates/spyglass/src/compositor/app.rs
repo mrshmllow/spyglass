@@ -1,3 +1,4 @@
+use crate::config::RemapDisposition;
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
@@ -713,12 +714,20 @@ impl App {
             return Ok(());
         }
 
-        if pressed && let Some(dst) = self.config.lookup_remap(button) {
-            self.press_remapped_input(button, dst, time);
-            if is_pointer_button(dst) {
-                self.pointer_frame_forwarded = true;
+        if pressed {
+            match self.config.lookup_remap(button) {
+                RemapDisposition::Remap(dst) => {
+                    self.press_remapped_input(button, dst, time);
+                    if is_pointer_button(dst) {
+                        self.pointer_frame_forwarded = true;
+                    }
+                    return Ok(());
+                }
+                RemapDisposition::Block => {
+                    return Ok(());
+                }
+                RemapDisposition::PassThrough => {}
             }
-            return Ok(());
         }
 
         self.pointer_frame_forwarded = true;
@@ -764,12 +773,17 @@ impl App {
             return Ok(());
         }
 
-        if pressed
-            && self.guest.focused_is_minecraft()
-            && let Some(dst) = self.config.lookup_remap(key)
-        {
-            self.press_remapped_input(key, dst, time);
-            return Ok(());
+        if pressed && self.guest.focused_is_minecraft() {
+            match self.config.lookup_remap(key) {
+                RemapDisposition::Remap(dst) => {
+                    self.press_remapped_input(key, dst, time);
+                    return Ok(());
+                }
+                RemapDisposition::Block => {
+                    return Ok(());
+                }
+                RemapDisposition::PassThrough => {}
+            }
         }
 
         if pressed {

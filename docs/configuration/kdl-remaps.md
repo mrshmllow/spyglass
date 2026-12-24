@@ -11,6 +11,13 @@ remap "Caps_Lock" "Shift_R"
 
 Remaps are stored as one-to-one, and any duplicate (source or destination) will be overridden or removed.
 
+!!! note "Rule A.10.1 Compliance"
+
+    Remap destinations are blocked to comply with rule `A.10.1`.
+
+    For example, if you have `#!kdl remap "x" "y"`, pressing "y" on your keyboard will be disabled, because the game input "y" can only have one key (which x has been remapped to).
+
+
 ## Examples
 
 An example of hotbar remaps are quite easy:

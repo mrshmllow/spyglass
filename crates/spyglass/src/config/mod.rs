@@ -158,6 +158,14 @@ pub enum GuestWindowEvent {
     Closed(u32),
 }
 
+#[derive(Debug)]
+pub enum RemapDisposition {
+    Remap(u32),
+    Block,
+    /// synonymous with None
+    PassThrough,
+}
+
 const STATE_CURSOR_MASK: State = State::CURSOR_GRABBED.union(State::CURSOR_FREE);
 const STATE_WORLD_MASK: State = State::WORLD.union(State::NO_WORLD);
 
@@ -534,12 +542,21 @@ impl ConfigEngine {
     }
 
     #[instrument(skip(self), ret(level = "TRACE"))]
-    pub fn lookup_remap(&self, key: u32) -> Option<u32> {
+    pub fn lookup_remap(&self, key: u32) -> RemapDisposition {
         if self.view.clear_remaps {
-            return None;
+            return RemapDisposition::PassThrough;
         }
 
-        self.remaps.get_by_left(&key).copied()
+        if let Some(key) = self.remaps.get_by_left(&key).copied() {
+            return RemapDisposition::Remap(key);
+        }
+
+        // remaps on the otherside should be blocked as per the rules
+        if self.remaps.contains_right(&key) {
+            return RemapDisposition::Block;
+        }
+
+        RemapDisposition::PassThrough
     }
 
     pub(crate) fn take_dirty(&mut self) -> bool {
