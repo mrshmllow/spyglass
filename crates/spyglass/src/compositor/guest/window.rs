@@ -68,7 +68,7 @@ impl GuestWindow {
             initial_commit_received: false,
             app_id: None,
             title: None,
-            position: Point::new(0, 0),
+            position: Point::new(20, 20),
             hidden: false,
             last_rect: None,
             anchor: None,
