@@ -568,7 +568,8 @@ impl VisualEditor {
         ui.group(|ui| {
             ui.heading("Placement");
 
-            preview_dirty |= Self::required_anchor_selector(ui, &mut position.anchor);
+            preview_dirty |=
+                Self::required_anchor_selector(ui, &mut position.anchor, "rule-placement");
 
             ui.horizontal(|ui| {
                 ui.label("X Offset");
@@ -613,7 +614,7 @@ impl VisualEditor {
         ui.group(|ui| {
             ui.heading("Source");
 
-            preview_dirty |= Self::anchor_selector(ui, &mut value.anchor);
+            preview_dirty |= Self::anchor_selector(ui, &mut value.anchor, (salt, "anchor"));
             preview_dirty |= Self::required_value(ui, &mut value.x, "X", (salt, "x"));
             preview_dirty |= Self::required_value(ui, &mut value.y, "Y", (salt, "y"));
             preview_dirty |= Self::required_value(ui, &mut value.w, "Width", (salt, "w"));
@@ -623,10 +624,14 @@ impl VisualEditor {
         preview_dirty
     }
 
-    fn anchor_selector(ui: &mut egui::Ui, value: &mut Option<AnchorPosition>) -> bool {
+    fn anchor_selector(
+        ui: &mut egui::Ui,
+        value: &mut Option<AnchorPosition>,
+        salt: impl AsIdSalt,
+    ) -> bool {
         let mut dirty = false;
 
-        egui::ComboBox::from_label("Anchor Position")
+        egui::ComboBox::new(salt, "Anchor")
             .selected_text(
                 value
                     .as_mut()
@@ -655,10 +660,14 @@ impl VisualEditor {
         dirty
     }
 
-    fn required_anchor_selector(ui: &mut egui::Ui, value: &mut AnchorPosition) -> bool {
+    fn required_anchor_selector(
+        ui: &mut egui::Ui,
+        value: &mut AnchorPosition,
+        salt: impl AsIdSalt,
+    ) -> bool {
         let mut dirty = false;
 
-        egui::ComboBox::from_label("Anchor Position")
+        egui::ComboBox::new(salt, "Anchor")
             .selected_text(format!("{value:?}"))
             .show_ui(ui, |ui| {
                 for anchor in [
@@ -690,7 +699,7 @@ impl VisualEditor {
         ui.group(|ui| {
             ui.heading("Placement");
 
-            preview_dirty |= Self::anchor_selector(ui, &mut value.anchor);
+            preview_dirty |= Self::anchor_selector(ui, &mut value.anchor, (salt, "placement"));
             preview_dirty |= Self::required_value(ui, &mut value.x, "X", (salt, "x"));
             preview_dirty |= Self::required_value(ui, &mut value.y, "Y", (salt, "y"));
             preview_dirty |= Self::optional_value(ui, &mut value.w, "Override Width", (salt, "w"));

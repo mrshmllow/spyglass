@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Two different kind of Position Anchor comboboxes in visual editor having overlapping ID salt.
+
 ## [v0.3.0]
 
 ### Fixed
