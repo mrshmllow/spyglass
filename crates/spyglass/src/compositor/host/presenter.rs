@@ -2,6 +2,8 @@ use std::num::NonZeroU32;
 use std::{collections::HashMap, ffi::c_void, path::Path, path::PathBuf, sync::Arc};
 
 use backend_kdl::schema::AnchorPosition;
+use cosmic_text::{Attrs, FontSystem, Metrics, Shaping, SwashCache};
+use tiny_skia::{Paint, Pixmap, Rect};
 
 use crate::config::{DebugWindow, SceneObject, resolved::resolve_rect};
 
@@ -66,6 +68,15 @@ pub struct OffscreenTarget {
     size: Size<i32, Physical>,
 }
 
+pub struct TextTexture {
+    texture: Option<GlesTexture>,
+}
+
+struct TextData {
+    font_system: FontSystem,
+    swash_cache: SwashCache,
+}
+
 pub struct HostPresenter {
     pub(crate) offscreen: Option<OffscreenTarget>,
     gl: Arc<glow::Context>,
@@ -76,6 +87,7 @@ pub struct HostPresenter {
     pub(crate) main_device: Option<u64>,
 
     image_textures: HashMap<PathBuf, CachedImage>,
+    text_textures: HashMap<String, TextTexture>,
 
     /// number of images the loader has queued for decoding
     pending: usize,
@@ -83,6 +95,8 @@ pub struct HostPresenter {
     cursor: CursorTexture,
 
     pub egui_context: EguiContext,
+
+    text_data: TextData,
 }
 
 impl HostPresenter {
@@ -163,6 +177,11 @@ impl HostPresenter {
             image_textures: HashMap::new(),
             pending: 0,
             egui_context,
+            text_textures: HashMap::new(),
+            text_data: TextData {
+                font_system: FontSystem::new(),
+                swash_cache: SwashCache::new(),
+            },
         })
     }
 
@@ -173,6 +192,28 @@ impl HostPresenter {
 
             self.renderer.cleanup_texture_cache()?;
             self.egui_context.painter.free_texture(egui_id);
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn ensure_text_textures(
+        &mut self,
+        objects: &[SceneObject],
+    ) -> Result<(), SpyglassError> {
+        for obj in objects {
+            let SceneObject::Text { text, .. } = obj else {
+                continue;
+            };
+
+            if self.text_textures.contains_key(text) {
+                continue;
+            }
+
+            let texture = rasterize_text_texture(&mut self.renderer, &mut self.text_data, text)?;
+
+            self.text_textures
+                .insert(text.clone(), TextTexture { texture });
         }
 
         Ok(())
@@ -256,6 +297,8 @@ impl HostPresenter {
         egui_data: &[DebugWindow],
         cursor_position: Option<Point<f64, Logical>>,
     ) -> Result<(), SpyglassError> {
+        self.ensure_text_textures(objects)?;
+
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
         {
@@ -270,6 +313,7 @@ impl HostPresenter {
                 bg_colour,
                 textures,
                 &self.image_textures,
+                &self.text_textures,
             )?;
 
             if !egui_data.is_empty() {
@@ -302,6 +346,8 @@ impl HostPresenter {
         cursor_position: Option<Point<f64, Logical>>,
         mut build_ui: impl FnMut(&mut egui::Ui, egui::TextureId, Size<i32, Physical>),
     ) -> Result<(), SpyglassError> {
+        self.ensure_text_textures(objects)?;
+
         let (offscreen_egui_id, offscreen_size) = {
             let offscreen = self.ensure_offscreen(host_size.0)?;
             (offscreen.egui_id, offscreen.size)
@@ -321,6 +367,7 @@ impl HostPresenter {
                 bg_colour,
                 textures,
                 &self.image_textures,
+                &self.text_textures,
             )?;
 
             frame.finish().map(drop).map_err(Into::into)
@@ -430,6 +477,7 @@ fn render_scene_to_frame(
     bg_colour: Rgb<u8>,
     textures: &OverlayTextures,
     image_textures: &HashMap<PathBuf, CachedImage>,
+    text_textures: &HashMap<String, TextTexture>,
 ) -> Result<(), SpyglassError> {
     frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
 
@@ -442,6 +490,7 @@ fn render_scene_to_frame(
             object,
             textures.main.as_ref(),
             image_textures,
+            text_textures,
             &textures.overlays,
             host_size.0,
         )?;
@@ -457,6 +506,7 @@ fn render_scene_to_frame(
             object,
             textures.main.as_ref(),
             image_textures,
+            text_textures,
             &textures.overlays,
             host_size.0,
         )?;
@@ -467,6 +517,102 @@ fn render_scene_to_frame(
     }
 
     Ok(())
+}
+
+/// draws a text overlay
+fn draw_text_quad(
+    frame: &mut GlowFrame,
+    host_size: Size<i32, Physical>,
+    text_texture: &TextTexture,
+    placement: Point<i32, Physical>,
+) -> Result<(), SpyglassError> {
+    let Some(texture) = text_texture.texture.as_ref() else {
+        return Ok(());
+    };
+
+    let tex_size = texture.size();
+    let src = Rectangle::<i32, Buffer>::from_size(tex_size).to_f64();
+    let dst = Rectangle::new(placement, Size::new(tex_size.w, tex_size.h));
+
+    let Some(local) = Rectangle::<i32, Physical>::from_size(host_size)
+        .intersection(dst)
+        .map(|r| Rectangle::new(r.loc - dst.loc, r.size))
+    else {
+        return Ok(());
+    };
+
+    frame.render_texture_from_to(texture, src, dst, &[local], &[], Transform::Normal, 1.0)?;
+
+    Ok(())
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn rasterize_text_texture(
+    renderer: &mut GlowRenderer,
+    text_data: &mut TextData,
+    text: &str,
+) -> Result<Option<GlesTexture>, SpyglassError> {
+    let metrics = Metrics::new(24.0, 40.0);
+    let mut buffer = cosmic_text::Buffer::new(&mut text_data.font_system, metrics);
+
+    let attrs = Attrs::new();
+    buffer.set_size(None, None);
+
+    buffer.set_rich_text(
+        [(
+            text,
+            Attrs::new().color(cosmic_text::Color::rgb(0xFF, 0x00, 0x00)),
+        )],
+        &attrs,
+        Shaping::Advanced,
+        None,
+    );
+    buffer.shape_until_scroll(&mut text_data.font_system, false);
+
+    let (mut max_w, mut max_h) = (0.0_f32, 0.0_f32);
+
+    for run in buffer.layout_runs() {
+        max_w = max_w.max(run.line_w);
+        max_h = max_h.max(run.line_top + run.line_height);
+    }
+
+    let size = Size::<_, Logical>::new(max_w.ceil().max(0.0) as u32, max_h.ceil().max(0.0) as u32);
+
+    let Some(mut pixmap) = Pixmap::new(size.w, size.h) else {
+        return Ok(None);
+    };
+
+    let text_color = cosmic_text::Color::rgb(0xFF, 0xFF, 0xFF);
+    let mut paint = Paint::default();
+
+    buffer.draw(
+        &mut text_data.font_system,
+        &mut text_data.swash_cache,
+        text_color,
+        |x, y, rw, rh, c| {
+            paint.set_color_rgba8(c.r(), c.g(), c.b(), c.a());
+
+            if let Some(rect) = Rect::from_xywh(x as f32, y as f32, rw as f32, rh as f32) {
+                pixmap.fill_rect(rect, &paint, tiny_skia::Transform::identity(), None);
+            }
+        },
+    );
+
+    let buffer_size = {
+        let (Ok(w), Ok(h)) = (i32::try_from(size.w), i32::try_from(size.h)) else {
+            return Ok(None);
+        };
+
+        Size::<i32, Buffer>::new(w, h)
+    };
+
+    let texture = renderer.import_memory(pixmap.data(), Fourcc::Abgr8888, buffer_size, false)?;
+
+    Ok(Some(texture))
 }
 
 /// draws an overlay texture (aka, ninb)
@@ -536,6 +682,7 @@ fn draw_scene_object(
     object: &SceneObject,
     guest_texture: Option<&GlesTexture>,
     image_textures: &HashMap<PathBuf, CachedImage>,
+    text_textures: &HashMap<String, TextTexture>,
     overlays: &HashMap<u32, OverlayQuad>,
     host_size: Size<i32, Physical>,
 ) -> Result<(), SpyglassError> {
@@ -565,6 +712,13 @@ fn draw_scene_object(
             if let Some(quad) = overlays.get(window_id) {
                 draw_overlay_guest_quad(frame, quad, host_size)?;
             }
+            Ok(())
+        }
+        SceneObject::Text { place, text, .. } => {
+            if let Some(texture) = text_textures.get(text) {
+                draw_text_quad(frame, host_size, texture, *place)?;
+            }
+
             Ok(())
         }
     }
