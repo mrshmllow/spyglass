@@ -10,7 +10,7 @@ use backend_kdl::schema::{
     AnchorPosition, Component, ComponentId, ConfigDoc, LayerId, NonNaNFinite, Scalar, WindowMatch,
 };
 
-use egui::{AsIdSalt, WidgetText, emath::Numeric};
+use egui::{AsIdSalt, Rect, WidgetText, emath::Numeric, pos2, vec2};
 
 use regex::Regex;
 use smithay::utils::{Physical, Size};
@@ -26,11 +26,32 @@ pub struct ConfigDraft {
     selected_component: Option<ComponentId>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragHandle {
+    Move,
+    TopLeft,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+}
+
+struct DragGesture {
+    id: egui::Id,
+    handle: DragHandle,
+    start_rect: Rect,
+    start_pointer_canvas: egui::Pos2,
+}
+
 #[derive(Default)]
 pub struct VisualEditor {
     // items: Vec<String>,
     draft: Option<ConfigDraft>,
     pending_file_pick: Option<(ComponentId, mpsc::Receiver<Option<PathBuf>>)>,
+    active_drag: Option<DragGesture>,
 
     about: Option<About>,
     about_open: bool,
@@ -194,6 +215,64 @@ impl VisualEditor {
                 egui::Rect::from_center_size(available.center(), canvas_size * scale);
             egui::Image::new(egui::load::SizedTexture::new(preview.0, canvas_size))
                 .paint_at(ui, preview_rect);
+            let canvas_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, canvas_size);
+            let accent = ui.visuals().selection.stroke.color;
+
+            if let Some(op) = draft.selected_component {
+                match &mut draft.current.components[op.0] {
+                    Component::Image(image) => {
+                        preview_dirty |= Self::rect_handles(
+                            ui,
+                            &mut self.active_drag,
+                            &mut image.dst,
+                            vec2(10.0, 10.0),
+                            (canvas_rect, preview_rect),
+                            accent,
+                            (op, "image.dst"),
+                        );
+                    }
+                    Component::Mirror(mirror) => {
+                        let guest_size = config.get_resolution_override().unwrap_or(preview_size);
+                        let guest_fit =
+                            crate::compositor::fit::Fit::centred(preview_size, guest_size).dst;
+                        let guest_local_rect = Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(guest_size.w as f32, guest_size.h as f32),
+                        );
+                        let to_screen =
+                            egui::emath::RectTransform::from_to(canvas_rect, preview_rect);
+                        let guest_preview_rect = to_screen.transform_rect(Rect::from_min_size(
+                            pos2(guest_fit.loc.x as f32, guest_fit.loc.y as f32),
+                            vec2(guest_fit.size.w as f32, guest_fit.size.h as f32),
+                        ));
+
+                        preview_dirty |= Self::rect_handles(
+                            ui,
+                            &mut self.active_drag,
+                            &mut mirror.src,
+                            vec2(1.0, 1.0),
+                            (guest_local_rect, guest_preview_rect),
+                            egui::Color32::from_rgb(255, 165, 0),
+                            (op, "mirror.src"),
+                        );
+
+                        let src_size = vec2(
+                            scalar_to_px(mirror.src.w, guest_local_rect),
+                            scalar_to_px(mirror.src.h, guest_local_rect),
+                        );
+                        preview_dirty |= Self::rect_handles(
+                            ui,
+                            &mut self.active_drag,
+                            &mut mirror.dst,
+                            src_size,
+                            (canvas_rect, preview_rect),
+                            accent,
+                            (op, "mirror.dst"),
+                        );
+                    }
+                    Component::WindowRule(_) => {}
+                }
+            }
         });
 
         if let Some(enabled) = debug_toggled {
@@ -271,6 +350,238 @@ impl VisualEditor {
         });
 
         menu_bar.inner
+    }
+
+    #[expect(clippy::too_many_lines)]
+    fn rect_handles<S: EditableSize>(
+        ui: &mut egui::Ui,
+        active_drag: &mut Option<DragGesture>,
+        rect: &mut backend_kdl::schema::Rect<S>,
+        fallback_size: egui::Vec2,
+        (canvas_rect, preview_rect): (Rect, Rect),
+        accent: egui::Color32,
+        salt: impl AsIdSalt + Copy,
+    ) -> bool {
+        let mut dirty = false;
+
+        let to_screen = egui::emath::RectTransform::from_to(canvas_rect, preview_rect);
+        let to_canvas = to_screen.inverse();
+
+        let w = rect.w.to_px(canvas_rect, fallback_size.x);
+        let h = rect.h.to_px(canvas_rect, fallback_size.y);
+
+        let (anchor_x, anchor_y) = anchor_base(rect.anchor, canvas_rect, w, h);
+        let offset_x = scalar_to_px(rect.x, canvas_rect);
+        let offset_y = scalar_to_px(rect.y, canvas_rect);
+
+        let target_canvas_rect =
+            Rect::from_min_size(pos2(anchor_x + offset_x, anchor_y + offset_y), vec2(w, h));
+
+        let screen_rect = to_screen.transform_rect(target_canvas_rect);
+        let handle_size = egui::Vec2::splat(10.0);
+        let painter = ui.painter_at(preview_rect.expand(handle_size.x));
+
+        painter.rect_stroke(
+            screen_rect,
+            egui::CornerRadius::ZERO,
+            egui::Stroke::new(1.5, accent),
+            egui::StrokeKind::Middle,
+        );
+
+        let base_id = ui.scope_id().with(salt);
+        let mut active_drag_resp: Option<(DragHandle, egui::Response)> = None;
+
+        let body_resp = ui.interact(screen_rect, base_id.with("body"), egui::Sense::drag());
+
+        if body_resp.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if body_resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+
+        if body_resp.drag_started() || body_resp.dragged() || body_resp.drag_stopped() {
+            active_drag_resp = Some((DragHandle::Move, body_resp));
+        }
+
+        let handles = [
+            (
+                "tl",
+                DragHandle::TopLeft,
+                screen_rect.left_top(),
+                egui::CursorIcon::ResizeNwSe,
+            ),
+            (
+                "tc",
+                DragHandle::Top,
+                screen_rect.center_top(),
+                egui::CursorIcon::ResizeVertical,
+            ),
+            (
+                "tr",
+                DragHandle::TopRight,
+                screen_rect.right_top(),
+                egui::CursorIcon::ResizeNeSw,
+            ),
+            (
+                "rc",
+                DragHandle::Right,
+                screen_rect.right_center(),
+                egui::CursorIcon::ResizeHorizontal,
+            ),
+            (
+                "br",
+                DragHandle::BottomRight,
+                screen_rect.right_bottom(),
+                egui::CursorIcon::ResizeNwSe,
+            ),
+            (
+                "bc",
+                DragHandle::Bottom,
+                screen_rect.center_bottom(),
+                egui::CursorIcon::ResizeVertical,
+            ),
+            (
+                "bl",
+                DragHandle::BottomLeft,
+                screen_rect.left_bottom(),
+                egui::CursorIcon::ResizeNeSw,
+            ),
+            (
+                "lc",
+                DragHandle::Left,
+                screen_rect.left_center(),
+                egui::CursorIcon::ResizeHorizontal,
+            ),
+        ];
+
+        for (name, handle, pos, cursor) in handles {
+            let handle_rect = egui::Rect::from_center_size(pos, handle_size);
+            let resp = ui.interact(handle_rect, base_id.with(name), egui::Sense::drag());
+
+            if resp.hovered() || resp.dragged() {
+                ui.ctx().set_cursor_icon(cursor);
+            }
+
+            let fill = if resp.hovered() || resp.dragged() {
+                accent
+            } else {
+                egui::Color32::WHITE
+            };
+
+            painter.rect(
+                handle_rect,
+                egui::CornerRadius::same(2),
+                fill,
+                egui::Stroke::new(1.5, accent),
+                egui::StrokeKind::Middle,
+            );
+
+            if resp.drag_started() || resp.dragged() || resp.drag_stopped() {
+                active_drag_resp = Some((handle, resp));
+            }
+        }
+
+        if let Some((handle, resp)) = active_drag_resp {
+            if resp.drag_started()
+                && let Some(pointer_pos) = resp.interact_pointer_pos()
+            {
+                *active_drag = Some(DragGesture {
+                    id: base_id,
+                    handle,
+                    start_rect: target_canvas_rect,
+                    start_pointer_canvas: to_canvas.transform_pos(pointer_pos),
+                });
+            }
+
+            if resp.dragged()
+                && let Some(gesture) = active_drag.as_ref()
+                && gesture.id == base_id
+                && gesture.handle == handle
+                && let Some(pointer_pos) = ui.ctx().pointer_latest_pos()
+            {
+                let delta = to_canvas.transform_pos(pointer_pos) - gesture.start_pointer_canvas;
+                let new_rect = apply_drag(gesture.start_rect, handle, delta);
+
+                let (old_anchor_x, old_anchor_y) = anchor_base(
+                    rect.anchor,
+                    canvas_rect,
+                    gesture.start_rect.width(),
+                    gesture.start_rect.height(),
+                );
+
+                let resized_w = matches!(
+                    handle,
+                    DragHandle::TopLeft
+                        | DragHandle::TopRight
+                        | DragHandle::Right
+                        | DragHandle::BottomRight
+                        | DragHandle::BottomLeft
+                        | DragHandle::Left
+                );
+                let resized_h = matches!(
+                    handle,
+                    DragHandle::TopLeft
+                        | DragHandle::Top
+                        | DragHandle::TopRight
+                        | DragHandle::BottomRight
+                        | DragHandle::Bottom
+                        | DragHandle::BottomLeft
+                );
+
+                let resolved_w = if resized_w {
+                    let new_w = rect.w.from_px(new_rect.width(), canvas_rect);
+                    if rect.w != new_w {
+                        rect.w = new_w;
+                        dirty = true;
+                    }
+                    new_w.to_px(canvas_rect, fallback_size.x)
+                } else {
+                    gesture.start_rect.width()
+                };
+
+                let resolved_h = if resized_h {
+                    let new_h = rect.h.from_px(new_rect.height(), canvas_rect);
+                    if rect.h != new_h {
+                        rect.h = new_h;
+                        dirty = true;
+                    }
+                    new_h.to_px(canvas_rect, fallback_size.y)
+                } else {
+                    gesture.start_rect.height()
+                };
+
+                let (new_anchor_x, new_anchor_y) =
+                    anchor_base(rect.anchor, canvas_rect, resolved_w, resolved_h);
+
+                if (new_rect.min.x - gesture.start_rect.min.x).abs() > f32::EPSILON
+                    || (new_anchor_x - old_anchor_x).abs() > f32::EPSILON
+                {
+                    let new_x =
+                        px_to_scalar_i32(new_rect.min.x - new_anchor_x, rect.x, canvas_rect);
+                    if rect.x != new_x {
+                        rect.x = new_x;
+                        dirty = true;
+                    }
+                }
+
+                if (new_rect.min.y - gesture.start_rect.min.y).abs() > f32::EPSILON
+                    || (new_anchor_y - old_anchor_y).abs() > f32::EPSILON
+                {
+                    let new_y =
+                        px_to_scalar_i32(new_rect.min.y - new_anchor_y, rect.y, canvas_rect);
+                    if rect.y != new_y {
+                        rect.y = new_y;
+                        dirty = true;
+                    }
+                }
+            }
+
+            if resp.drag_stopped() {
+                *active_drag = None;
+            }
+        }
+
+        dirty
     }
 
     fn layer_panel(ui: &mut egui::Ui, draft: &mut ConfigDraft) -> bool {
@@ -818,6 +1129,35 @@ impl VisualEditor {
     }
 }
 
+trait EditableSize: Copy + PartialEq {
+    fn to_px(self, canvas_rect: Rect, fallback: f32) -> f32;
+    fn from_px(self, px: f32, canvas_rect: Rect) -> Self;
+}
+
+impl EditableSize for Scalar<u32> {
+    fn to_px(self, canvas_rect: Rect, _fallback: f32) -> f32 {
+        scalar_to_px(self, canvas_rect)
+    }
+
+    fn from_px(self, px: f32, canvas_rect: Rect) -> Self {
+        px_to_scalar_u32(px, self, canvas_rect)
+    }
+}
+
+impl EditableSize for Option<Scalar<u32>> {
+    fn to_px(self, canvas_rect: Rect, fallback: f32) -> f32 {
+        self.map_or(fallback, |s| scalar_to_px(s, canvas_rect))
+    }
+
+    fn from_px(self, px: f32, canvas_rect: Rect) -> Self {
+        Some(px_to_scalar_u32(
+            px,
+            self.unwrap_or(Scalar::Px(0)),
+            canvas_rect,
+        ))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScalarUnit {
     Px,
@@ -853,4 +1193,102 @@ impl ScalarUnit {
 
 fn finite(v: f64) -> NonNaNFinite {
     NonNaNFinite::try_from(v).unwrap_or_else(|_| NonNaNFinite::try_from(0.0).unwrap())
+}
+
+#[expect(clippy::cast_possible_truncation)]
+fn scalar_to_px<P: Into<f64>>(scalar: Scalar<P>, canvas_rect: Rect) -> f32 {
+    match scalar {
+        Scalar::Px(px) => px.into() as f32,
+        Scalar::WPercent(p) => (f64::from(canvas_rect.width()) * p.get() / 100.0).round() as f32,
+        Scalar::HPercent(p) => (f64::from(canvas_rect.height()) * p.get() / 100.0).round() as f32,
+    }
+}
+
+fn px_to_scalar<P>(
+    px: f32,
+    template: Scalar<P>,
+    canvas_rect: Rect,
+    convert_px: impl FnOnce(f32) -> P,
+) -> Scalar<P> {
+    match template {
+        Scalar::Px(_) => Scalar::Px(convert_px(px)),
+        Scalar::WPercent(_) => Scalar::WPercent(finite(if canvas_rect.width() > 0.0 {
+            f64::from(px) * 100.0 / f64::from(canvas_rect.width())
+        } else {
+            0.0
+        })),
+        Scalar::HPercent(_) => Scalar::HPercent(finite(if canvas_rect.height() > 0.0 {
+            f64::from(px) * 100.0 / f64::from(canvas_rect.height())
+        } else {
+            0.0
+        })),
+    }
+}
+
+#[expect(clippy::cast_possible_truncation)]
+fn px_to_scalar_i32(px: f32, template: Scalar<i32>, canvas_rect: Rect) -> Scalar<i32> {
+    px_to_scalar(px, template, canvas_rect, |v| v.round() as i32)
+}
+
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn px_to_scalar_u32(px: f32, template: Scalar<u32>, canvas_rect: Rect) -> Scalar<u32> {
+    px_to_scalar(px, template, canvas_rect, |v| v.round().max(1.0) as u32)
+}
+
+fn anchor_base(anchor: Option<AnchorPosition>, canvas_rect: Rect, w: f32, h: f32) -> (f32, f32) {
+    let free_x = canvas_rect.width() - w;
+    let free_y = canvas_rect.height() - h;
+
+    match anchor.unwrap_or_default() {
+        AnchorPosition::TopLeft => (0.0, 0.0),
+        AnchorPosition::Top => ((free_x / 2.0).trunc(), 0.0),
+        AnchorPosition::TopRight => (free_x, 0.0),
+        AnchorPosition::Left => (0.0, (free_y / 2.0).trunc()),
+        AnchorPosition::Right => (free_x, (free_y / 2.0).trunc()),
+        AnchorPosition::BottomLeft => (0.0, free_y),
+        AnchorPosition::BottomRight => (free_x, free_y),
+        AnchorPosition::Bottom => ((free_x / 2.0).trunc(), free_y),
+        AnchorPosition::Center => ((free_x / 2.0).trunc(), (free_y / 2.0).trunc()),
+    }
+}
+
+fn apply_drag(start: Rect, handle: DragHandle, delta: egui::Vec2) -> Rect {
+    if handle == DragHandle::Move {
+        return Rect::from_min_size(start.min + delta, start.size());
+    }
+
+    let mut min_x = start.min.x;
+    let mut max_x = start.max.x;
+    let mut min_y = start.min.y;
+    let mut max_y = start.max.y;
+
+    if matches!(
+        handle,
+        DragHandle::TopLeft | DragHandle::Left | DragHandle::BottomLeft
+    ) {
+        min_x = (start.min.x + delta.x).min(start.max.x - 1.0);
+    }
+
+    if matches!(
+        handle,
+        DragHandle::TopRight | DragHandle::Right | DragHandle::BottomRight
+    ) {
+        max_x = (start.max.x + delta.x).max(start.min.x + 1.0);
+    }
+
+    if matches!(
+        handle,
+        DragHandle::TopLeft | DragHandle::Top | DragHandle::TopRight
+    ) {
+        min_y = (start.min.y + delta.y).min(start.max.y - 1.0);
+    }
+
+    if matches!(
+        handle,
+        DragHandle::BottomLeft | DragHandle::Bottom | DragHandle::BottomRight
+    ) {
+        max_y = (start.max.y + delta.y).max(start.min.y + 1.0);
+    }
+
+    Rect::from_min_max(pos2(min_x, min_y), pos2(max_x, max_y))
 }
