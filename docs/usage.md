@@ -1,5 +1,9 @@
 # Usage
 
+## Overlay Windows
+
+Overlay windows that do not have their position locked by a window rule can be dragged by holding ++alt+left-button++.
+
 ## Opening Visual Editor
 
 Press ++ctrl+i++ to open the visual editor.
