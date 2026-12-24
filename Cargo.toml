@@ -4,7 +4,7 @@ members = ["crates/backend-kdl", "crates/hermes", "crates/spyglass"]
 default-members = ["crates/spyglass"]
 resolver = "2"
 package.edition = "2024"
-package.version = "0.3.0"
+package.version = "0.4.0"
 package.repository = "https://github.com/mrshmllow/spyglass"
 package.authors = ["marshmallow <git@althaea.zone>"]
 
