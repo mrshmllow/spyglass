@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remaps no longer accept modifiers in any shape or form.
 - Remaps are now enforced as one-to-one. Duplicate destinations or source keys are removed.
 - Resolutions not being clamped to 16384.
+- Restore modifiers when new xkb remap is loaded.
 - Remap destinations are blocked to comply with rule `A.10.1`.
   For example, if you have `#!kdl remap "x" "y"`, pressing "y" on your keyboard will be disabled, because the game input "y" can only have one key (which x has been remapped to).
 

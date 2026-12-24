@@ -12,6 +12,7 @@ pub struct XkbState {
     state: Option<xkb::State>,
     host_keymap: Option<String>,
     layout_override: Option<XkbLayout>,
+    mods: (u32, u32, u32, u32),
 }
 
 #[derive(PartialEq, Clone, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -35,7 +36,16 @@ impl XkbState {
             state: None,
             host_keymap: None,
             layout_override: None,
+            mods: (0, 0, 0, 0),
         }
+    }
+
+    fn set_keymap_state(&mut self, keymap: xkb::Keymap) {
+        let mut state = xkb::State::new(&keymap);
+        let (depressed, latched, locked, group) = self.mods;
+        state.update_mask(depressed, latched, locked, 0, 0, group);
+        self.state = Some(state);
+        self.keymap = Some(keymap);
     }
 
     pub const fn has_keymap(&self) -> bool {
@@ -59,8 +69,7 @@ impl XkbState {
         self.host_keymap = Some(string.clone());
 
         if self.layout_override.is_none() {
-            self.state = Some(xkb::State::new(&keymap));
-            self.keymap = Some(keymap);
+            self.set_keymap_state(keymap);
             Some(string)
         } else {
             None
@@ -82,9 +91,9 @@ impl XkbState {
                     string: "host keymap".to_string(),
                     error: "failed to compile host keymap".to_string(),
                 })?;
-                self.state = Some(xkb::State::new(&keymap));
-                self.keymap = Some(keymap);
-                return Ok(Some(host_str.clone()));
+                let host_str = host_str.clone();
+                self.set_keymap_state(keymap);
+                return Ok(Some(host_str));
             }
             self.state = None;
             self.keymap = None;
@@ -110,13 +119,13 @@ impl XkbState {
             error: "failed to compile configured xkb layout".to_string(),
         })?;
         let string = keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
-        self.state = Some(xkb::State::new(&keymap));
-        self.keymap = Some(keymap);
+        self.set_keymap_state(keymap);
         self.layout_override = Some(layout.clone());
         Ok(Some(string))
     }
 
     pub fn update_mods(&mut self, depressed: u32, latched: u32, locked: u32, group: u32) {
+        self.mods = (depressed, latched, locked, group);
         let Some(state) = &mut self.state else { return };
 
         state.update_mask(depressed, latched, locked, 0, 0, group);
