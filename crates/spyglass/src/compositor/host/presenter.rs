@@ -2,6 +2,7 @@ use std::num::NonZeroU32;
 use std::{collections::HashMap, ffi::c_void, path::Path, path::PathBuf, sync::Arc};
 
 use backend_kdl::schema::AnchorPosition;
+use cosmic_text::{Attrs, FontSystem, Metrics, Shaping, SwashCache};
 
 use crate::config::{DebugWindow, SceneObject, resolved::resolve_rect};
 
@@ -66,6 +67,11 @@ pub struct OffscreenTarget {
     size: Size<i32, Physical>,
 }
 
+struct TextData {
+    font_system: FontSystem,
+    swash_cache: SwashCache,
+}
+
 pub struct HostPresenter {
     pub(crate) offscreen: Option<OffscreenTarget>,
     gl: Arc<glow::Context>,
@@ -83,6 +89,8 @@ pub struct HostPresenter {
     cursor: CursorTexture,
 
     pub egui_context: EguiContext,
+
+    text_data: TextData,
 }
 
 impl HostPresenter {
@@ -163,6 +171,10 @@ impl HostPresenter {
             image_textures: HashMap::new(),
             pending: 0,
             egui_context,
+            text_data: TextData {
+                font_system: FontSystem::new(),
+                swash_cache: SwashCache::new(),
+            },
         })
     }
 
@@ -270,6 +282,7 @@ impl HostPresenter {
                 bg_colour,
                 textures,
                 &self.image_textures,
+                &self.text_data,
             )?;
 
             if !egui_data.is_empty() {
@@ -321,6 +334,7 @@ impl HostPresenter {
                 bg_colour,
                 textures,
                 &self.image_textures,
+                &self.text_data,
             )?;
 
             frame.finish().map(drop).map_err(Into::into)
@@ -430,6 +444,7 @@ fn render_scene_to_frame(
     bg_colour: Rgb<u8>,
     textures: &OverlayTextures,
     image_textures: &HashMap<PathBuf, CachedImage>,
+    text_data: &TextData,
 ) -> Result<(), SpyglassError> {
     frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
 
@@ -465,6 +480,71 @@ fn render_scene_to_frame(
     for overlay in &textures.unmanaged_overlays {
         draw_overlay_guest_quad(frame, overlay, host_size.0)?;
     }
+
+    Ok(())
+}
+
+/// draws a text overlay
+fn draw_text_quad(
+    frame: &mut GlowFrame,
+    host_size: Size<i32, Physical>,
+    text_data: &mut TextData,
+) -> Result<(), SpyglassError> {
+    let metrics = Metrics::new(14.0, 20.0);
+
+    let mut buffer = cosmic_text::Buffer::new(&mut text_data.font_system, metrics);
+    let mut buffer = buffer.borrow_with(&mut text_data.font_system);
+
+    let attrs = Attrs::new();
+
+    buffer.set_size(Some(80.0), Some(25.0));
+    buffer.set_text("hello :3", &attrs, Shaping::Advanced, None);
+
+    let text_color = cosmic_text::Color::rgb(0xFF, 0xFF, 0xFF);
+
+    buffer.draw(
+        &mut text_data.swash_cache,
+        text_color,
+        |x, y, w, h, color| {
+            // let texture = self.renderer.import_memory(
+            //     buffer,
+            //     Fourcc::Abgr8888,
+            //     (w.cast_signed(), h.cast_signed()).into(),
+            //     false,
+            // )?;
+
+            // frame.render_texture_from_to(
+            //     &overlay.texture,
+            //     src,
+            //     dst,
+            //     &[local],
+            //     &[],
+            //     Transform::Normal,
+            //     overlay.alpha,
+            // );
+        },
+    );
+
+    // let tex_size = overlay.texture.size();
+    // let src = Rectangle::<i32, Buffer>::from_size(tex_size).to_f64();
+    // let dst = overlay.dest;
+    //
+    // let Some(local) = Rectangle::<i32, Physical>::from_size(host_size)
+    //     .intersection(dst)
+    //     .map(|r| Rectangle::new(r.loc - dst.loc, r.size))
+    // else {
+    //     return Ok(());
+    // };
+    //
+    // frame.render_texture_from_to(
+    //     &overlay.texture,
+    //     src,
+    //     dst,
+    //     &[local],
+    //     &[],
+    //     Transform::Normal,
+    //     overlay.alpha,
+    // )?;
 
     Ok(())
 }
