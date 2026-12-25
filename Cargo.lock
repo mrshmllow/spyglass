@@ -2535,7 +2535,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 [[package]]
 name = "smithay"
 version = "0.7.0"
-source = "git+https://github.com/Smithay/smithay?branch=master#ac5991ed2ac4280bf2af99003f21279dc7a9275f"
+source = "git+https://github.com/Smithay/smithay?branch=master#907cdaa774f9d7d62a2767a4de98bd4c6780df12"
 dependencies = [
  "appendlist",
  "bitflags",
@@ -2687,7 +2687,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
