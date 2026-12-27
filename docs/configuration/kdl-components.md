@@ -44,9 +44,11 @@ image "background" depth=-1 {
 
 ### Supported Image Formats
 
-- Non-animated WebP
-- PNG ([APNG](https://en.wikipedia.org/wiki/APNG) is not supported)
+- WebP (Animated and Non-Animated)
+- PNG
+- APNG
 - JPEG
+- GIF
 
 ## Mirrors
 

@@ -38,6 +38,7 @@ bitflags.workspace = true
 image = { version = "0.25.10", features = [
   "jpeg",
   "png",
+  "gif",
   "rayon",
   "webp",
 ], default-features = false }

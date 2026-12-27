@@ -20,7 +20,7 @@ little experimental minecraft compositor for speedrunning configured with KDL
     - [ ] Forward raw Dmabuf when there are no scene objects.
 - [x] Custom Cursors
 - [x] Tearing
-- [ ] WebP / GIF animated images
+- [x] Animated images
 - [x] Actions
 - [x] Sensitivity
 - [ ] ~~Lua API~~ (not planned, anymore.)
@@ -47,6 +47,19 @@ mirror "eye-measure" depth=2 {
     dst anchor="top-left" x=0 y=414 w=1088 h=612
 }
 
+// supports gifs too! (and animated webp / apng)
+image "gif-overlay" depth=1 {
+    path "/config/overlay.gif"
+    dst anchor="top-left" x=20 y=20 w=224 h=128
+}
+
+image "eye-overlay" depth=3 {
+    path "/config/overlay.png"
+    dst anchor="top-left" x=0 y=414 w=1088 h=612
+}
+
+use "gif-overlay"
+
 layer "thin" group="mode" {
     resolution w=350 h=1100
 }
@@ -54,6 +67,7 @@ layer "thin" group="mode" {
 layer "eye" group="mode" {
     resolution w=384 h=16384
     use "eye-measure"
+    use "eye-overlay"
 }
 
 action "g" { toggle-layer "eye" }
