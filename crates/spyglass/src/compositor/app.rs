@@ -401,11 +401,10 @@ impl App {
     }
 
     pub(crate) fn handle_image_load_event(&mut self, msg: &LoadImageResult) {
-        if let Err(err) = self.host.presenter.handle_image_load_event(msg) {
-            error!(?err, ?msg, "error loading image from event");
-        }
+        self.host.presenter.handle_image_load_event(msg);
 
         self.host.dirty = true;
+
         if let Err(err) = self.redraw() {
             error!(?err, "failed to redraw after image load event");
         }
@@ -434,14 +433,14 @@ impl App {
         match self.mode {
             AppMode::Playing => {
                 self.host
-                    .present(self.config.objects(), &guest_texture, &egui_data);
+                    .present(self.config.objects(), guest_texture, &egui_data);
             }
             AppMode::VisualEdit => {
                 let mut outcome = EditorOutcome::Continue;
                 let objects = self.config.objects().to_vec();
                 self.host.present_visual_edit(
                     &objects,
-                    &guest_texture,
+                    guest_texture,
                     |ui, preview, preview_size| {
                         outcome =
                             self.visual_editor

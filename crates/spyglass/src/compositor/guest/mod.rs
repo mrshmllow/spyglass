@@ -6,6 +6,11 @@ use std::{
 use smithay::{
     backend::renderer::{
         Renderer,
+        element::{
+            Kind,
+            surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+            texture::TextureBuffer,
+        },
         gles::GlesTexture,
         glow::GlowRenderer,
         utils::{import_surface_tree, on_commit_buffer_handler, with_renderer_surface_state},
@@ -109,18 +114,19 @@ pub struct ConfiguredState {
 }
 
 pub struct OverlayQuad {
-    pub texture: GlesTexture,
+    pub texture: Vec<WaylandSurfaceRenderElement<GlowRenderer>>,
     pub dest: Rectangle<i32, Physical>,
     pub alpha: f32,
 }
 
 #[derive(Default)]
 pub struct OverlayTextures {
-    pub main: Option<GlesTexture>,
+    pub main: Option<Vec<WaylandSurfaceRenderElement<GlowRenderer>>>,
+    pub main_texture: Option<TextureBuffer<GlesTexture>>,
     /// Visible overlays matched by a configured overlay
-    pub overlays: HashMap<u32, OverlayQuad>,
+    pub overlays: HashMap<u32, Vec<WaylandSurfaceRenderElement<GlowRenderer>>>,
     /// Visible overlays
-    pub unmanaged_overlays: Vec<OverlayQuad>,
+    pub unmanaged_overlays: Vec<WaylandSurfaceRenderElement<GlowRenderer>>,
 }
 
 /// the inner guest, minecraf
@@ -808,21 +814,51 @@ impl Guest {
         window_states: &HashMap<u32, WindowState>,
         host_size: Option<Size<i32, Physical>>,
     ) -> Result<OverlayTextures, SpyglassError> {
-        let id = renderer.context_id();
+        // let id = renderer.context_id();
 
-        let main = if let Some(surface) = self.main.as_ref().map(GuestWindow::surface) {
-            let id = renderer.context_id();
+        let (main, main_texture) =
+            if let Some(surface) = self.main.as_ref().map(GuestWindow::surface) {
+                let id = renderer.context_id();
 
-            import_surface_tree(renderer, surface)?;
+                let location = with_renderer_surface_state(surface, |s| {
+                    if let Some(host_size) = host_size
+                        && let Some(surface_size) = s.surface_size()
+                    {
+                        return Some(Fit::centred(host_size, retag(surface_size)).dst.loc);
+                    }
 
-            with_renderer_surface_state(surface, |s| s.texture::<GlesTexture>(id).cloned())
+                    None
+                })
                 .flatten()
-        } else {
-            None
-        };
+                .unwrap_or_else(|| Point::new(0, 0));
+
+                let elements: Vec<WaylandSurfaceRenderElement<GlowRenderer>> =
+                    render_elements_from_surface_tree(
+                        renderer,
+                        surface,
+                        location,
+                        1.0,
+                        1.0,
+                        Kind::Unspecified,
+                    );
+
+                import_surface_tree(renderer, surface)?;
+
+                let texture = with_renderer_surface_state(surface, |s| {
+                    s.texture::<GlesTexture>(id).cloned().map(|texture| {
+                        TextureBuffer::from_texture(renderer, texture, 1, Transform::Normal, None)
+                    })
+                })
+                .flatten();
+
+                (Some(elements), texture)
+            } else {
+                (None, None)
+            };
 
         let mut overlays = HashMap::with_capacity(self.windows.len());
         let mut unmanaged_overlays = Vec::new();
+
         for window in &mut self.windows {
             let state = window_states.get(&window.id);
 
@@ -832,17 +868,19 @@ impl Guest {
             }
 
             let alpha = state.map_or(1.0, |s| s.opacity);
-            if let Some(quad) = window.get_overlay_quad(renderer, &id, alpha, host_size)? {
+
+            if let Some(quad) = window.get_overlay_quad(renderer, alpha, host_size) {
                 if state.is_some() {
                     overlays.insert(window.id, quad);
                 } else {
-                    unmanaged_overlays.push(quad);
+                    unmanaged_overlays.extend(quad);
                 }
             }
         }
 
         Ok(OverlayTextures {
             main,
+            main_texture,
             overlays,
             unmanaged_overlays,
         })

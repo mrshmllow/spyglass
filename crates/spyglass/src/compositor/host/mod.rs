@@ -97,6 +97,7 @@ use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
 
 mod egui_state;
+mod elements;
 mod presenter;
 
 trait Global: Proxy + 'static {
@@ -554,7 +555,7 @@ impl Host {
             self.pending_configure_commit = false;
         } else if previous_physical.is_none() {
             // paint the background so the surface has something to show
-            self.present(&[], &OverlayTextures::default(), &[]);
+            self.present(&[], OverlayTextures::default(), &[]);
         } else {
             self.pending_configure_commit = true;
         }
@@ -813,7 +814,7 @@ impl Host {
     pub(crate) fn present(
         &mut self,
         objects: &[SceneObject],
-        textures: &OverlayTextures,
+        textures: OverlayTextures,
         egui_data: &[DebugWindow],
     ) {
         let Phase::Mapped {
@@ -843,7 +844,7 @@ impl Host {
     pub(crate) fn present_visual_edit(
         &mut self,
         objects: &[SceneObject],
-        textures: &OverlayTextures,
+        textures: OverlayTextures,
         build_ui: impl FnMut(&mut egui::Ui, egui::TextureId, Size<i32, Physical>),
     ) {
         let Phase::Mapped {
