@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::SocketAddr;
+use std::path::Path;
 use std::{
     fs,
     os::{
@@ -42,7 +43,7 @@ struct X11Sockets {
 impl Satellite {
     pub fn spawn(
         wayland_display: &OsStr,
-        provided_path: Option<PathBuf>,
+        provided_path: Option<&Path>,
     ) -> Result<Self, XWaylandError> {
         let sockets = bind_x11_sockets(0)?;
         let display_arg = format!(":{}", sockets.display);
@@ -51,7 +52,7 @@ impl Satellite {
         let abstract_fd = sockets.abstract_listener.as_raw_fd();
 
         let mut process =
-            Command::new(provided_path.unwrap_or_else(|| PathBuf::from(DEFAULT_PROGRAM_NAME)));
+            Command::new(provided_path.unwrap_or_else(|| Path::new(DEFAULT_PROGRAM_NAME)));
 
         process
             .args([

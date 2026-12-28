@@ -155,9 +155,12 @@ pub enum SpyglassError {
     #[diagnostic()]
     ImageLoadResultError(#[from] std::sync::mpsc::SendError<LoadImageResult>),
 
-    #[error("failed to run xwayland-satellite")]
+    #[error("failed to run xwayland-satellite (with {path:?} config override)")]
     #[diagnostic()]
-    XWaylandSatelliteError(#[from] XWaylandError),
+    XWaylandSatelliteError {
+        source: XWaylandError,
+        path: Option<PathBuf>,
+    },
 
     #[error(transparent)]
     #[diagnostic()]

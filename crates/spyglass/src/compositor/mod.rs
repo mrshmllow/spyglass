@@ -100,8 +100,13 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
     let socket_name = app.init(display, queue, &handle)?;
     info!(socket = ?socket_name, "started server");
 
-    let satellite = Satellite::spawn(&socket_name, xwayland_satellite)
-        .map_err(SpyglassError::XWaylandSatelliteError)?;
+    let satellite =
+        Satellite::spawn(&socket_name, xwayland_satellite.as_deref()).map_err(|source| {
+            SpyglassError::XWaylandSatelliteError {
+                source,
+                path: xwayland_satellite,
+            }
+        })?;
     let display_name = satellite.display_name();
     info!(display_name = ?&display_name, pid = ?satellite.pid(), "satellite spawn");
 
