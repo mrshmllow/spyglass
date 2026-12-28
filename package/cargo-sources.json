@@ -2,8 +2,8 @@
     {
         "type": "git",
         "url": "https://github.com/smithay/smithay",
-        "commit": "ac5991ed2ac4280bf2af99003f21279dc7a9275f",
-        "dest": "flatpak-cargo/git/smithay-ac5991e"
+        "commit": "907cdaa774f9d7d62a2767a4de98bd4c6780df12",
+        "dest": "flatpak-cargo/git/smithay-907cdaa"
     },
     {
         "type": "archive",
@@ -3440,7 +3440,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/smithay-ac5991e/.\" \"cargo/vendor/smithay\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/smithay-907cdaa/.\" \"cargo/vendor/smithay\""
         ]
     },
     {
