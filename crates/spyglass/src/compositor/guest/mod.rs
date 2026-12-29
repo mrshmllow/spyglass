@@ -17,7 +17,7 @@ use smithay::{
     },
     input::pointer::RelativeMotionEvent,
     reexports::wayland_server::{Resource, protocol::wl_seat},
-    utils::{Rectangle, Serial},
+    utils::Serial,
     wayland::{
         compositor::get_role,
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
@@ -111,12 +111,6 @@ pub struct ConfiguredState {
     fullscreen: bool,
     maximised: bool,
     activated: bool,
-}
-
-pub struct OverlayQuad {
-    pub texture: Vec<WaylandSurfaceRenderElement<GlowRenderer>>,
-    pub dest: Rectangle<i32, Physical>,
-    pub alpha: f32,
 }
 
 #[derive(Default)]

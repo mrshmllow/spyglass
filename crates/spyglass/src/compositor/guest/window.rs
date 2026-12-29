@@ -3,7 +3,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use backend_kdl::schema::Position;
 use smithay::{
     backend::renderer::{
-        Texture,
         element::{
             Kind,
             surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},

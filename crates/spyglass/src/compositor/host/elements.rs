@@ -27,7 +27,7 @@ use smithay::{
             glow::GlowRenderer,
         },
     },
-    utils::{Logical, Physical, Point, Rectangle, Transform},
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Transform},
 };
 use tiny_skia::{Paint, PixmapMut, Rect};
 
@@ -72,22 +72,23 @@ impl CachedText {
             max_h = max_h.max(run.line_top + run.line_height);
         }
 
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let size =
-            Size::<_, Logical>::new(max_w.ceil().max(0.0) as u32, max_h.ceil().max(0.0) as u32);
+            Size::<u32, Logical>::new(max_w.ceil().max(0.0) as u32, max_h.ceil().max(0.0) as u32);
 
         if size.w == 0 || size.h == 0 {
             return Ok(None);
         }
 
+        let (Ok(w), Ok(h)) = (i32::try_from(size.w), i32::try_from(size.h)) else {
+            return Ok(None);
+        };
+        let buffer_size = Size::<i32, Buffer>::new(w, h);
+
         let text_color = cosmic_text::Color::rgb(0xFF, 0xFF, 0xFF);
 
-        let mut pixels = MemoryRenderBuffer::new(
-            Fourcc::Abgr8888,
-            (size.w as i32, size.h as i32),
-            1,
-            Transform::Normal,
-            None,
-        );
+        let mut pixels =
+            MemoryRenderBuffer::new(Fourcc::Abgr8888, buffer_size, 1, Transform::Normal, None);
 
         pixels.render().draw(|mem| {
             mem.fill(0);
@@ -102,15 +103,15 @@ impl CachedText {
                 |x, y, rw, rh, c| {
                     paint.set_color_rgba8(c.r(), c.g(), c.b(), c.a());
 
-                    if let Some(rect) = Rect::from_xywh(x as f32, y as f32, rw as f32, rh as f32) {
+                    #[expect(clippy::cast_precision_loss)]
+                    let rect = Rect::from_xywh(x as f32, y as f32, rw as f32, rh as f32);
+                    if let Some(rect) = rect {
                         pixmap.fill_rect(rect, &paint, tiny_skia::Transform::identity(), None);
                     }
                 },
             );
 
-            Ok::<_, SpyglassError>(vec![Rectangle::from_size(
-                (size.w as i32, size.h as i32).into(),
-            )])
+            Ok::<_, SpyglassError>(vec![Rectangle::from_size(buffer_size)])
         })?;
 
         Ok(Some(pixels))
@@ -119,7 +120,7 @@ impl CachedText {
     fn element(
         &self,
         renderer: &mut GlowRenderer,
-        place: &Point<i32, Physical>,
+        place: Point<i32, Physical>,
     ) -> Result<Option<SpyglassRenderElement>, SpyglassError> {
         let Some(ref buffer) = self.buffer else {
             return Ok(None);
@@ -208,16 +209,29 @@ fn mirror_element(
     )
 }
 
-fn get_scene_element(
-    renderer: &mut GlowRenderer,
-    host_size: Size<i32, Physical>,
-    object: &SceneObject,
-    cache: &mut ElementCache,
-    text_data: &mut TextData,
-    overlays: &mut HashMap<u32, Vec<WaylandSurfaceRenderElement<GlowRenderer>>>,
-    guest_texture: Option<&TextureBuffer<GlesTexture>>,
-    out: &mut Vec<SpyglassRenderElement>,
-) -> Result<(), SpyglassError> {
+pub struct GetSceneElementArguments<'a> {
+    pub renderer: &'a mut GlowRenderer,
+    pub host_size: Size<i32, Physical>,
+    pub object: &'a SceneObject,
+    pub cache: &'a mut ElementCache,
+    pub text_data: &'a mut TextData,
+    pub overlays: &'a mut HashMap<u32, Vec<WaylandSurfaceRenderElement<GlowRenderer>>>,
+    pub guest_texture: Option<&'a TextureBuffer<GlesTexture>>,
+    pub out: &'a mut Vec<SpyglassRenderElement>,
+}
+
+fn get_scene_element(arguments: GetSceneElementArguments) -> Result<(), SpyglassError> {
+    let GetSceneElementArguments {
+        renderer,
+        host_size,
+        object,
+        cache,
+        text_data,
+        overlays,
+        guest_texture,
+        out,
+    } = arguments;
+
     match object {
         SceneObject::Image {
             path,
@@ -262,7 +276,7 @@ fn get_scene_element(
                 }),
             };
 
-            if let Some(elem) = cached.element(renderer, place)? {
+            if let Some(elem) = cached.element(renderer, *place)? {
                 out.push(elem);
             }
         }
@@ -295,16 +309,16 @@ pub fn collect_scene_elements(
 
     // next highest
     for object in objects[split..].iter().rev() {
-        get_scene_element(
+        get_scene_element(GetSceneElementArguments {
             renderer,
             host_size,
             object,
             cache,
             text_data,
-            &mut overlay_textures.overlays,
-            overlay_textures.main_texture.as_ref(),
-            &mut elements,
-        )?;
+            overlays: &mut overlay_textures.overlays,
+            guest_texture: overlay_textures.main_texture.as_ref(),
+            out: &mut elements,
+        })?;
     }
 
     if let Some(main) = overlay_textures.main {
@@ -312,16 +326,16 @@ pub fn collect_scene_elements(
     }
 
     for object in objects[..split].iter().rev() {
-        get_scene_element(
+        get_scene_element(GetSceneElementArguments {
             renderer,
             host_size,
             object,
             cache,
             text_data,
-            &mut overlay_textures.overlays,
-            overlay_textures.main_texture.as_ref(),
-            &mut elements,
-        )?;
+            overlays: &mut overlay_textures.overlays,
+            guest_texture: overlay_textures.main_texture.as_ref(),
+            out: &mut elements,
+        })?;
     }
 
     Ok(elements)

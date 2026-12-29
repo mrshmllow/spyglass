@@ -6,8 +6,10 @@ use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
+use smithay::backend::renderer::element::texture::{TextureBuffer, TextureRenderElement};
 use smithay::backend::renderer::utils::draw_render_elements;
 
+use crate::compositor::fit::retag;
 use crate::compositor::host::elements::{SpyglassRenderElement, collect_scene_elements};
 use crate::config::{DebugWindow, SceneObject};
 
@@ -23,9 +25,7 @@ use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatf
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
 use smithay::backend::renderer::gles::GlesTexture;
 use smithay::backend::renderer::glow::GlowRenderer;
-use smithay::backend::renderer::{
-    Bind, Color32F, Frame, Offscreen, Renderer, Texture, TextureFilter,
-};
+use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer, TextureFilter};
 use smithay::egl_platform;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform};
 use tracing::{trace, warn};
@@ -82,6 +82,12 @@ pub struct OffscreenTarget {
     size: Size<i32, Physical>,
 }
 
+pub struct EguiTarget {
+    texture: GlesTexture,
+    buffer: TextureBuffer<GlesTexture>,
+    size: Size<i32, Physical>,
+}
+
 pub struct TextData {
     pub font_system: FontSystem,
     pub swash_cache: SwashCache,
@@ -102,6 +108,7 @@ pub struct HostPresenter {
     pending: usize,
 
     pub egui_context: EguiContext,
+    egui_target: Option<EguiTarget>,
 
     text_data: TextData,
 }
@@ -176,6 +183,7 @@ impl HostPresenter {
 
         Ok(Self {
             offscreen: None,
+            egui_target: None,
             gl: glow_context,
             egl_surface,
             renderer,
@@ -192,6 +200,90 @@ impl HostPresenter {
                 swash_cache: SwashCache::new(),
             },
         })
+    }
+
+    fn clear_egui_target(&mut self) -> Result<(), SpyglassError> {
+        if let Some(old) = self.egui_target.take() {
+            drop(old);
+
+            self.renderer.cleanup_texture_cache()?;
+        }
+
+        Ok(())
+    }
+
+    fn ensure_egui_target(&mut self, size: Size<i32, Physical>) -> Result<(), SpyglassError> {
+        if self
+            .egui_target
+            .as_ref()
+            .is_some_and(|target| target.size == size)
+        {
+            return Ok(());
+        }
+
+        self.clear_egui_target()?;
+
+        let texture: GlesTexture = Offscreen::<GlesTexture>::create_buffer(
+            &mut self.renderer,
+            Fourcc::Abgr8888,
+            retag(size),
+        )?;
+
+        let buffer = TextureBuffer::from_texture(
+            &self.renderer,
+            texture.clone(),
+            1,
+            Transform::Flipped180,
+            None,
+        );
+
+        self.egui_target = Some(EguiTarget {
+            texture,
+            buffer,
+            size,
+        });
+
+        Ok(())
+    }
+
+    fn render_egui_element(
+        &mut self,
+        size: Size<i32, Physical>,
+        paint: impl FnOnce(&mut EguiContext),
+    ) -> Result<SpyglassRenderElement, SpyglassError> {
+        self.ensure_egui_target(size)?;
+
+        let render_result: Result<(), SpyglassError> = (|| {
+            let egui_target = self.egui_target.as_mut().expect("egui target just ensured");
+            let mut target = self.renderer.bind(&mut egui_target.texture)?;
+            let mut frame =
+                self.renderer
+                    .render(&mut target, egui_target.size, Transform::Normal)?;
+
+            let damage = [Rectangle::from_size(egui_target.size)];
+            frame.clear(Color32F::new(0.0, 0.0, 0.0, 0.0), &damage)?;
+
+            paint(&mut self.egui_context);
+
+            frame.finish().map(drop).map_err(Into::into)
+        })();
+
+        if let Err(err) = render_result {
+            let _ = self.clear_egui_target();
+            return Err(err);
+        }
+
+        let egui_target = self.egui_target.as_ref().expect("egui target just ensured");
+
+        Ok(TextureRenderElement::from_texture_buffer(
+            Point::from((0.0, 0.0)),
+            &egui_target.buffer,
+            Some(1.0),
+            None,
+            None,
+            Kind::Unspecified,
+        )
+        .into())
     }
 
     fn clear_offscreen(&mut self) -> Result<(), SpyglassError> {
@@ -267,8 +359,11 @@ impl HostPresenter {
         Ok(())
     }
 
-    pub fn resize(&self, size: Size<i32, Physical>) {
+    pub fn resize(&mut self, size: Size<i32, Physical>) -> Result<(), SpyglassError> {
         self.egl_surface.resize(size.w, size.h, 0, 0);
+        self.clear_egui_target()?;
+
+        Ok(())
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -294,6 +389,12 @@ impl HostPresenter {
             );
         }
 
+        if !egui_data.is_empty() {
+            elements.push(self.render_egui_element(host_size.0, |egui| {
+                egui.render_config_egui(host_size.1.to_f64(), host_size.0, egui_data);
+            })?);
+        }
+
         elements.extend(collect_scene_elements(
             &mut self.renderer,
             host_size.0,
@@ -316,14 +417,10 @@ impl HostPresenter {
 
             draw_render_elements(&mut frame, 1.0, &elements, &damage)?;
 
-            if !egui_data.is_empty() {
-                self.egui_context
-                    .render_config_egui(host_size.1.to_f64(), host_size.0, egui_data);
-            }
-
             drop(frame.finish()?);
         }
 
+        drop(elements);
         drop(target);
 
         self.commit_egl_frame(surface, qh, request_frame)
@@ -347,24 +444,16 @@ impl HostPresenter {
             (offscreen.egui_id, offscreen.size)
         };
 
-        let scene_elements = collect_scene_elements(
-            &mut self.renderer,
-            host_size.0,
-            objects,
-            textures,
-            &mut self.element_cache,
-            &mut self.text_data,
-        )?;
-
-        let cursor_element = cursor_position
-            .map(|pos| {
-                self.element_cache
-                    .cursor
-                    .element(&mut self.renderer, pos, host_size)
-            })
-            .transpose()?;
-
         let offscreen_result: Result<(), SpyglassError> = (|| {
+            let scene_elements = collect_scene_elements(
+                &mut self.renderer,
+                host_size.0,
+                objects,
+                textures,
+                &mut self.element_cache,
+                &mut self.text_data,
+            )?;
+
             let offscreen = self.offscreen.as_mut().expect("offscreen just ensured");
             let mut target = self.renderer.bind(&mut offscreen.texture)?;
             let mut frame = self
@@ -376,6 +465,7 @@ impl HostPresenter {
             frame.clear(to_color(bg_colour), &damage)?;
             draw_render_elements(&mut frame, 1.0, &scene_elements, &damage)?;
 
+            drop(scene_elements);
             frame.finish().map(drop).map_err(Into::into)
         })();
 
@@ -383,6 +473,20 @@ impl HostPresenter {
             let _ = self.clear_offscreen();
             return Err(err);
         }
+
+        let mut elements = Vec::with_capacity(2);
+        if let Some(pos) = cursor_position {
+            elements.push(
+                self.element_cache
+                    .cursor
+                    .element(&mut self.renderer, pos, host_size)?,
+            );
+        }
+        elements.push(self.render_egui_element(host_size.0, |egui| {
+            egui.paint_ui(host_size.1.to_f64(), host_size.0, |ui| {
+                build_ui(ui, offscreen_egui_id, offscreen_size);
+            });
+        })?);
 
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
@@ -394,24 +498,12 @@ impl HostPresenter {
             let damage = [Rectangle::from_size(host_size.0)];
 
             frame.clear(to_color(bg_colour), &damage)?;
-
-            self.egui_context
-                .paint_ui(host_size.1.to_f64(), host_size.0, |ui| {
-                    build_ui(ui, offscreen_egui_id, offscreen_size);
-                });
-
-            if let Some(ref cursor_element) = cursor_element {
-                draw_render_elements(
-                    &mut frame,
-                    1.0,
-                    std::slice::from_ref(cursor_element),
-                    &damage,
-                )?;
-            }
+            draw_render_elements(&mut frame, 1.0, &elements, &damage)?;
 
             drop(frame.finish()?);
         }
 
+        drop(elements);
         drop(target);
 
         self.commit_egl_frame(surface, qh, request_frame)
@@ -449,11 +541,15 @@ impl HostPresenter {
                 }
 
                 let (w, h) = buffer.dimensions();
+                let (Ok(buf_w), Ok(buf_h)) = (i32::try_from(w), i32::try_from(h)) else {
+                    warn!(?path, w, h, "image dimensions exceed i32::MAX");
+                    return;
+                };
 
                 let buffer = MemoryRenderBuffer::from_slice(
                     buffer,
                     Fourcc::Abgr8888,
-                    Size::new(w.cast_signed(), h.cast_signed()),
+                    Size::new(buf_w, buf_h),
                     1,
                     Transform::Normal,
                     None,
@@ -519,9 +615,14 @@ impl CachedCursor {
             f64::mul_add(f64::from(self.hotspot.x), -scale_x, cursor_pos.x * sx).round(),
             f64::mul_add(f64::from(self.hotspot.y), -scale_y, cursor_pos.y * sy).round(),
         );
+        #[expect(clippy::cast_possible_truncation)]
         let dst_size = Size::<i32, Logical>::new(
-            (f64::from(self.size.w) * scale_x).round() as i32,
-            (f64::from(self.size.h) * scale_y).round() as i32,
+            (f64::from(self.size.w) * scale_x)
+                .round()
+                .clamp(0.0, f64::from(i32::MAX)) as i32,
+            (f64::from(self.size.h) * scale_y)
+                .round()
+                .clamp(0.0, f64::from(i32::MAX)) as i32,
         );
 
         Ok(MemoryRenderBufferRenderElement::from_buffer(
