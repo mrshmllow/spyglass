@@ -36,6 +36,7 @@
         ./nix/fmt.nix
         ./nix/shells.nix
         ./crates/spyglass
+        ./crates/xkb-shim
         ./docs
       ];
       systems = [ "x86_64-linux" ];
@@ -104,6 +105,7 @@
                 (craneLib.fileset.commonCargoSources ./crates/backend-kdl)
                 (craneLib.fileset.commonCargoSources ./crates/spyglass)
                 (craneLib.fileset.commonCargoSources ./crates/hermes)
+                (craneLib.fileset.commonCargoSources ./crates/xkb-shim)
                 (craneLib.fileset.commonCargoSources crate)
                 ./assets
               ];
@@ -111,7 +113,12 @@
         in
         {
           _module.args = {
-            inherit rustToolchain zensical craneFileSetForCrate;
+            inherit
+              rustToolchain
+              zensical
+              craneFileSetForCrate
+              commonArgs
+              ;
 
             craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
 
