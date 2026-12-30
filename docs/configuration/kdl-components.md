@@ -92,7 +92,9 @@ window-rule "ninb" depth=10 {
 
 ## Text
 
-Overlay text.
+Overlay text. You can create many spans with bold, a custom colour, and italic.
+
+The `place` child is [Anchored](./kdl-intro#anchored-positions) and supports [Scalar Units](./kdl-intro#scalar-units).
 
 ```kdl title="~/.config/spyglass/config.kdl"
 text "some-text" depth=1 {

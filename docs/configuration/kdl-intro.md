@@ -8,7 +8,7 @@ configurations. The configuration aims to cover the needs of ~90%  with a simple
 
 ## Per-section documentation
 
-- [Images, Mirrors, Overlay Windows](./kdl-components.md){ data-preview }
+- [Images, Mirrors, Overlay Windows, and Overlay Text](./kdl-components.md){ data-preview }
 - [Layers](./kdl-layers.md){ data-preview }
 - [State Layers](./kdl-state-layers.md){ data-preview }
 - [Remapping](./kdl-remaps.md){ data-preview }
