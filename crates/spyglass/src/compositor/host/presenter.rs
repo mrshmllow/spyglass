@@ -53,14 +53,14 @@ pub struct CachedImage {
 pub struct CursorImage {
     pub size: Size<i32, Buffer>,
     pub hotspot: Point<u32, Logical>,
-    pub base_size: u32,
+    pub base_size: NonZeroU32,
     pub loaded_size: u32,
     pub pixels: RgbaImage,
 }
 
 pub struct CachedCursor {
     hotspot: Point<u32, Logical>,
-    base_size: u32,
+    base_size: NonZeroU32,
     loaded_size: u32,
     size: Size<i32, Buffer>,
     buffer: MemoryRenderBuffer,
@@ -617,7 +617,7 @@ impl CachedCursor {
         let sy = f64::from(physical.h) / f64::from(logical.h);
 
         let loaded_size = f64::from(self.loaded_size.max(1));
-        let base_size = f64::from(self.base_size);
+        let base_size = f64::from(self.base_size.get());
         let scale_x = (base_size * sx) / loaded_size;
         let scale_y = (base_size * sy) / loaded_size;
 

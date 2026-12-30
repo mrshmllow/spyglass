@@ -1,5 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::fmt::Display;
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -147,6 +148,21 @@ impl FromKdlValue for f32 {
                 Ok(v)
             }
             other => Err(format!("expected number, got {}", value_kind(other))),
+        }
+    }
+}
+
+impl FromKdlValue for NonZeroU32 {
+    fn from_kdl_value(value: &KdlValue) -> Result<Self, String> {
+        match value {
+            KdlValue::Integer(n) => {
+                Self::try_from(u32::try_from(*n).map_err(|err| format!("invalid u32: {err}"))?)
+                    .map_err(|err| format!("invalid non-zero integer: {err}"))
+            }
+            other => Err(format!(
+                "expected non-zero integer, got {}",
+                value_kind(other)
+            )),
         }
     }
 }

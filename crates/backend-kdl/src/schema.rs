@@ -1,6 +1,7 @@
 use bitflags::bitflags;
 use std::collections::HashMap;
 use std::fmt::Display;
+use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -19,7 +20,8 @@ use crate::de::{
 use crate::types::LocatedError;
 
 const OPACITY_RANGE: RangeInclusive<f32> = 0.0..=1.0;
-const CURSOR_SIZE_RANGE: RangeInclusive<u32> = 1..=512;
+const CURSOR_SIZE_RANGE: RangeInclusive<NonZeroU32> =
+    NonZeroU32::new(1).unwrap()..=NonZeroU32::new(512).unwrap();
 pub const MAXIMUM_RESOLUTION_PX: u32 = 16384;
 
 bitflags! {
@@ -106,7 +108,7 @@ pub struct PartialTheme {
     pub background: Option<HexColor>,
     pub cursor_theme: Option<String>,
     pub cursor_icon: Option<String>,
-    pub cursor_size: Option<u32>,
+    pub cursor_size: Option<NonZeroU32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,7 +116,7 @@ pub struct Theme {
     pub background: HexColor,
     pub cursor_theme: Option<String>,
     pub cursor_icon: Option<String>,
-    pub cursor_size: Option<u32>,
+    pub cursor_size: Option<NonZeroU32>,
 }
 
 impl Default for Theme {
@@ -455,7 +457,8 @@ fn parse_partial_theme(node: &KdlNode) -> Result<PartialTheme, LocatedError> {
         None
     };
     let cursor_size = if let Some(entry) = r.opt_prop_entry("cursor-size") {
-        let size: u32 = decode_value(entry)?;
+        let size: NonZeroU32 = decode_value(entry)?;
+
         if !(CURSOR_SIZE_RANGE).contains(&size) {
             return Err(LocatedError::new(
                 "cursor-size must be within range {CURSOR_SIZE_RANGE}",
@@ -1285,8 +1288,8 @@ image "overlay" {
                 }),
                 cursor_theme: Some(ct),
                 cursor_icon: Some(ci),
-                cursor_size: Some(32),
-            }) if ct == "Adwaita" && ci == "crosshair"
+                cursor_size: Some(cs),
+            }) if ct == "Adwaita" && ci == "crosshair" && cs.get() == 32
         );
 
         assert_matches!(

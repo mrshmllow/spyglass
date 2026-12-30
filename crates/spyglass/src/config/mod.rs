@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
+    num::NonZeroU32,
     path::PathBuf,
     rc::Rc,
     sync::{Arc, Mutex},
@@ -38,7 +39,7 @@ pub enum Disposition {
 pub struct CursorConfig {
     pub theme: Option<String>,
     pub icon: Option<String>,
-    pub size: Option<u32>,
+    pub size: Option<NonZeroU32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

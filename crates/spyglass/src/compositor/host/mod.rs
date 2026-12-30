@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs;
+use std::num::NonZeroU32;
 use std::os::fd::AsFd;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1635,19 +1636,9 @@ fn to_physical(logical: Size<i32, Logical>, scale_120: i32) -> Size<i32, Physica
     Size::new(w as i32, h as i32)
 }
 
-const DEFAULT_CURSOR_SIZE: u32 = 24;
+const DEFAULT_CURSOR_SIZE: NonZeroU32 = NonZeroU32::new(24).unwrap();
 
 fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, SpyglassError> {
-    if let Some(size) = config.size
-        && size == 0
-    {
-        return Err(SpyglassError::InvalidCursorConfig {
-            field: "cursor-size",
-            value: "0".to_string(),
-            reason: "cursor size must be greater than 0".to_string(),
-        });
-    }
-
     let theme_name = config.theme.clone().unwrap_or_else(|| {
         std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".to_string())
     });
@@ -1682,7 +1673,7 @@ fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, Spyglas
             .and_then(|val| val.parse().ok())
             .unwrap_or(DEFAULT_CURSOR_SIZE)
     });
-    let target = base_size.saturating_mul(scale.max(1).cast_unsigned());
+    let target = base_size.get().saturating_mul(scale.max(1).cast_unsigned());
 
     let cursor_image = cursor_images
         .into_iter()
