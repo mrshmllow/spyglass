@@ -1,6 +1,4 @@
-use std::num::NonZeroU32;
-use std::{collections::HashMap, ffi::c_void, path::PathBuf, sync::Arc};
-
+use cosmic_text::fontdb::Source;
 use cosmic_text::{FontSystem, SwashCache};
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
@@ -8,10 +6,13 @@ use smithay::backend::renderer::element::memory::{
 };
 use smithay::backend::renderer::element::texture::{TextureBuffer, TextureRenderElement};
 use smithay::backend::renderer::utils::draw_render_elements;
+use std::num::NonZeroU32;
+use std::{collections::HashMap, ffi::c_void, path::PathBuf, sync::Arc};
 
 use crate::compositor::fit::retag;
 use crate::compositor::host::elements::{SpyglassRenderElement, collect_scene_elements};
 use crate::config::{DebugWindow, SceneObject};
+use crate::{ADWAITA_MONO_BYTES, ADWAITA_SANS_ITALIC_BYTES, ADWAITA_SANS_REGULAR_BYTES};
 
 use fast_image_resize::MulDiv;
 use glow::HasContext;
@@ -181,6 +182,15 @@ impl HostPresenter {
 
         let egui_context = EguiContext::new(Arc::clone(&glow_context))?;
 
+        let mut font_system = FontSystem::new_with_fonts([
+            Source::Binary(Arc::new(ADWAITA_SANS_REGULAR_BYTES)),
+            Source::Binary(Arc::new(ADWAITA_SANS_ITALIC_BYTES)),
+            Source::Binary(Arc::new(ADWAITA_MONO_BYTES)),
+        ]);
+
+        font_system.db_mut().set_sans_serif_family("Adwaita Sans");
+        font_system.db_mut().set_monospace_family("Adwaita Mono");
+
         Ok(Self {
             offscreen: None,
             egui_target: None,
@@ -196,7 +206,7 @@ impl HostPresenter {
                 cursor,
             },
             text_data: TextData {
-                font_system: FontSystem::new(),
+                font_system,
                 swash_cache: SwashCache::new(),
             },
         })

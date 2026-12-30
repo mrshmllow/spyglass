@@ -10,7 +10,9 @@ use smithay::utils::{Logical, Physical, Point, Size};
 use wayland_client::protocol::wl_pointer::{self, Axis};
 use xkbcommon::xkb::Keysym;
 
-use crate::{config::DebugWindow, error::SpyglassError};
+use crate::{
+    ADWAITA_MONO_BYTES, ADWAITA_SANS_REGULAR_BYTES, config::DebugWindow, error::SpyglassError,
+};
 
 #[derive(Default)]
 pub struct EguiInputState {
@@ -39,18 +41,12 @@ impl EguiContext {
 
         fonts.font_data.insert(
             "adwaita-sans".to_owned(),
-            std::sync::Arc::new(FontData::from_static(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/fonts/adwaita/adwaita-sans/AdwaitaSans-Regular.ttf"
-            )))),
+            std::sync::Arc::new(FontData::from_static(ADWAITA_SANS_REGULAR_BYTES)),
         );
 
         fonts.font_data.insert(
             "adwaita-mono".to_owned(),
-            std::sync::Arc::new(FontData::from_static(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/fonts/adwaita/adwaita-mono/AdwaitaMono-Regular.ttf"
-            )))),
+            std::sync::Arc::new(FontData::from_static(ADWAITA_MONO_BYTES)),
         );
 
         fonts
