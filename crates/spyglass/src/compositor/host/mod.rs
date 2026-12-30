@@ -1648,10 +1648,9 @@ fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, Spyglas
         });
     }
 
-    let theme_name = config
-        .theme
-        .clone()
-        .unwrap_or_else(|| "default".to_string());
+    let theme_name = config.theme.clone().unwrap_or_else(|| {
+        std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".to_string())
+    });
     let cursor_theme = CursorTheme::load(&theme_name);
 
     let icon_path = if let Some(ref icon) = config.icon {
@@ -1677,7 +1676,12 @@ fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, Spyglas
     let cursor_images = parse_xcursor(&cursor_data)
         .ok_or_else(|| SpyglassError::FailXcursorParseError(config.clone()))?;
 
-    let base_size = config.size.unwrap_or(DEFAULT_CURSOR_SIZE);
+    let base_size = config.size.unwrap_or_else(|| {
+        std::env::var("XCURSOR_SIZE")
+            .ok()
+            .and_then(|val| val.parse().ok())
+            .unwrap_or(DEFAULT_CURSOR_SIZE)
+    });
     let target = base_size.saturating_mul(scale.max(1).cast_unsigned());
 
     let cursor_image = cursor_images
