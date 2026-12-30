@@ -461,7 +461,7 @@ fn parse_partial_theme(node: &KdlNode) -> Result<PartialTheme, LocatedError> {
 
         if !(CURSOR_SIZE_RANGE).contains(&size) {
             return Err(LocatedError::new(
-                "cursor-size must be within range {CURSOR_SIZE_RANGE}",
+                format!("cursor-size must be within range {CURSOR_SIZE_RANGE:?}"),
                 entry.span(),
             ));
         }
