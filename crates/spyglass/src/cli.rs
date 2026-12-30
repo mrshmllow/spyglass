@@ -19,7 +19,7 @@ pub struct Cli {
 pub enum Commands {
     /// Wrap Minecraft.
     ///
-    /// You should pass this as a launcher wrapper command, ie `comp wrap --`.
+    /// You should pass this as a launcher wrapper command, ie `spyglass wrap --`.
     Wrap {
         /// Command to wrap, with its arguments.
         #[arg(last = true, required = true)]
