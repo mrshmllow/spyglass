@@ -21,7 +21,7 @@ To migrate, add a `cursor-theme` block:
 - theme background="#1e1e2e" cursor-theme="Adwaita" cursor-icon="crosshair" cursor-size=24
 + theme background="#1e1e2e"
 
-+cursor-theme name="Adwaita" size=24 { * "crosshair" }
++ cursor-theme name="Adwaita" size=24 { * "crosshair" }
 ```
 
 ### Fixed
@@ -31,6 +31,7 @@ To migrate, add a `cursor-theme` block:
 - Fixed not reading `XCURSOR_THEME` and `XCURSOR_SIZE` before falling back in cursor loading.
 - Fixed not bounding cursor-icon size.
 - Fixed not rejecting empty cursor theme / icon strings.
+- Fixed not tracking the guest's requested cursor shape.
 
 ### Changed
 
