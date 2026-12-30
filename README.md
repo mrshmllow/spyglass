@@ -35,7 +35,10 @@ little experimental minecraft compositor for speedrunning configured with KDL
 Right now, the KDL config (`~/.config/spyglass/config.kdl`) looks something like this:
 
 ```kdl
-theme background="#6b1465" cursor-icon="default"
+theme background="#6b1465"
+
+// override default cursor icon to use a crosshair
+cursor-theme name="Adwaita" { default "crosshair" }
 
 remap "z" "6"
 remap "x" "7"

@@ -6,9 +6,9 @@ use std::{
 };
 
 use backend_kdl::schema::{
-    ActionStatement, AnchorPosition, Component, ComponentId, ConfigDoc, Input, LayerId, LayerProps,
-    MAXIMUM_RESOLUTION_PX, NonNaNFinite, Position, Resolution, Scalar, State, TextSpan, Theme,
-    WindowRule,
+    ActionStatement, AnchorPosition, Component, ComponentId, ConfigDoc, CursorConfig, Input,
+    LayerId, LayerProps, MAXIMUM_RESOLUTION_PX, NonNaNFinite, Position, Resolution, Scalar, State,
+    TextSpan, Theme, WindowRule,
 };
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
@@ -73,6 +73,7 @@ pub struct ResolvedView {
     pub resolution: Option<(u32, u32)>,
     pub input: Input,
     pub theme: Theme,
+    pub cursor_theme: CursorConfig,
     pub clear_remaps: bool,
     pub objects: Vec<SceneObject>,
     pub window_states: HashMap<u32, WindowState>,
@@ -527,19 +528,10 @@ impl ResolvedView {
                 }
             }
 
-            if let Some(ref layer_theme) = layer.theme {
-                if let Some(background) = layer_theme.background {
-                    theme.background = background;
-                }
-                if let Some(ref cursor_theme) = layer_theme.cursor_theme {
-                    theme.cursor_theme = Some(cursor_theme.clone());
-                }
-                if let Some(ref cursor_icon) = layer_theme.cursor_icon {
-                    theme.cursor_icon = Some(cursor_icon.clone());
-                }
-                if let Some(cursor_size) = layer_theme.cursor_size {
-                    theme.cursor_size = Some(cursor_size);
-                }
+            if let Some(ref layer_theme) = layer.theme
+                && let Some(background) = layer_theme.background
+            {
+                theme.background = background;
             }
 
             if let Some(ref layer_res) = layer.resolution {
@@ -569,6 +561,7 @@ impl ResolvedView {
             resolution,
             input,
             theme,
+            cursor_theme: compiled.cursor_theme.clone().unwrap_or_default(),
             clear_remaps,
             objects,
             window_states,

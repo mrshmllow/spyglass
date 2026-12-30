@@ -1,13 +1,12 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    num::NonZeroU32,
     path::PathBuf,
     rc::Rc,
     sync::{Arc, Mutex},
     time::Instant,
 };
 
-use backend_kdl::schema::{ConfigDoc, Event, LayerId, Position, State, XkbLayout};
+use backend_kdl::schema::{ConfigDoc, CursorConfig, Event, LayerId, Position, State, XkbLayout};
 use bimap::BiMap;
 use rgb::Rgb;
 use smithay::utils::{Physical, Scale, Size};
@@ -33,13 +32,6 @@ pub struct RepeatValues {
 pub enum Disposition {
     Consume,
     PassThrough,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CursorConfig {
-    pub theme: Option<String>,
-    pub icon: Option<String>,
-    pub size: Option<NonZeroU32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -300,6 +292,7 @@ impl ConfigEngine {
         self.visual_dirty |= self.view.objects != new_view.objects
             || self.view.window_states != new_view.window_states
             || self.view.theme != new_view.theme
+            || self.view.cursor_theme != new_view.cursor_theme
             || self.view.resolution != new_view.resolution;
 
         self.view = new_view;
@@ -503,11 +496,7 @@ impl ConfigEngine {
     }
 
     pub(crate) fn get_cursor(&self) -> CursorConfig {
-        CursorConfig {
-            theme: self.view.theme.cursor_theme.clone(),
-            icon: self.view.theme.cursor_icon.clone(),
-            size: self.view.theme.cursor_size,
-        }
+        self.view.cursor_theme.clone()
     }
 
     pub(crate) const fn get_background(&self) -> Rgb<u8> {

@@ -40,12 +40,12 @@ use "background"
 A layer can change the [theme](./kdl-intro/#theme) (alongside, of course, [enabling a background image](#use-component)).
 
 ```kdl title="~/.config/spyglass/config.kdl"
-// Set a dark compositor background and Xcursor theme by default
-theme background="#1e1e2e" cursor-theme="Adwaita" cursor-icon="default" cursor-size=24
+// Set a dark compositor background
+theme background="#1e1e2e"
 
-// Switch to a crosshair cursor and distinct backdrop while thin mode is active
+// Switch to a distinct backdrop while thin mode is active
 layer "thin" group="mode" {
-    theme background="#181825" cursor-icon="crosshair"
+    theme background="#181825"
 }
 ```
 

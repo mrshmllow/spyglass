@@ -13,11 +13,6 @@ Read [Shared Children](./kdl-scene-properties.md){ data-preview } for the childr
 ## Example
 
 ```kdl title="~/.config/spyglass/config.kdl"
-// Enable the crosshair cursor while in a world
-while "world" {
-    theme cursor-icon="crosshair"
-}
-
 // Disable remaps and restore a US layout on title screens
 while "no-world" {
     input { layout "us" }

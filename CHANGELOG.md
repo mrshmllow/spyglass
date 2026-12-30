@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Text components with rich (color, bold, italic) spans.
+- Added `cursor-config`.
+
+### Removed 
+
+- The `cursor-icon`, `cursor-theme`, and `cursor-size` parameters from `theme`. 
+To migrate, add a `cursor-theme` block:
+
+```diff
+- theme background="#1e1e2e" cursor-theme="Adwaita" cursor-icon="crosshair" cursor-size=24
++ theme background="#1e1e2e"
+
++cursor-theme name="Adwaita" size=24 { * "crosshair" }
+```
 
 ### Fixed
 

@@ -3,9 +3,10 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 use hex_color::HexColor;
 use kdl::{KdlDocument, KdlEntry, KdlNode, KdlValue};
@@ -106,17 +107,11 @@ impl Default for Input {
 #[derive(Debug, Hash, Default, Clone, PartialEq, Eq)]
 pub struct PartialTheme {
     pub background: Option<HexColor>,
-    pub cursor_theme: Option<String>,
-    pub cursor_icon: Option<String>,
-    pub cursor_size: Option<NonZeroU32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
     pub background: HexColor,
-    pub cursor_theme: Option<String>,
-    pub cursor_icon: Option<String>,
-    pub cursor_size: Option<NonZeroU32>,
 }
 
 impl Default for Theme {
@@ -128,11 +123,21 @@ impl Default for Theme {
                 b: 0,
                 a: 0,
             },
-            cursor_theme: None,
-            cursor_icon: None,
-            cursor_size: None,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CursorOverride {
+    Icon(String),
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CursorConfig {
+    pub name: Option<String>,
+    pub size: Option<NonZeroU32>,
+    pub wildcard: Option<CursorOverride>,
+    pub overrides: HashMap<String, CursorOverride>,
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -394,6 +399,7 @@ pub type GroupId = Arc<String>;
 #[derive(Debug, Default, Clone)]
 pub struct ConfigDoc {
     pub base: LayerProps,
+    pub cursor_theme: Option<CursorConfig>,
     pub xwayland_satellite: Option<PathBuf>,
     pub debug: bool,
     pub tearing: bool,
@@ -448,40 +454,48 @@ fn parse_partial_input(node: &KdlNode) -> Result<PartialInput, LocatedError> {
 fn parse_partial_theme(node: &KdlNode) -> Result<PartialTheme, LocatedError> {
     let mut r = NodeReader::new(node)?;
     let background = r.opt_prop("background")?;
-    let cursor_theme = if let Some(entry) = r.opt_prop_entry("cursor-theme") {
-        let theme: String = decode_value(entry)?;
+    r.finish()?;
 
-        if theme.trim().is_empty() {
+    Ok(PartialTheme { background })
+}
+
+fn parse_cursor_override(node: &KdlNode) -> Result<CursorOverride, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let entry = r.arg_entry("override")?;
+    let value: String = decode_value(entry)?;
+    let span = entry.span();
+    r.finish()?;
+
+    if value.trim().is_empty() {
+        return Err(LocatedError::new(
+            format!("cursor override {value:?} is empty"),
+            span,
+        ));
+    }
+
+    Ok(CursorOverride::Icon(value))
+}
+
+fn parse_cursor_theme(node: &KdlNode) -> Result<CursorConfig, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let name = if let Some(entry) = r.opt_prop_entry("name") {
+        let name: String = decode_value(entry)?;
+        if name.trim().is_empty() {
             return Err(LocatedError::new(
-                format!("theme {theme:?} is empty"),
+                format!("cursor theme name {name:?} is empty"),
                 entry.span(),
             ));
         }
-
-        Some(theme)
+        Some(name)
     } else {
         None
     };
-    let cursor_icon = if let Some(entry) = r.opt_prop_entry("cursor-icon") {
-        let icon: String = decode_value(entry)?;
 
-        if icon.trim().is_empty() {
-            return Err(LocatedError::new(
-                format!("icon {cursor_theme:?} is empty"),
-                entry.span(),
-            ));
-        }
-
-        Some(icon)
-    } else {
-        None
-    };
-    let cursor_size = if let Some(entry) = r.opt_prop_entry("cursor-size") {
+    let size = if let Some(entry) = r.opt_prop_entry("size") {
         let size: NonZeroU32 = decode_value(entry)?;
-
-        if !(CURSOR_SIZE_RANGE).contains(&size) {
+        if !CURSOR_SIZE_RANGE.contains(&size) {
             return Err(LocatedError::new(
-                format!("cursor-size must be within range {CURSOR_SIZE_RANGE:?}"),
+                format!("cursor size must be within range {CURSOR_SIZE_RANGE:?}"),
                 entry.span(),
             ));
         }
@@ -489,13 +503,39 @@ fn parse_partial_theme(node: &KdlNode) -> Result<PartialTheme, LocatedError> {
     } else {
         None
     };
-    r.finish()?;
 
-    Ok(PartialTheme {
-        background,
-        cursor_theme,
-        cursor_icon,
-        cursor_size,
+    let mut wildcard = None;
+    let mut overrides = HashMap::new();
+
+    for child in r.children() {
+        let key = child.name().value();
+        if key.trim().is_empty() {
+            return Err(LocatedError::new(
+                format!("cursor icon name {key:?} is empty"),
+                child.name().span(),
+            ));
+        }
+
+        let target = parse_cursor_override(child)?;
+        if key == "*" {
+            set_once(&mut wildcard, child, target)?;
+        } else {
+            insert_unique(
+                &mut overrides,
+                key.to_string(),
+                target,
+                "cursor override",
+                child,
+            )?;
+        }
+    }
+
+    r.finish()?;
+    Ok(CursorConfig {
+        name,
+        size,
+        wildcard,
+        overrides,
     })
 }
 
@@ -1018,6 +1058,7 @@ fn insert_unique<K: Eq + std::hash::Hash + std::fmt::Display, V>(
 struct TopLevelNodes<'a> {
     input: Option<PartialInput>,
     theme: Option<PartialTheme>,
+    cursor_theme: Option<CursorConfig>,
     resolution: Option<Resolution>,
     xwayland_satellite: Option<PathBuf>,
     debug: Option<bool>,
@@ -1050,6 +1091,7 @@ fn collect_top_level_nodes(doc: &KdlDocument) -> Result<TopLevelNodes<'_>, Locat
         match node.name().value() {
             "input" => set_once(&mut top.input, node, parse_partial_input(node)?)?,
             "theme" => set_once(&mut top.theme, node, parse_partial_theme(node)?)?,
+            "cursor-theme" => set_once(&mut top.cursor_theme, node, parse_cursor_theme(node)?)?,
             "resolution" => set_once(&mut top.resolution, node, parse_resolution(node)?)?,
             "xwayland-satellite" => {
                 set_once(
@@ -1141,6 +1183,7 @@ pub fn parse_config_doc(doc: &KdlDocument) -> Result<ConfigDoc, LocatedError> {
             resolution: top.resolution,
             clear_remaps: false,
         },
+        cursor_theme: top.cursor_theme,
         xwayland_satellite: top.xwayland_satellite,
         debug: top.debug.unwrap_or(false),
         tearing: top.tearing.unwrap_or(false),
@@ -1292,6 +1335,7 @@ layer "two-uses" group="mode" {
                     uses,
                     clear_remaps: false,
                 },
+                cursor_theme: None,
                 xwayland_satellite: None,
                 debug: false,
                 tearing: false,
@@ -1341,7 +1385,7 @@ remap "MB5" "F3"
     #[test]
     fn theme_mirror_and_image() {
         let src = r##"
-theme background="#11223344" cursor-theme="Adwaita" cursor-icon="crosshair" cursor-size=32
+theme background="#11223344"
 
 mirror "eye" depth=2 {
     src x=1 y=2 w=3 h=4
@@ -1365,10 +1409,7 @@ image "overlay" {
                     b: 0x33,
                     a: 0x44
                 }),
-                cursor_theme: Some(ct),
-                cursor_icon: Some(ci),
-                cursor_size: Some(cs),
-            }) if ct == "Adwaita" && ci == "crosshair" && cs.get() == 32
+            })
         );
 
         assert_matches!(
@@ -1579,16 +1620,29 @@ layer "wide" { }
             r#"on "startup" { spawn "java" { child } }"#,
             r"resolution w=1920 h=16385",
             r"resolution w=16385 h=1080",
-            r#"theme cursor-theme="" cursor-icon="default" cursor-size=24"#,
-            r#"theme cursor-theme="Adwaita" cursor-icon="" cursor-size=24"#,
-            r#"theme cursor-theme="Adwaita" cursor-icon="default" cursor-size=0"#,
-            r#"theme cursor-theme="Adwaita" cursor-icon="default" cursor-size=1000"#,
             r#"text "bad" { span "hi" }"#,
             "text \"bad\" {\n    place x=0 y=0\n    place x=1 y=1\n}",
             r#"text "bad" { place x=0 y=0 w=10 }"#,
             r#"text "bad" { span "hi" color="nope"; place x=0 y=0 }"#,
             r#"text "bad" { span bold=#true; place x=0 y=0 }"#,
             r#"text "bad" { bogus; place x=0 y=0 }"#,
+            r#"theme cursor-icon="default""#,
+            r"theme cursor-size=24",
+            r#"cursor-theme name="""#,
+            r#"cursor-theme name="   ""#,
+            "cursor-theme size=0",
+            "cursor-theme size=1000",
+            r#"cursor-theme "Adwaita""#,
+            r#"cursor-theme { default "" }"#,
+            r#"cursor-theme { default "   " }"#,
+            "cursor-theme { default }",
+            r#"cursor-theme { default "a" "b" }"#,
+            r#"cursor-theme { default "a"; default "b" }"#,
+            r#"cursor-theme { * "a"; * "b" }"#,
+            r#"cursor-theme { "" "crosshair" }"#,
+            "cursor-theme name=\"Adwaita\"\ncursor-theme name=\"Breeze\"",
+            r#"layer "thin" { cursor-theme name="Adwaita" size=24 }"#,
+            r#"while "cursor-free" { cursor-theme name="Adwaita" }"#,
         ];
 
         for src in cases {
@@ -1811,6 +1865,42 @@ layer "thin" {
                 },
                 ..
             }] if *rw == nf(28.5) && *rh == nf(99.5)
+        );
+    }
+
+    #[test]
+    fn cursor_theme_overrides() {
+        let src = r#"
+cursor-theme name="Adwaita" size=24 {
+    default "crosshair"
+    * "left_ptr"
+}
+"#;
+        let doc: ConfigDoc = parse_config(src, "cursor.kdl".into()).unwrap();
+        assert_matches!(
+            &doc.cursor_theme,
+            Some(CursorConfig {
+                name: Some(name),
+                size: Some(size),
+                wildcard: Some(CursorOverride::Icon(wc)),
+                overrides,
+            }) if name == "Adwaita"
+                && size.get() == 24
+                && wc == "left_ptr"
+                && overrides.len() == 1
+                && overrides.get("default") == Some(&CursorOverride::Icon("crosshair".to_string()))
+        );
+
+        let props_only_src = r#"cursor-theme name="Adwaita" size=32"#;
+        let doc: ConfigDoc = parse_config(props_only_src, "cursor-props.kdl".into()).unwrap();
+        assert_matches!(
+            &doc.cursor_theme,
+            Some(CursorConfig {
+                name: Some(name),
+                size: Some(size),
+                wildcard: None,
+                overrides,
+            }) if name == "Adwaita" && size.get() == 32 && overrides.is_empty()
         );
     }
 

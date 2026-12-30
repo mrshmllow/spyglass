@@ -7,11 +7,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use crate::config::{CursorConfig, DebugWindow, Initial, SceneObject};
+use crate::config::{DebugWindow, Initial, SceneObject};
+use backend_kdl::schema::CursorConfig;
+use backend_kdl::schema::CursorOverride;
 use image::RgbaImage;
 use rgb::Rgb;
 use smithay::backend::allocator::format::FormatSet;
 use smithay::backend::renderer::ImportDma;
+use smithay::input::pointer::CursorIcon;
 use smithay::output::Mode;
 use smithay::utils::{Logical, Physical, Point, Size};
 use tracing::{debug, error, trace, warn};
@@ -85,7 +88,6 @@ use wayland_protocols::{
         },
     },
 };
-use xcursor::CursorTheme;
 use xcursor::parser::parse_xcursor;
 
 use crate::compositor::app::GuestRequest;
@@ -224,9 +226,10 @@ pub struct Host {
     fractional_scale_120: Option<i32>,
     scale_120: i32,
 
-    // the last cursor config & scale the cursor was configured to be. this is so that we dont
-    // endlessly re-load the cursor on reconfigure
-    last_cursor_config: (CursorConfig, i32),
+    cursor_config: CursorConfig,
+    cursor_scale_120: i32,
+    cursor_theme: xcursor::CursorTheme,
+    cursor_icon: CursorIcon,
 
     data_device_manager: WlDataDeviceManager,
     data_device: Option<WlDataDevice>,
@@ -310,9 +313,18 @@ impl Host {
 
         let scale_120 = 120;
 
-        let cursor_image = load_cursor(&initial.cursor, scale_120)?;
+        let cursor_theme = load_xcursor_theme(&initial.cursor);
+        let default_cursor_path =
+            resolve_cursor_path(&initial.cursor, &cursor_theme, CursorIcon::Default)?;
+        let default_cursor_image =
+            load_cursor_from_path(&default_cursor_path, &initial.cursor, scale_120)?;
 
-        let presenter = HostPresenter::new(&surface, &connection, cursor_image)?;
+        let presenter = HostPresenter::new(
+            &surface,
+            &connection,
+            default_cursor_path,
+            default_cursor_image,
+        )?;
 
         let relative_pointer_manager = bind::<ZwpRelativePointerManagerV1>(globals, qh).ok();
         let pointer_constraints = bind::<ZwpPointerConstraintsV1>(globals, qh).ok();
@@ -371,7 +383,10 @@ impl Host {
             xkb_state,
             fractional_scale_120: None,
             scale_120,
-            last_cursor_config: (initial.cursor.clone(), scale_120),
+            cursor_config: initial.cursor.clone(),
+            cursor_scale_120: scale_120,
+            cursor_theme,
+            cursor_icon: CursorIcon::Default,
         })
     }
 
@@ -479,7 +494,7 @@ impl Host {
     }
 
     fn apply_scale(&mut self) -> Result<(), SpyglassError> {
-        if let Err(err) = self.set_cursor_config(self.last_cursor_config.0.clone()) {
+        if let Err(err) = self.set_cursor_config(self.cursor_config.clone()) {
             warn!(?err, "failed to reload cursor for new scale");
         }
 
@@ -638,6 +653,11 @@ impl Host {
                     offer.receive(mime_type, fd.as_fd());
                 }
             }
+            GuestRequest::SetCursorIcon(icon) => {
+                let _ = self.set_cursor_icon(icon).inspect_err(|err| {
+                    error!(?err, "failed to set cursor icon after a guest requested it");
+                });
+            }
         }
     }
 
@@ -787,21 +807,87 @@ impl Host {
     pub(crate) fn set_cursor_config(&mut self, config: CursorConfig) -> Result<(), SpyglassError> {
         let scale = self.get_scale_120();
 
-        if self.last_cursor_config == (config.clone(), scale) {
+        if self.cursor_config == config && self.cursor_scale_120 == scale {
             return Ok(());
         }
 
-        let cursor_image = load_cursor(&config, scale)?;
+        let theme = load_xcursor_theme(&config);
+        let default_path = resolve_cursor_path(&config, &theme, CursorIcon::Default)?;
+        let default_image = load_cursor_from_path(&default_path, &config, scale)?;
 
-        self.presenter.load_cursor(cursor_image)?;
+        let cache = self.presenter.cursor_cache_mut();
+        cache.clear();
+        cache.insert_path(default_path.clone(), default_image)?;
+        cache.map_icon(CursorIcon::Default, default_path);
 
-        self.last_cursor_config = (config, scale);
+        self.cursor_config = config;
+        self.cursor_scale_120 = scale;
+        self.cursor_theme = theme;
 
-        if self.pointer_locked {
+        if self.cursor_icon != CursorIcon::Default
+            && let Err(err) = self.ensure_cursor_loaded(self.cursor_icon)
+        {
+            warn!(?err, icon = ?self.cursor_icon, "failed to load active cursor icon, falling back to default");
+        }
+
+        self.presenter
+            .cursor_cache_mut()
+            .set_active(self.cursor_icon);
+
+        if !self.pointer_locked {
+            self.dirty = true;
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn set_cursor_icon(&mut self, icon: CursorIcon) -> Result<(), SpyglassError> {
+        if self.cursor_icon == icon {
             return Ok(());
         }
 
-        self.dirty = true;
+        self.ensure_cursor_loaded(icon)?;
+        self.cursor_icon = icon;
+        self.presenter.cursor_cache_mut().set_active(icon);
+
+        if !self.pointer_locked {
+            self.dirty = true;
+        }
+
+        Ok(())
+    }
+
+    fn ensure_cursor_loaded(&mut self, icon: CursorIcon) -> Result<(), SpyglassError> {
+        if self.presenter.cursor_cache().has_icon(icon) {
+            return Ok(());
+        }
+
+        let path = match resolve_cursor_path(&self.cursor_config, &self.cursor_theme, icon) {
+            Ok(path) => path,
+            Err(_) if icon != CursorIcon::Default => {
+                if let Some(default_path) = self
+                    .presenter
+                    .cursor_cache()
+                    .icon_path(CursorIcon::Default)
+                    .cloned()
+                {
+                    self.presenter
+                        .cursor_cache_mut()
+                        .map_icon(icon, default_path);
+                }
+                return Ok(());
+            }
+            Err(err) => return Err(err),
+        };
+
+        if !self.presenter.cursor_cache().has_path(&path) {
+            let image = load_cursor_from_path(&path, &self.cursor_config, self.cursor_scale_120)?;
+            self.presenter
+                .cursor_cache_mut()
+                .insert_path(path.clone(), image)?;
+        }
+
+        self.presenter.cursor_cache_mut().map_icon(icon, path);
 
         Ok(())
     }
@@ -1638,31 +1724,52 @@ fn to_physical(logical: Size<i32, Logical>, scale_120: i32) -> Size<i32, Physica
 
 const DEFAULT_CURSOR_SIZE: NonZeroU32 = NonZeroU32::new(24).unwrap();
 
-fn load_cursor(config: &CursorConfig, scale: i32) -> Result<CursorImage, SpyglassError> {
-    let theme_name = config.theme.clone().unwrap_or_else(|| {
-        std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".to_string())
-    });
-    let cursor_theme = CursorTheme::load(&theme_name);
+fn cursor_theme_name(config: &CursorConfig) -> String {
+    config
+        .name
+        .clone()
+        .unwrap_or_else(|| std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".to_string()))
+}
 
-    let icon_path = if let Some(ref icon) = config.icon {
-        cursor_theme
-            .load_icon(icon)
+fn load_xcursor_theme(config: &CursorConfig) -> xcursor::CursorTheme {
+    xcursor::CursorTheme::load(&cursor_theme_name(config))
+}
+
+fn resolve_cursor_path(
+    config: &CursorConfig,
+    cursor_theme: &xcursor::CursorTheme,
+    icon: CursorIcon,
+) -> Result<std::path::PathBuf, SpyglassError> {
+    let theme_name = || cursor_theme_name(config);
+
+    match config
+        .overrides
+        .get(icon.name())
+        .or(config.wildcard.as_ref())
+    {
+        Some(CursorOverride::Icon(override_icon)) => cursor_theme
+            .load_icon(override_icon)
             .ok_or_else(|| SpyglassError::InvalidCursorConfig {
                 field: "cursor-icon",
-                value: icon.clone(),
-                reason: format!("icon not found in cursor theme `{theme_name}`"),
-            })?
-    } else {
-        ["default", "left_ptr"]
-            .into_iter()
+                value: override_icon.clone(),
+                reason: format!("icon not found in cursor theme `{}`", theme_name()),
+            }),
+        None => std::iter::once(icon.name())
+            .chain(icon.alt_names().iter().copied())
             .find_map(|x| cursor_theme.load_icon(x))
             .ok_or_else(|| SpyglassError::InvalidCursorConfig {
                 field: "cursor-theme",
-                value: theme_name.clone(),
-                reason: "theme has no `default` or `left_ptr` cursor icon".to_string(),
-            })?
-    };
+                value: theme_name(),
+                reason: format!("theme has no `{}` cursor icon", icon.name()),
+            }),
+    }
+}
 
+fn load_cursor_from_path(
+    icon_path: &std::path::Path,
+    config: &CursorConfig,
+    scale: i32,
+) -> Result<CursorImage, SpyglassError> {
     let cursor_data = fs::read(icon_path)?;
     let cursor_images = parse_xcursor(&cursor_data)
         .ok_or_else(|| SpyglassError::FailXcursorParseError(config.clone()))?;

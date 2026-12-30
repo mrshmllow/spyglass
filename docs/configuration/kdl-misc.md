@@ -32,3 +32,19 @@ debug
 // top level ...
 ```
 
+## Cursor
+
+You may change the cursor theme.
+A theme icon can be overridden with another.
+
+Modern Minecraft uses a variety of cursor icons so you may want to only override the default pointer.
+
+```kdl title="~/.config/spyglass/config.kdl"
+cursor-theme name="Adwaita" size=24 {
+    // replace the default icon with the Adwaita crosshair
+    default "crosshair"
+
+    // replace every icon with the Adwaita crosshair
+    * "crosshair"
+}
+```

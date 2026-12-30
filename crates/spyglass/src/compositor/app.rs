@@ -17,6 +17,7 @@ use calloop_wayland_source::WaylandSource;
 use rgb::Rgb;
 use rustix::net::sockopt::socket_peercred;
 use smithay::{
+    input::pointer::CursorIcon,
     reexports::wayland_server::Display,
     utils::{Logical, Physical, Point, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
@@ -155,6 +156,8 @@ pub enum GuestRequest {
     },
     Fullscreen,
     UnFullscreen,
+
+    SetCursorIcon(CursorIcon),
 
     SetClipboard {
         mime_types: Vec<String>,
@@ -600,7 +603,7 @@ impl App {
         if let Err(err) = self.sync_cursor_shape() {
             error!(
                 ?err,
-                "failed to apply cursor config; keeping previous cursor"
+                "failed to apply cursor config. keeping previous cursor"
             );
         }
 

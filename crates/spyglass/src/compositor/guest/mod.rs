@@ -15,11 +15,15 @@ use smithay::{
         glow::GlowRenderer,
         utils::{on_commit_buffer_handler, with_renderer_surface_state},
     },
-    input::pointer::RelativeMotionEvent,
+    input::{
+        pointer::{CursorIcon, CursorImageStatus, RelativeMotionEvent},
+        tablet::TabletSeatHandler,
+    },
     reexports::wayland_server::{Resource, protocol::wl_seat},
     utils::Serial,
     wayland::{
         compositor::get_role,
+        cursor_shape::CursorShapeManagerState,
         pointer_constraints::{ConstraintRemove, PointerConstraintsState, with_pointer_constraint},
         pointer_warp::{PointerWarpHandler, PointerWarpManager},
         selection::{
@@ -161,6 +165,8 @@ pub struct Guest {
     xdg_decoration_state: XdgDecorationState,
     #[expect(dead_code)]
     viewporter_state: ViewporterState,
+    #[expect(dead_code)]
+    cursor_shape_manager: CursorShapeManagerState,
 
     data_device_state: DataDeviceState,
     data_control_state: ext_data_control::DataControlState,
@@ -271,6 +277,8 @@ impl Guest {
             true
         });
 
+        let cursor_shape_manager = CursorShapeManagerState::new::<Self>(display);
+
         Ok(Self {
             window_events: Vec::new(),
             x11_bridge: None,
@@ -315,6 +323,7 @@ impl Guest {
                 rate: None,
                 delay: None,
             },
+            cursor_shape_manager,
         })
     }
 
@@ -1275,6 +1284,26 @@ impl SeatHandler for Guest {
 
         set_data_device_focus(&self.display, seat, client);
     }
+
+    fn cursor_image(
+        &mut self,
+        _seat: &Seat<Self>,
+        image: smithay::input::pointer::CursorImageStatus,
+    ) {
+        match image {
+            CursorImageStatus::Hidden => {}
+            CursorImageStatus::Named(cursor_icon) => {
+                error!(?cursor_icon, "From named!");
+                self.requests.push(GuestRequest::SetCursorIcon(cursor_icon));
+            }
+            CursorImageStatus::Surface(..) => {
+                error!("From surface!");
+
+                self.requests
+                    .push(GuestRequest::SetCursorIcon(CursorIcon::Default));
+            }
+        }
+    }
 }
 
 impl DataDeviceHandler for Guest {
@@ -1596,6 +1625,10 @@ impl XdgDecorationHandler for Guest {
     }
 
     fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {}
+}
+
+impl TabletSeatHandler for Guest {
+    type ToolFocus = WlSurface;
 }
 
 pub struct ServerClient {
