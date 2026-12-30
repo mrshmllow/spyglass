@@ -39,7 +39,8 @@ pub enum SceneObject {
     },
     Text {
         depth: i32,
-        place: Point<i32, Physical>,
+        anchor: AnchorPosition,
+        offset: Point<i32, Physical>,
         spans: Arc<Vec<TextSpan>>,
     },
 }
@@ -456,17 +457,11 @@ fn resolve_objects(
                     resolve_offset(text.place.x, canvas_size),
                     resolve_offset(text.place.y, canvas_size),
                 );
-                let place = resolve_rect(
-                    Some(text.place.anchor),
-                    offset,
-                    Size::new(0, 0),
-                    canvas_size,
-                )
-                .loc;
 
                 objects.push(SceneObject::Text {
                     depth: text.depth,
-                    place,
+                    anchor: text.place.anchor,
+                    offset,
                     spans: text.spans.clone(),
                 });
             }

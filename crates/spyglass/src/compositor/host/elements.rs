@@ -44,10 +44,7 @@ smithay::render_elements! {
 }
 
 impl CachedText {
-    fn rasterize(
-        text_data: &mut TextData,
-        spans: &[TextSpan],
-    ) -> Result<Option<MemoryRenderBuffer>, SpyglassError> {
+    fn rasterize(text_data: &mut TextData, spans: &[TextSpan]) -> Result<Self, SpyglassError> {
         let metrics = Metrics::new(24.0, 40.0);
         let mut buffer = cosmic_text::Buffer::new(&mut text_data.font_system, metrics);
 
@@ -95,11 +92,11 @@ impl CachedText {
             Size::<u32, Logical>::new(max_w.ceil().max(0.0) as u32, max_h.ceil().max(0.0) as u32);
 
         if size.w == 0 || size.h == 0 {
-            return Ok(None);
+            return Ok(Self { buffer: None });
         }
 
         let (Ok(w), Ok(h)) = (i32::try_from(size.w), i32::try_from(size.h)) else {
-            return Ok(None);
+            return Ok(Self { buffer: None });
         };
         let buffer_size = Size::<i32, Buffer>::new(w, h);
 
@@ -132,26 +129,32 @@ impl CachedText {
             Ok::<_, SpyglassError>(vec![Rectangle::from_size(buffer_size)])
         })?;
 
-        Ok(Some(pixels))
+        Ok(Self {
+            buffer: Some((retag(buffer_size), pixels)),
+        })
     }
 
     fn element(
         &self,
         renderer: &mut GlowRenderer,
-        place: Point<i32, Physical>,
+        anchor: AnchorPosition,
+        offset: Point<i32, Physical>,
+        host_size: Size<i32, Physical>,
     ) -> Result<Option<SpyglassRenderElement>, SpyglassError> {
-        let Some(ref buffer) = self.buffer else {
+        let Some((text_size, ref buffer)) = self.buffer else {
             return Ok(None);
         };
+
+        let dst = resolve_rect(Some(anchor), offset, text_size, host_size);
 
         Ok(Some(
             MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
-                place.to_f64(),
+                dst.loc.to_f64(),
                 buffer,
                 None,
                 None,
-                None,
+                Some(retag(dst.size)),
                 Kind::Unspecified,
             )?
             .into(),
@@ -287,15 +290,18 @@ fn get_scene_element(arguments: GetSceneElementArguments) -> Result<(), Spyglass
 
             out.extend(elements.into_iter().map(Into::into));
         }
-        SceneObject::Text { place, spans, .. } => {
+        SceneObject::Text {
+            anchor,
+            offset,
+            spans,
+            ..
+        } => {
             let cached = match cache.texts.entry(spans.to_vec()) {
                 Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(CachedText {
-                    buffer: CachedText::rasterize(text_data, spans)?,
-                }),
+                Entry::Vacant(entry) => entry.insert(CachedText::rasterize(text_data, spans)?),
             };
 
-            if let Some(elem) = cached.element(renderer, *place)? {
+            if let Some(elem) = cached.element(renderer, *anchor, *offset, host_size)? {
                 out.push(elem);
             }
         }

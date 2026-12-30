@@ -67,7 +67,7 @@ pub struct CachedCursor {
 }
 
 pub struct CachedText {
-    pub buffer: Option<MemoryRenderBuffer>,
+    pub buffer: Option<(Size<i32, Physical>, MemoryRenderBuffer)>,
 }
 
 pub struct ElementCache {
