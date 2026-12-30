@@ -20,9 +20,9 @@ use smithay::{
 use wayland_protocols::xdg::shell::server::xdg_toplevel;
 
 use crate::compositor::{
-        fit::{self, Align, retag},
-        guest::ConfiguredState,
-    };
+    fit::{self, Align, retag},
+    guest::ConfiguredState,
+};
 
 static GLOBAL_COUNT: AtomicU32 = AtomicU32::new(0);
 

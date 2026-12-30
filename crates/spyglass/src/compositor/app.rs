@@ -430,7 +430,7 @@ impl App {
                     &mut self.host.presenter.renderer,
                     self.config.get_windows(),
                     self.host_size,
-                )?;
+                );
                 self.host
                     .present(self.config.objects(), guest_texture, &egui_data);
                 None
@@ -443,16 +443,14 @@ impl App {
                         &mut self.host.presenter.renderer,
                         self.config.get_windows(),
                         self.host_size,
-                    )?;
+                    );
                     self.host.present_visual_edit(
                         &objects,
                         guest_texture,
                         |ui, preview, preview_size| {
-                            outcome = self.visual_editor.draw(
-                                ui,
-                                (preview, preview_size),
-                                &self.config,
-                            );
+                            outcome =
+                                self.visual_editor
+                                    .draw(ui, (preview, preview_size), &self.config);
                         },
                     );
                 }

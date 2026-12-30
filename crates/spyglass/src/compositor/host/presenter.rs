@@ -625,12 +625,14 @@ impl CachedCursor {
                 .clamp(0.0, f64::from(i32::MAX)) as i32,
         );
 
+        let src = Rectangle::from_size(Size::new(f64::from(self.size.w), f64::from(self.size.h)));
+
         Ok(MemoryRenderBufferRenderElement::from_buffer(
             renderer,
             dst_loc,
             &self.buffer,
             None,
-            None,
+            Some(src),
             Some(dst_size),
             Kind::Cursor,
         )?

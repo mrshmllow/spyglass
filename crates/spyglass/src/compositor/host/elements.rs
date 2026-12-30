@@ -166,6 +166,7 @@ impl CachedImage {
         }
 
         let dst = resolve_rect(anchor, offset, Size::new(w, h), host_size);
+        let src = Rectangle::from_size(tex_size.to_f64());
 
         Ok(Some(
             MemoryRenderBufferRenderElement::from_buffer(
@@ -173,8 +174,8 @@ impl CachedImage {
                 dst.loc.to_f64(),
                 buffer,
                 None,
-                None,
-                Some(Size::new(dst.size.w, dst.size.h)), // or Some(retag(dst.size))
+                Some(src),
+                Some(retag(dst.size)),
                 Kind::Unspecified,
             )?
             .into(),
@@ -304,6 +305,7 @@ pub fn collect_scene_elements(
             .unmanaged_overlays
             .into_iter()
             .rev()
+            .flatten()
             .map(Into::into),
     );
 

@@ -13,7 +13,7 @@ use smithay::{
         },
         gles::GlesTexture,
         glow::GlowRenderer,
-        utils::{import_surface_tree, on_commit_buffer_handler, with_renderer_surface_state},
+        utils::{on_commit_buffer_handler, with_renderer_surface_state},
     },
     input::pointer::RelativeMotionEvent,
     reexports::wayland_server::{Resource, protocol::wl_seat},
@@ -120,7 +120,7 @@ pub struct OverlayTextures {
     /// Visible overlays matched by a configured overlay
     pub overlays: HashMap<u32, Vec<WaylandSurfaceRenderElement<GlowRenderer>>>,
     /// Visible overlays
-    pub unmanaged_overlays: Vec<WaylandSurfaceRenderElement<GlowRenderer>>,
+    pub unmanaged_overlays: Vec<Vec<WaylandSurfaceRenderElement<GlowRenderer>>>,
 }
 
 /// the inner guest, minecraf
@@ -807,11 +807,10 @@ impl Guest {
         renderer: &mut GlowRenderer,
         window_states: &HashMap<u32, WindowState>,
         host_size: Option<Size<i32, Physical>>,
-    ) -> Result<OverlayTextures, SpyglassError> {
-        // let id = renderer.context_id();
-
-        let (main, main_texture) =
-            if let Some(surface) = self.main.as_ref().map(GuestWindow::surface) {
+    ) -> OverlayTextures {
+        let (main, main_texture) = self.main.as_ref().map(GuestWindow::surface).map_or_else(
+            || (None, None),
+            |surface| {
                 let id = renderer.context_id();
 
                 let location = with_renderer_surface_state(surface, |s| {
@@ -836,8 +835,6 @@ impl Guest {
                         Kind::Unspecified,
                     );
 
-                import_surface_tree(renderer, surface)?;
-
                 let texture = with_renderer_surface_state(surface, |s| {
                     s.texture::<GlesTexture>(id).cloned().map(|texture| {
                         TextureBuffer::from_texture(renderer, texture, 1, Transform::Normal, None)
@@ -846,9 +843,8 @@ impl Guest {
                 .flatten();
 
                 (Some(elements), texture)
-            } else {
-                (None, None)
-            };
+            },
+        );
 
         let mut overlays = HashMap::with_capacity(self.windows.len());
         let mut unmanaged_overlays = Vec::new();
@@ -867,17 +863,17 @@ impl Guest {
                 if state.is_some() {
                     overlays.insert(window.id, quad);
                 } else {
-                    unmanaged_overlays.extend(quad);
+                    unmanaged_overlays.push(quad);
                 }
             }
         }
 
-        Ok(OverlayTextures {
+        OverlayTextures {
             main,
             main_texture,
             overlays,
             unmanaged_overlays,
-        })
+        }
     }
 
     /// Applies the window state. Considers if we hid the window the pointer or keyboard is
