@@ -1,14 +1,11 @@
 use std::path::PathBuf;
 
-use backend_kdl::types::ConfigError;
+use backend_kdl::{schema::CursorConfig, types::ConfigError};
 use miette::Diagnostic;
 use thiserror::Error;
 use x11rb::reexports::x11rb_protocol;
 
-use crate::{
-    config::CursorConfig,
-    image_thread::{ImageLoaderMsg, LoadImageResult},
-};
+use crate::image_thread::{ImageLoaderMsg, LoadImageResult};
 
 #[derive(Error, Diagnostic, Debug)]
 pub enum SpyglassError {
@@ -123,11 +120,11 @@ pub enum SpyglassError {
         reason: String,
     },
 
-    #[error("could not find load suitable cursor icon with config {0:?}")]
+    #[error("could not find load suitable cursor icon with theme {0:?}")]
     #[diagnostic()]
     NoCursorIconError(CursorConfig),
 
-    #[error("could not parse xcusor theme with config {0:?}")]
+    #[error("could not parse xcusor theme with theme {0:?}")]
     #[diagnostic()]
     FailXcursorParseError(CursorConfig),
 

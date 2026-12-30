@@ -5,6 +5,7 @@ use crate::{ADWAITA_MONO_BYTES, ADWAITA_SANS_ITALIC_BYTES, ADWAITA_SANS_REGULAR_
 use backend_kdl::schema::TextSpan;
 use cosmic_text::fontdb::Source;
 use cosmic_text::{FontSystem, SwashCache};
+use smithay::input::pointer::CursorIcon;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
@@ -12,7 +13,12 @@ use smithay::backend::renderer::element::memory::{
 use smithay::backend::renderer::element::texture::{TextureBuffer, TextureRenderElement};
 use smithay::backend::renderer::utils::draw_render_elements;
 use std::num::NonZeroU32;
-use std::{collections::HashMap, ffi::c_void, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    ffi::c_void,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use fast_image_resize::MulDiv;
 use glow::HasContext;
@@ -70,10 +76,66 @@ pub struct CachedText {
     pub buffer: Option<(Size<i32, Physical>, MemoryRenderBuffer)>,
 }
 
+#[derive(Default)]
+pub struct CursorCache {
+    active: CursorIcon,
+    by_icon: HashMap<CursorIcon, PathBuf>,
+    by_path: HashMap<PathBuf, CachedCursor>,
+}
+
+impl CursorCache {
+    pub fn clear(&mut self) {
+        self.by_icon.clear();
+        self.by_path.clear();
+    }
+
+    #[must_use]
+    pub fn has_icon(&self, icon: CursorIcon) -> bool {
+        self.by_icon
+            .get(&icon)
+            .is_some_and(|path| self.by_path.contains_key(path))
+    }
+
+    #[must_use]
+    pub fn has_path(&self, path: &Path) -> bool {
+        self.by_path.contains_key(path)
+    }
+
+    #[must_use]
+    pub fn icon_path(&self, icon: CursorIcon) -> Option<&PathBuf> {
+        self.by_icon.get(&icon)
+    }
+
+    pub fn insert_path(&mut self, path: PathBuf, cursor: CursorImage) -> Result<(), SpyglassError> {
+        let cached = CachedCursor::new(cursor)?;
+        self.by_path.insert(path, cached);
+        Ok(())
+    }
+
+    pub fn map_icon(&mut self, icon: CursorIcon, path: PathBuf) {
+        self.by_icon.insert(icon, path);
+    }
+
+    pub const fn set_active(&mut self, icon: CursorIcon) {
+        self.active = icon;
+    }
+
+    fn get(&self, icon: CursorIcon) -> Option<&CachedCursor> {
+        self.by_icon
+            .get(&icon)
+            .and_then(|path| self.by_path.get(path))
+            .or_else(|| {
+                self.by_icon
+                    .get(&CursorIcon::Default)
+                    .and_then(|path| self.by_path.get(path))
+            })
+    }
+}
+
 pub struct ElementCache {
     pub images: HashMap<PathBuf, CachedImage>,
     pub texts: HashMap<Vec<TextSpan>, CachedText>,
-    pub cursor: CachedCursor,
+    pub cursor: CursorCache,
 }
 
 // used to host the visual editor
@@ -118,7 +180,8 @@ impl HostPresenter {
     pub fn new(
         surface: &WlSurface,
         connection: &Connection,
-        cursor: CursorImage,
+        default_cursor_path: PathBuf,
+        default_cursor: CursorImage,
     ) -> Result<Self, SpyglassError> {
         let egl_window = WlEglSurface::new(surface.id(), 1, 1)?;
 
@@ -178,7 +241,10 @@ impl HostPresenter {
             })
         });
 
-        let cursor = CachedCursor::new(cursor)?;
+        let mut cursor_cache = CursorCache::default();
+        cursor_cache.insert_path(default_cursor_path.clone(), default_cursor)?;
+        cursor_cache.map_icon(CursorIcon::Default, default_cursor_path);
+        cursor_cache.set_active(CursorIcon::Default);
 
         let egui_context = EguiContext::new(Arc::clone(&glow_context))?;
 
@@ -203,7 +269,7 @@ impl HostPresenter {
             element_cache: ElementCache {
                 images: HashMap::new(),
                 texts: HashMap::new(),
-                cursor,
+                cursor: cursor_cache,
             },
             text_data: TextData {
                 font_system,
@@ -363,10 +429,12 @@ impl HostPresenter {
         }))
     }
 
-    pub fn load_cursor(&mut self, cursor: CursorImage) -> Result<(), SpyglassError> {
-        self.element_cache.cursor = CachedCursor::new(cursor)?;
+    pub const fn cursor_cache(&self) -> &CursorCache {
+        &self.element_cache.cursor
+    }
 
-        Ok(())
+    pub const fn cursor_cache_mut(&mut self) -> &mut CursorCache {
+        &mut self.element_cache.cursor
     }
 
     pub fn resize(&mut self, size: Size<i32, Physical>) -> Result<(), SpyglassError> {
@@ -391,12 +459,13 @@ impl HostPresenter {
     ) -> Result<(), SpyglassError> {
         let mut elements = Vec::new();
 
-        if let Some(pos) = cursor_position {
-            elements.push(
-                self.element_cache
-                    .cursor
-                    .element(&mut self.renderer, pos, host_size)?,
-            );
+        if let Some(pos) = cursor_position
+            && let Some(cursor) = self
+                .element_cache
+                .cursor
+                .get(self.element_cache.cursor.active)
+        {
+            elements.push(cursor.element(&mut self.renderer, pos, host_size)?);
         }
 
         if !egui_data.is_empty() {
@@ -485,12 +554,10 @@ impl HostPresenter {
         }
 
         let mut elements = Vec::with_capacity(2);
-        if let Some(pos) = cursor_position {
-            elements.push(
-                self.element_cache
-                    .cursor
-                    .element(&mut self.renderer, pos, host_size)?,
-            );
+        if let Some(pos) = cursor_position
+            && let Some(cursor) = self.element_cache.cursor.get(CursorIcon::Default)
+        {
+            elements.push(cursor.element(&mut self.renderer, pos, host_size)?);
         }
         elements.push(self.render_egui_element(host_size.0, |egui| {
             egui.paint_ui(host_size.1.to_f64(), host_size.0, |ui| {
