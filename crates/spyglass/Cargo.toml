@@ -15,9 +15,9 @@ clap = { version = "4.6.10", features = ["derive"] }
 rgb.workspace = true
 rustix = { version = "1", features = ["fs", "mm", "net", "process"] }
 smithay = { workspace = true, features = [
-	"backend_drm",
-	"renderer_glow",
-	"wayland_frontend",
+  "backend_drm",
+  "renderer_glow",
+  "wayland_frontend",
 ] }
 x11rb = { version = "0.14.0", features = ["xkb", "xtest", "xfixes"] }
 tracing.workspace = true
@@ -25,9 +25,9 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 wayland-client = "0.31.15"
 wayland-egl = "0.32.11"
 wayland-protocols = { version = "0.32", features = [
-	"client",
-	"staging",
-	"unstable",
+  "client",
+  "staging",
+  "unstable",
 ] }
 xkbcommon = "0.9.0"
 miette = { workspace = true, features = ["fancy"] }
@@ -36,10 +36,10 @@ glow = "0.17.0"
 input-event-codes = "6.2.0"
 bitflags.workspace = true
 image = { version = "0.25.10", features = [
-	"jpeg",
-	"png",
-	"rayon",
-	"webp",
+  "jpeg",
+  "png",
+  "rayon",
+  "webp",
 ], default-features = false }
 xcursor = "0.3.12"
 fast_image_resize = { version = "6.2.0", features = ["image"] }
@@ -50,7 +50,7 @@ license-fetcher = "0.10.2"
 egui_extras = { version = "0.38.1", features = ["image"] }
 notify = { version = "9.0.0", default-features = false }
 rfd = { version = "0.18.0", default-features = false, features = [
-	"xdg-portal",
+  "xdg-portal",
 ] }
 pollster = "1.0.3"
 regex.workspace = true
