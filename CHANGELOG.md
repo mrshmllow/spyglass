@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Two different kind of Position Anchor comboboxes in visual editor having overlapping ID salt.
+- Fixed incorrectly bundling the sans font instead of the Mono font.
 
 ## [v0.3.0]
 
