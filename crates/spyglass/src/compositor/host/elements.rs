@@ -11,8 +11,8 @@ use crate::{
     },
     config::{SceneObject, resolved::resolve_rect},
 };
-use backend_kdl::schema::AnchorPosition;
-use cosmic_text::{Attrs, Metrics, Shaping};
+use backend_kdl::schema::{AnchorPosition, TextSpan};
+use cosmic_text::{Attrs, Color, Metrics, Shaping, Style, Weight};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -46,7 +46,7 @@ smithay::render_elements! {
 impl CachedText {
     fn rasterize(
         text_data: &mut TextData,
-        text: &str,
+        spans: &[TextSpan],
     ) -> Result<Option<MemoryRenderBuffer>, SpyglassError> {
         let metrics = Metrics::new(24.0, 40.0);
         let mut buffer = cosmic_text::Buffer::new(&mut text_data.font_system, metrics);
@@ -55,10 +55,28 @@ impl CachedText {
         buffer.set_size(None, None);
 
         buffer.set_rich_text(
-            [(
-                text,
-                Attrs::new().color(cosmic_text::Color::rgb(0xFF, 0x00, 0x00)),
-            )],
+            spans.iter().map(|span| {
+                (
+                    span.text.as_str(),
+                    Attrs::new()
+                        .color(Color::rgba(
+                            span.colour.r,
+                            span.colour.g,
+                            span.colour.b,
+                            span.colour.a,
+                        ))
+                        .weight(if span.bold {
+                            Weight::BOLD
+                        } else {
+                            Weight::NORMAL
+                        })
+                        .style(if span.italic {
+                            Style::Italic
+                        } else {
+                            Style::Normal
+                        }),
+                )
+            }),
             &attrs,
             Shaping::Advanced,
             None,
@@ -269,11 +287,11 @@ fn get_scene_element(arguments: GetSceneElementArguments) -> Result<(), Spyglass
 
             out.extend(elements.into_iter().map(Into::into));
         }
-        SceneObject::Text { place, text, .. } => {
-            let cached = match cache.texts.entry(text.clone()) {
+        SceneObject::Text { place, spans, .. } => {
+            let cached = match cache.texts.entry(spans.to_vec()) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(CachedText {
-                    buffer: CachedText::rasterize(text_data, text)?,
+                    buffer: CachedText::rasterize(text_data, spans)?,
                 }),
             };
 

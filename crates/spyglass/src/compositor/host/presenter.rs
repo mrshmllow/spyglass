@@ -1,3 +1,8 @@
+use crate::compositor::fit::retag;
+use crate::compositor::host::elements::{SpyglassRenderElement, collect_scene_elements};
+use crate::config::{DebugWindow, SceneObject};
+use crate::{ADWAITA_MONO_BYTES, ADWAITA_SANS_ITALIC_BYTES, ADWAITA_SANS_REGULAR_BYTES};
+use backend_kdl::schema::TextSpan;
 use cosmic_text::fontdb::Source;
 use cosmic_text::{FontSystem, SwashCache};
 use smithay::backend::renderer::element::Kind;
@@ -8,11 +13,6 @@ use smithay::backend::renderer::element::texture::{TextureBuffer, TextureRenderE
 use smithay::backend::renderer::utils::draw_render_elements;
 use std::num::NonZeroU32;
 use std::{collections::HashMap, ffi::c_void, path::PathBuf, sync::Arc};
-
-use crate::compositor::fit::retag;
-use crate::compositor::host::elements::{SpyglassRenderElement, collect_scene_elements};
-use crate::config::{DebugWindow, SceneObject};
-use crate::{ADWAITA_MONO_BYTES, ADWAITA_SANS_ITALIC_BYTES, ADWAITA_SANS_REGULAR_BYTES};
 
 use fast_image_resize::MulDiv;
 use glow::HasContext;
@@ -72,7 +72,7 @@ pub struct CachedText {
 
 pub struct ElementCache {
     pub images: HashMap<PathBuf, CachedImage>,
-    pub texts: HashMap<String, CachedText>,
+    pub texts: HashMap<Vec<TextSpan>, CachedText>,
     pub cursor: CachedCursor,
 }
 

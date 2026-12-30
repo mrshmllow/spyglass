@@ -2725,6 +2725,7 @@ dependencies = [
  "fast_image_resize",
  "glow 0.17.0",
  "hermes",
+ "hex_color",
  "image",
  "input-event-codes",
  "license-fetcher",

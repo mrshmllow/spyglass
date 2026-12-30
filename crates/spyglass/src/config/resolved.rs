@@ -7,7 +7,8 @@ use std::{
 
 use backend_kdl::schema::{
     ActionStatement, AnchorPosition, Component, ComponentId, ConfigDoc, Input, LayerId, LayerProps,
-    MAXIMUM_RESOLUTION_PX, NonNaNFinite, Position, Resolution, Scalar, State, Theme, WindowRule,
+    MAXIMUM_RESOLUTION_PX, NonNaNFinite, Position, Resolution, Scalar, State, TextSpan, Theme,
+    WindowRule,
 };
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
@@ -39,7 +40,7 @@ pub enum SceneObject {
     Text {
         depth: i32,
         place: Point<i32, Physical>,
-        text: String,
+        spans: Arc<Vec<TextSpan>>,
     },
 }
 
@@ -312,7 +313,7 @@ fn resolve_uses<'a, T: IntoIterator<Item = ComponentId>>(
         };
 
         match component {
-            Component::Image(_) | Component::Mirror(_) => {
+            Component::Image(_) | Component::Mirror(_) | Component::Text(_) => {
                 used_visuals.insert(id);
             }
             Component::WindowRule(rule) => {
@@ -450,18 +451,31 @@ fn resolve_objects(
                     dst,
                 });
             }
+            Some(Component::Text(text)) => {
+                let offset = Point::new(
+                    resolve_offset(text.place.x, canvas_size),
+                    resolve_offset(text.place.y, canvas_size),
+                );
+                let place = resolve_rect(
+                    Some(text.place.anchor),
+                    offset,
+                    Size::new(0, 0),
+                    canvas_size,
+                )
+                .loc;
+
+                objects.push(SceneObject::Text {
+                    depth: text.depth,
+                    place,
+                    spans: text.spans.clone(),
+                });
+            }
             Some(Component::WindowRule(_)) | None => {}
         }
     }
 
     let window_states =
         resolve_window_states(compiled, &state.windows, &matched_windows, &mut objects);
-
-    objects.push(SceneObject::Text {
-        depth: 10,
-        place: Point::new(100, 100),
-        text: "Hi".to_string(),
-    });
 
     objects.sort_by_key(SceneObject::sort_key);
     (objects, window_states)
