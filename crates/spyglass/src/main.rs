@@ -15,17 +15,17 @@ mod image_thread;
 mod ui;
 mod xkb_state;
 
-pub const ADWAITA_SANS_REGULAR_BYTES: &[u8; 879797] = include_bytes!(concat!(
+pub const ADWAITA_SANS_REGULAR_BYTES: &[u8; 879_797] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/fonts/adwaita/adwaita-sans/AdwaitaSans-Regular.ttf"
 ));
 
-pub const ADWAITA_SANS_ITALIC_BYTES: &[u8; 910352] = include_bytes!(concat!(
+pub const ADWAITA_SANS_ITALIC_BYTES: &[u8; 910_352] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/fonts/adwaita/adwaita-sans/AdwaitaSans-Italic.ttf"
 ));
 
-pub const ADWAITA_MONO_BYTES: &[u8; 1419152] = include_bytes!(concat!(
+pub const ADWAITA_MONO_BYTES: &[u8; 1_419_152] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/fonts/adwaita/adwaita-mono/AdwaitaMono-Regular.ttf"
 ));
