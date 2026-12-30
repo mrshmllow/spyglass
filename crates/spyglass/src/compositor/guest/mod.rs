@@ -1087,24 +1087,6 @@ impl Guest {
         self.set_keyboard_focus(main, s2);
     }
 
-    pub(crate) fn handle_x11_cursor_changed(&mut self, name: Option<&str>) {
-        let icon = name
-            .and_then(|name| {
-                let icon = cursor_icon_from_name(name);
-                if icon.is_none() {
-                    debug!(
-                        %name,
-                        "unrecognised x11 cursor name, falling back to default"
-                    );
-                }
-                icon
-            })
-            .unwrap_or(CursorIcon::Default);
-
-        debug!(?name, ?icon, "x11 cursor changed");
-        self.requests.push(GuestRequest::SetCursorIcon(icon));
-    }
-
     pub(crate) fn set_x11_bridge(&mut self, bridge: X11Bridge) {
         self.x11_bridge = Some(bridge);
     }
@@ -1311,21 +1293,11 @@ impl SeatHandler for Guest {
         match image {
             CursorImageStatus::Hidden => {}
             CursorImageStatus::Named(cursor_icon) => {
-                debug!(?cursor_icon, "guest requested named cursor");
                 self.requests.push(GuestRequest::SetCursorIcon(cursor_icon));
             }
-            CursorImageStatus::Surface(surface) => {
-                let is_xwayland = self
-                    .display
-                    .get_client(surface.id())
-                    .ok()
-                    .and_then(|c| c.get_data::<ServerClient>().map(|d| d.is_xwayland))
-                    .unwrap_or(false);
-
-                if !is_xwayland {
-                    self.requests
-                        .push(GuestRequest::SetCursorIcon(CursorIcon::Default));
-                }
+            CursorImageStatus::Surface(..) => {
+                self.requests
+                    .push(GuestRequest::SetCursorIcon(CursorIcon::Default));
             }
         }
     }
@@ -1682,54 +1654,6 @@ impl ClientData for ServerClient {
             "connection ended"
         );
     }
-}
-
-fn cursor_icon_from_name(name: &str) -> Option<CursorIcon> {
-    const ALL_ICONS: &[CursorIcon] = &[
-        CursorIcon::Default,
-        CursorIcon::ContextMenu,
-        CursorIcon::Help,
-        CursorIcon::Pointer,
-        CursorIcon::Progress,
-        CursorIcon::Wait,
-        CursorIcon::Cell,
-        CursorIcon::Crosshair,
-        CursorIcon::Text,
-        CursorIcon::VerticalText,
-        CursorIcon::Alias,
-        CursorIcon::Copy,
-        CursorIcon::Move,
-        CursorIcon::NoDrop,
-        CursorIcon::NotAllowed,
-        CursorIcon::Grab,
-        CursorIcon::Grabbing,
-        CursorIcon::EResize,
-        CursorIcon::NResize,
-        CursorIcon::NeResize,
-        CursorIcon::NwResize,
-        CursorIcon::SResize,
-        CursorIcon::SeResize,
-        CursorIcon::SwResize,
-        CursorIcon::WResize,
-        CursorIcon::EwResize,
-        CursorIcon::NsResize,
-        CursorIcon::NeswResize,
-        CursorIcon::NwseResize,
-        CursorIcon::ColResize,
-        CursorIcon::RowResize,
-        CursorIcon::AllScroll,
-        CursorIcon::ZoomIn,
-        CursorIcon::ZoomOut,
-    ];
-
-    if let Ok(icon) = name.parse::<CursorIcon>() {
-        return Some(icon);
-    }
-
-    ALL_ICONS
-        .iter()
-        .copied()
-        .find(|icon| icon.alt_names().contains(&name))
 }
 
 const fn wayland_client_axis_to_smithay_axis(

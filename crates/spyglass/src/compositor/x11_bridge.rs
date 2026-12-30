@@ -7,7 +7,7 @@ use tracing::{debug, error, warn};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::errors::ConnectionError;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
-use x11rb::protocol::{Event, xfixes, xkb, xproto, xtest};
+use x11rb::protocol::{Event, xkb, xproto, xtest};
 use x11rb::rust_connection::RustConnection;
 
 use crate::error::SpyglassError;
@@ -15,11 +15,6 @@ use crate::error::SpyglassError;
 const XKB_SET_GEOMETRY_OPCODE: u8 = 20;
 const CONNECT_RETRIES: u32 = 50;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(50);
-
-pub enum X11BridgeEvent {
-    Connected(X11Bridge),
-    CursorChanged(Option<String>),
-}
 
 #[derive(Clone)]
 pub struct X11Bridge {
@@ -35,7 +30,7 @@ pub struct X11Bridge {
 /// them otherwise.
 impl X11Bridge {
     /// Connects to `display` on a thread and runs the event loop.
-    pub fn spawn(display: String) -> Result<Channel<X11BridgeEvent>, SpyglassError> {
+    pub fn spawn(display: String) -> Result<Channel<Self>, SpyglassError> {
         let (tx, rx) = channel::channel();
 
         std::thread::Builder::new()
@@ -53,11 +48,11 @@ impl X11Bridge {
                     error!(?err, "failed to set initial minimal xkb geometry");
                 }
 
-                if tx.send(X11BridgeEvent::Connected(bridge.clone())).is_err() {
+                if tx.send(bridge.clone()).is_err() {
                     return;
                 }
 
-                bridge.run_event_loop(&tx);
+                bridge.run_event_loop();
             })?;
 
         Ok(rx)
@@ -114,20 +109,6 @@ impl X11Bridge {
         )?
         .check()?;
 
-        if xfixes::query_version(&conn, 2, 0).is_ok_and(|cookie| cookie.reply().is_ok()) {
-            match xfixes::select_cursor_input(&conn, root, xfixes::CursorNotifyMask::DISPLAY_CURSOR)
-            {
-                Ok(cookie) => {
-                    if let Err(err) = cookie.check() {
-                        warn!(?err, "failed to subscribe to xfixes cursor notifications");
-                    }
-                }
-                Err(err) => warn!(?err, "failed to send xfixes select_cursor_input"),
-            }
-        } else {
-            warn!("xfixes extension unavailable! x11 cursor icons will not update");
-        }
-
         Ok(Self {
             conn: Arc::new(conn),
             root,
@@ -136,7 +117,7 @@ impl X11Bridge {
         })
     }
 
-    fn run_event_loop(&self, tx: &channel::Sender<X11BridgeEvent>) {
+    fn run_event_loop(&self) {
         loop {
             let event = match self.conn.wait_for_event() {
                 Ok(event) => event,
@@ -147,16 +128,12 @@ impl X11Bridge {
             };
 
             let mut needs_geometry = should_reapply_geometry(&event);
-            let mut cursor_atom = cursor_notify_atom(&event);
 
             // Combine many notifications into a single iteration of the outer loop
             loop {
                 match self.conn.poll_for_event() {
                     Ok(Some(extra)) => {
                         needs_geometry |= should_reapply_geometry(&extra);
-                        if let Some(atom) = cursor_notify_atom(&extra) {
-                            cursor_atom = Some(atom);
-                        }
                     }
                     Ok(None) => break,
                     Err(err) => {
@@ -173,42 +150,6 @@ impl X11Bridge {
                     .set_minimal_geometry()
                     .inspect_err(|err| warn!(?err, "failed to re-apply minimal xkb geometry"));
             }
-
-            if let Some(atom) = cursor_atom {
-                let name = self.resolve_atom_name(atom);
-                if tx.send(X11BridgeEvent::CursorChanged(name)).is_err() {
-                    return;
-                }
-            }
-        }
-    }
-
-    fn resolve_atom_name(&self, atom: u32) -> Option<String> {
-        if atom == 0 {
-            return None;
-        }
-
-        let cookie = match self.conn.get_atom_name(atom) {
-            Ok(cookie) => cookie,
-            Err(err) => {
-                warn!(?err, atom, "failed to request x11 cursor atom name");
-                return None;
-            }
-        };
-
-        let reply = match cookie.reply() {
-            Ok(reply) => reply,
-            Err(err) => {
-                warn!(?err, atom, "failed to get x11 cursor atom name");
-                return None;
-            }
-        };
-
-        let name = String::from_utf8_lossy(&reply.name);
-        if name.is_empty() {
-            None
-        } else {
-            Some(name.into_owned())
         }
     }
 
@@ -239,13 +180,6 @@ impl X11Bridge {
         self.conn.flush()?;
 
         Ok(())
-    }
-}
-
-const fn cursor_notify_atom(event: &Event) -> Option<u32> {
-    match event {
-        Event::XfixesCursorNotify(ev) => Some(ev.name),
-        _ => None,
     }
 }
 
