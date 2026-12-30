@@ -525,6 +525,9 @@ impl VisualEditor {
                 preview_dirty |= Self::rule_position(ui, &mut rule.place, &mut rule.opacity);
                 preview_dirty |= Self::rule_match(ui, &mut rule.r#match);
             }
+            Component::Text(_) => {
+                // todo
+            }
         }
 
         preview_dirty

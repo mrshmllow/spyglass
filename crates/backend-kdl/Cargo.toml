@@ -5,7 +5,7 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
-hex_color = "3.0.0"
+hex_color.workspace = true
 miette.workspace = true
 regex.workspace = true
 thiserror.workspace = true

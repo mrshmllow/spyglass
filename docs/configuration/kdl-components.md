@@ -89,3 +89,17 @@ window-rule "ninb" depth=10 {
     opacity 0.9
 }
 ```
+
+## Text
+
+Overlay text.
+
+```kdl title="~/.config/spyglass/config.kdl"
+text "some-text" depth=1 {
+    span "Title: " bold=#true
+    span "42%" color="#ff8800"
+    span " (italic text)" italic=#true
+
+    place anchor="bottom-right" x=-10 y=-10
+}
+```

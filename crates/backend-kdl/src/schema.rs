@@ -175,10 +175,10 @@ impl FromKdlValue for AnchorPosition {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Position {
+pub struct Position<T = i32> {
     pub anchor: AnchorPosition,
-    pub x: i32,
-    pub y: i32,
+    pub x: T,
+    pub y: T,
 }
 
 #[derive(Debug, Clone)]
@@ -218,6 +218,22 @@ pub struct WindowRule {
     pub r#match: WindowMatch,
     pub place: Position,
     pub opacity: f32,
+    pub depth: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Hash, Eq)]
+pub struct TextSpan {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub colour: HexColor,
+}
+
+#[derive(Debug, Clone)]
+pub struct Text {
+    pub name: Arc<String>,
+    pub place: Position<Scalar<i32>>,
+    pub spans: Arc<Vec<TextSpan>>,
     pub depth: i32,
 }
 
@@ -334,6 +350,7 @@ pub enum Component {
     Image(Image),
     Mirror(Mirror),
     WindowRule(WindowRule),
+    Text(Text),
 }
 
 impl Component {
@@ -342,6 +359,7 @@ impl Component {
             Self::Image(image) => &mut image.name,
             Self::Mirror(mirror) => &mut mirror.name,
             Self::WindowRule(window_rule) => &mut window_rule.name,
+            Self::Text(text) => &mut text.name,
         }
     }
 
@@ -351,6 +369,7 @@ impl Component {
             Self::Image(image) => image.depth,
             Self::Mirror(mirror) => mirror.depth,
             Self::WindowRule(window_rule) => window_rule.depth,
+            Self::Text(text) => text.depth,
         }
     }
 
@@ -359,6 +378,7 @@ impl Component {
             Self::Image(image) => image.depth = depth,
             Self::Mirror(mirror) => mirror.depth = depth,
             Self::WindowRule(window_rule) => window_rule.depth = depth,
+            Self::Text(text) => text.depth = depth,
         }
     }
 }
@@ -484,6 +504,16 @@ fn parse_position(node: &KdlNode) -> Result<Position, LocatedError> {
     let anchor = r.opt_prop("anchor")?.unwrap_or_default();
     let x = r.prop("x")?;
     let y = r.prop("y")?;
+
+    r.finish()?;
+    Ok(Position { anchor, x, y })
+}
+
+fn parse_scalar_position(node: &KdlNode) -> Result<Position<Scalar<i32>>, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let anchor = r.opt_prop("anchor")?.unwrap_or_default();
+    let x = parse_dimension(r.prop_entry("x")?)?;
+    let y = parse_dimension(r.prop_entry("y")?)?;
 
     r.finish()?;
     Ok(Position { anchor, x, y })
@@ -624,6 +654,51 @@ fn parse_window_rule(node: &KdlNode) -> Result<WindowRule, LocatedError> {
         r#match: r#match.ok_or_else(|| missing_child(node, "match"))?,
         place: anchor.ok_or_else(|| missing_child(node, "place"))?,
         opacity: opacity.unwrap_or(1.0),
+    })
+}
+
+fn parse_text_span(node: &KdlNode) -> Result<TextSpan, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let text = r.arg("text")?;
+    let bold = r.opt_prop("bold")?.unwrap_or(false);
+    let italic = r.opt_prop("italic")?.unwrap_or(false);
+    let colour = r.opt_prop("color")?.unwrap_or(HexColor {
+        r: 0xFF,
+        g: 0xFF,
+        b: 0xFF,
+        a: 0xFF,
+    });
+
+    r.finish()?;
+    Ok(TextSpan {
+        text,
+        bold,
+        italic,
+        colour,
+    })
+}
+
+fn parse_text(node: &KdlNode) -> Result<Text, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let name = r.arg("name")?;
+    let depth = r.opt_prop("depth")?.unwrap_or(0);
+    let mut spans = Vec::new();
+    let mut place = None;
+
+    for child in r.children() {
+        match child.name().value() {
+            "span" => spans.push(parse_text_span(child)?),
+            "place" => set_once(&mut place, child, parse_scalar_position(child)?)?,
+            _ => return Err(unknown_node(child)),
+        }
+    }
+
+    r.finish()?;
+    Ok(Text {
+        name,
+        depth,
+        spans: spans.into(),
+        place: place.ok_or_else(|| missing_child(node, "place"))?,
     })
 }
 
@@ -997,6 +1072,10 @@ fn collect_top_level_nodes(doc: &KdlDocument) -> Result<TopLevelNodes<'_>, Locat
             "window-rule" => {
                 let rule = parse_window_rule(node)?;
                 push_component(rule.name.clone(), Component::WindowRule(rule), node)?;
+            }
+            "text" => {
+                let text = parse_text(node)?;
+                push_component(text.name.clone(), Component::Text(text), node)?;
             }
             "layer" => top.layer_nodes.push(node),
             "while" => top.while_nodes.push(node),
@@ -1504,6 +1583,12 @@ layer "wide" { }
             r#"theme cursor-theme="Adwaita" cursor-icon="" cursor-size=24"#,
             r#"theme cursor-theme="Adwaita" cursor-icon="default" cursor-size=0"#,
             r#"theme cursor-theme="Adwaita" cursor-icon="default" cursor-size=1000"#,
+            r#"text "bad" { span "hi" }"#,
+            "text \"bad\" {\n    place x=0 y=0\n    place x=1 y=1\n}",
+            r#"text "bad" { place x=0 y=0 w=10 }"#,
+            r#"text "bad" { span "hi" color="nope"; place x=0 y=0 }"#,
+            r#"text "bad" { span bold=#true; place x=0 y=0 }"#,
+            r#"text "bad" { bogus; place x=0 y=0 }"#,
         ];
 
         for src in cases {
@@ -1773,5 +1858,74 @@ action "a" {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn text_component() {
+        let src = r##"
+text "some-text" depth=1 {
+    span "Title: " bold=#true
+    span "42%" color="#ff8800"
+    span " (italic text)" italic=#true
+
+    place anchor="bottom-right" x=-10 y=(h%)-10
+}
+
+use "some-text"
+"##;
+
+        let doc: ConfigDoc = parse_config(src, "text.kdl".into()).unwrap();
+        let nf = |v: f64| NonNaNFinite::try_from(v).unwrap();
+
+        assert_matches!(
+            doc.components.as_slice(),
+            [Component::Text(Text {
+                name,
+                depth: 1,
+                place: Position {
+                    anchor: AnchorPosition::BottomRight,
+                    x: Scalar::Px(-10),
+                    y: Scalar::HPercent(y),
+                },
+                spans,
+            })] if **name == "some-text"
+                && *y == nf(-10.0)
+                && spans.as_slice() == [
+                    TextSpan {
+                        text: "Title: ".to_string(),
+                        bold: true,
+                        italic: false,
+                        colour: HexColor {
+                            r: 0xFF,
+                            g: 0xFF,
+                            b: 0xFF,
+                            a: 0xFF,
+                        },
+                    },
+                    TextSpan {
+                        text: "42%".to_string(),
+                        bold: false,
+                        italic: false,
+                        colour: HexColor {
+                            r: 0xFF,
+                            g: 0x88,
+                            b: 0x00,
+                            a: 0xFF,
+                        },
+                    },
+                    TextSpan {
+                        text: " (italic text)".to_string(),
+                        bold: false,
+                        italic: true,
+                        colour: HexColor {
+                            r: 0xFF,
+                            g: 0xFF,
+                            b: 0xFF,
+                            a: 0xFF,
+                        },
+                    },
+                ]
+        );
+        assert_matches!(doc.base.uses.as_slice(), [ComponentId(0)]);
     }
 }

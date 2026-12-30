@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Text components with rich (color, bold, italic) spans.
+
 ### Fixed
 
 - Two different kind of Position Anchor comboboxes in visual editor having overlapping ID salt.
@@ -14,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed not reading `XCURSOR_THEME` and `XCURSOR_SIZE` before falling back in cursor loading.
 - Fixed not bounding cursor-icon size.
 - Fixed not rejecting empty cursor theme / icon strings.
+
+### Changed
+
+- Rewritten presentation code to use Smithay elements rather than juggling raw Gles textures.
 
 ## [v0.3.0]
 
