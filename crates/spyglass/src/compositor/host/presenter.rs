@@ -5,13 +5,13 @@ use crate::{ADWAITA_MONO_BYTES, ADWAITA_SANS_ITALIC_BYTES, ADWAITA_SANS_REGULAR_
 use backend_kdl::schema::TextSpan;
 use cosmic_text::fontdb::Source;
 use cosmic_text::{FontSystem, SwashCache};
-use smithay::input::pointer::CursorIcon;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::element::memory::{
     MemoryRenderBuffer, MemoryRenderBufferRenderElement,
 };
 use smithay::backend::renderer::element::texture::{TextureBuffer, TextureRenderElement};
 use smithay::backend::renderer::utils::draw_render_elements;
+use smithay::input::pointer::CursorIcon;
 use std::num::NonZeroU32;
 use std::{
     collections::HashMap,

@@ -21,7 +21,7 @@ use wayland_client::{Connection, globals::registry_queue_init};
 
 use crate::compositor::pointer::RelativeMotionScaler;
 use crate::compositor::satellite::Satellite;
-use crate::compositor::x11_bridge::X11Bridge;
+use crate::compositor::x11_bridge::{X11Bridge, X11BridgeEvent};
 use crate::compositor::{app::App, guest::Guest, host::Host};
 use crate::config::ConfigEngine;
 use crate::error::SpyglassError;
@@ -113,12 +113,7 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
     app.set_display_name(&display_name);
 
     let x11_channel = X11Bridge::spawn(satellite.display_name())?;
-    handle.insert_source(x11_channel, |event, (), app| {
-        if let calloop::channel::Event::Msg(bridge) = event {
-            info!("x11 bridge connected");
-            app.guest.set_x11_bridge(bridge);
-        }
-    })?;
+    handle.insert_source(x11_channel, handle_x11_bridge_event)?;
 
     app.satellite = Some(satellite);
 
@@ -155,6 +150,24 @@ pub fn run(config: ConfigEngine, arguments: &[String]) -> miette::Result<(), Spy
     event_loop.run(None, &mut app, app::App::after_dispatch)?;
 
     Ok(())
+}
+
+fn handle_x11_bridge_event(
+    event: calloop::channel::Event<X11BridgeEvent>,
+    (): &mut (),
+    app: &mut app::App,
+) {
+    if let calloop::channel::Event::Msg(msg) = event {
+        match msg {
+            X11BridgeEvent::Connected(bridge) => {
+                info!("x11 bridge connected");
+                app.guest.set_x11_bridge(bridge);
+            }
+            X11BridgeEvent::CursorChanged(name) => {
+                app.guest.handle_x11_cursor_changed(name.as_deref());
+            }
+        }
+    }
 }
 
 /// Gets `XDG_SESSION_TYPE` and falls back to wayland if it's unknown
