@@ -19,6 +19,7 @@ use crate::de::{
 use crate::types::LocatedError;
 
 const OPACITY_RANGE: RangeInclusive<f32> = 0.0..=1.0;
+const CURSOR_SIZE_RANGE: RangeInclusive<u32> = 1..=512;
 pub const MAXIMUM_RESOLUTION_PX: u32 = 16384;
 
 bitflags! {
@@ -425,9 +426,46 @@ fn parse_partial_input(node: &KdlNode) -> Result<PartialInput, LocatedError> {
 fn parse_partial_theme(node: &KdlNode) -> Result<PartialTheme, LocatedError> {
     let mut r = NodeReader::new(node)?;
     let background = r.opt_prop("background")?;
-    let cursor_theme = r.opt_prop("cursor-theme")?;
-    let cursor_icon = r.opt_prop("cursor-icon")?;
-    let cursor_size = r.opt_prop("cursor-size")?;
+    let cursor_theme = if let Some(entry) = r.opt_prop_entry("cursor-theme") {
+        let theme: String = decode_value(entry)?;
+
+        if theme.trim().is_empty() {
+            return Err(LocatedError::new(
+                format!("theme {theme:?} is empty"),
+                entry.span(),
+            ));
+        }
+
+        Some(theme)
+    } else {
+        None
+    };
+    let cursor_icon = if let Some(entry) = r.opt_prop_entry("cursor-icon") {
+        let icon: String = decode_value(entry)?;
+
+        if icon.trim().is_empty() {
+            return Err(LocatedError::new(
+                format!("icon {cursor_theme:?} is empty"),
+                entry.span(),
+            ));
+        }
+
+        Some(icon)
+    } else {
+        None
+    };
+    let cursor_size = if let Some(entry) = r.opt_prop_entry("cursor-size") {
+        let size: u32 = decode_value(entry)?;
+        if !(CURSOR_SIZE_RANGE).contains(&size) {
+            return Err(LocatedError::new(
+                "cursor-size must be within range {CURSOR_SIZE_RANGE}",
+                entry.span(),
+            ));
+        }
+        Some(size)
+    } else {
+        None
+    };
     r.finish()?;
 
     Ok(PartialTheme {
@@ -1459,6 +1497,10 @@ layer "wide" { }
             r#"on "startup" { spawn "java" { child } }"#,
             r"resolution w=1920 h=16385",
             r"resolution w=16385 h=1080",
+            r#"theme cursor-theme="" cursor-icon="default" cursor-size=24"#,
+            r#"theme cursor-theme="Adwaita" cursor-icon="" cursor-size=24"#,
+            r#"theme cursor-theme="Adwaita" cursor-icon="default" cursor-size=0"#,
+            r#"theme cursor-theme="Adwaita" cursor-icon="default" cursor-size=1000"#,
         ];
 
         for src in cases {

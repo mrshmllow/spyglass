@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Two different kind of Position Anchor comboboxes in visual editor having overlapping ID salt.
 - Fixed incorrectly bundling the sans font instead of the Mono font.
 - Fixed not reading `XCURSOR_THEME` and `XCURSOR_SIZE` before falling back in cursor loading.
+- Fixed not bounding cursor-icon size.
+- Fixed not rejecting empty cursor theme / icon strings.
 
 ## [v0.3.0]
 
