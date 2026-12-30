@@ -1,11 +1,17 @@
 use std::num::NonZeroU32;
-use std::{collections::HashMap, ffi::c_void, path::Path, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, ffi::c_void, path::PathBuf, sync::Arc};
 
-use backend_kdl::schema::AnchorPosition;
-use cosmic_text::{Attrs, FontSystem, Metrics, Shaping, SwashCache};
-use tiny_skia::{Paint, Pixmap, Rect};
+use cosmic_text::{FontSystem, SwashCache};
+use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::element::memory::{
+    MemoryRenderBuffer, MemoryRenderBufferRenderElement,
+};
+use smithay::backend::renderer::element::texture::{TextureBuffer, TextureRenderElement};
+use smithay::backend::renderer::utils::draw_render_elements;
 
-use crate::config::{DebugWindow, SceneObject, resolved::resolve_rect};
+use crate::compositor::fit::retag;
+use crate::compositor::host::elements::{SpyglassRenderElement, collect_scene_elements};
+use crate::config::{DebugWindow, SceneObject};
 
 use fast_image_resize::MulDiv;
 use glow::HasContext;
@@ -18,10 +24,8 @@ use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
 use smithay::backend::renderer::gles::GlesTexture;
-use smithay::backend::renderer::glow::{GlowFrame, GlowRenderer};
-use smithay::backend::renderer::{
-    Bind, Color32F, Frame, ImportMem, Offscreen, Renderer, Texture, TextureFilter,
-};
+use smithay::backend::renderer::glow::GlowRenderer;
+use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer, TextureFilter};
 use smithay::egl_platform;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Size, Transform};
 use tracing::{trace, warn};
@@ -31,19 +35,18 @@ use wayland_egl::WlEglSurface;
 
 use crate::compositor::APP_ID;
 use crate::compositor::colour::premultiply_alpha;
-use crate::compositor::fit::Fit;
-use crate::compositor::guest::{OverlayQuad, OverlayTextures};
+use crate::compositor::guest::OverlayTextures;
 use crate::compositor::host::egui_state::EguiContext;
 use crate::error::SpyglassError;
 use crate::image_thread::LoadImageResult;
 
 #[derive(Default)]
-struct CachedImage {
+pub struct CachedImage {
     /// when a newer generation comes, we should forget the old texture
     generation: u64,
 
     /// `None` if loading failed or has not produced a texture yet.
-    texture: Option<(Size<u32, Logical>, GlesTexture)>,
+    pub buffer: Option<(Size<u32, Logical>, MemoryRenderBuffer)>,
 }
 
 pub struct CursorImage {
@@ -54,11 +57,22 @@ pub struct CursorImage {
     pub pixels: RgbaImage,
 }
 
-struct CursorTexture {
+pub struct CachedCursor {
     hotspot: Point<u32, Logical>,
     base_size: u32,
     loaded_size: u32,
-    texture: GlesTexture,
+    size: Size<i32, Buffer>,
+    buffer: MemoryRenderBuffer,
+}
+
+pub struct CachedText {
+    pub buffer: Option<MemoryRenderBuffer>,
+}
+
+pub struct ElementCache {
+    pub images: HashMap<PathBuf, CachedImage>,
+    pub texts: HashMap<String, CachedText>,
+    pub cursor: CachedCursor,
 }
 
 // used to host the visual editor
@@ -68,13 +82,15 @@ pub struct OffscreenTarget {
     size: Size<i32, Physical>,
 }
 
-pub struct TextTexture {
-    texture: Option<GlesTexture>,
+pub struct EguiTarget {
+    texture: GlesTexture,
+    buffer: TextureBuffer<GlesTexture>,
+    size: Size<i32, Physical>,
 }
 
-struct TextData {
-    font_system: FontSystem,
-    swash_cache: SwashCache,
+pub struct TextData {
+    pub font_system: FontSystem,
+    pub swash_cache: SwashCache,
 }
 
 pub struct HostPresenter {
@@ -86,15 +102,13 @@ pub struct HostPresenter {
     /// device the renderer allocates on
     pub(crate) main_device: Option<u64>,
 
-    image_textures: HashMap<PathBuf, CachedImage>,
-    text_textures: HashMap<String, TextTexture>,
+    element_cache: ElementCache,
 
     /// number of images the loader has queued for decoding
     pending: usize,
 
-    cursor: CursorTexture,
-
     pub egui_context: EguiContext,
+    egui_target: Option<EguiTarget>,
 
     text_data: TextData,
 }
@@ -163,26 +177,113 @@ impl HostPresenter {
             })
         });
 
-        let cursor = import_cursor_texture(&mut renderer, cursor)?;
+        let cursor = CachedCursor::new(cursor)?;
 
         let egui_context = EguiContext::new(Arc::clone(&glow_context))?;
 
         Ok(Self {
             offscreen: None,
+            egui_target: None,
             gl: glow_context,
-            cursor,
             egl_surface,
             renderer,
             main_device,
-            image_textures: HashMap::new(),
             pending: 0,
             egui_context,
-            text_textures: HashMap::new(),
+            element_cache: ElementCache {
+                images: HashMap::new(),
+                texts: HashMap::new(),
+                cursor,
+            },
             text_data: TextData {
                 font_system: FontSystem::new(),
                 swash_cache: SwashCache::new(),
             },
         })
+    }
+
+    fn clear_egui_target(&mut self) -> Result<(), SpyglassError> {
+        if let Some(old) = self.egui_target.take() {
+            drop(old);
+
+            self.renderer.cleanup_texture_cache()?;
+        }
+
+        Ok(())
+    }
+
+    fn ensure_egui_target(&mut self, size: Size<i32, Physical>) -> Result<(), SpyglassError> {
+        if self
+            .egui_target
+            .as_ref()
+            .is_some_and(|target| target.size == size)
+        {
+            return Ok(());
+        }
+
+        self.clear_egui_target()?;
+
+        let texture: GlesTexture = Offscreen::<GlesTexture>::create_buffer(
+            &mut self.renderer,
+            Fourcc::Abgr8888,
+            retag(size),
+        )?;
+
+        let buffer = TextureBuffer::from_texture(
+            &self.renderer,
+            texture.clone(),
+            1,
+            Transform::Flipped180,
+            None,
+        );
+
+        self.egui_target = Some(EguiTarget {
+            texture,
+            buffer,
+            size,
+        });
+
+        Ok(())
+    }
+
+    fn render_egui_element(
+        &mut self,
+        size: Size<i32, Physical>,
+        paint: impl FnOnce(&mut EguiContext),
+    ) -> Result<SpyglassRenderElement, SpyglassError> {
+        self.ensure_egui_target(size)?;
+
+        let render_result: Result<(), SpyglassError> = (|| {
+            let egui_target = self.egui_target.as_mut().expect("egui target just ensured");
+            let mut target = self.renderer.bind(&mut egui_target.texture)?;
+            let mut frame =
+                self.renderer
+                    .render(&mut target, egui_target.size, Transform::Normal)?;
+
+            let damage = [Rectangle::from_size(egui_target.size)];
+            frame.clear(Color32F::new(0.0, 0.0, 0.0, 0.0), &damage)?;
+
+            paint(&mut self.egui_context);
+
+            frame.finish().map(drop).map_err(Into::into)
+        })();
+
+        if let Err(err) = render_result {
+            let _ = self.clear_egui_target();
+            return Err(err);
+        }
+
+        let egui_target = self.egui_target.as_ref().expect("egui target just ensured");
+
+        Ok(TextureRenderElement::from_texture_buffer(
+            Point::from((0.0, 0.0)),
+            &egui_target.buffer,
+            Some(1.0),
+            None,
+            None,
+            Kind::Unspecified,
+        )
+        .into())
     }
 
     fn clear_offscreen(&mut self) -> Result<(), SpyglassError> {
@@ -192,28 +293,6 @@ impl HostPresenter {
 
             self.renderer.cleanup_texture_cache()?;
             self.egui_context.painter.free_texture(egui_id);
-        }
-
-        Ok(())
-    }
-
-    pub(crate) fn ensure_text_textures(
-        &mut self,
-        objects: &[SceneObject],
-    ) -> Result<(), SpyglassError> {
-        for obj in objects {
-            let SceneObject::Text { text, .. } = obj else {
-                continue;
-            };
-
-            if self.text_textures.contains_key(text) {
-                continue;
-            }
-
-            let texture = rasterize_text_texture(&mut self.renderer, &mut self.text_data, text)?;
-
-            self.text_textures
-                .insert(text.clone(), TextTexture { texture });
         }
 
         Ok(())
@@ -275,13 +354,16 @@ impl HostPresenter {
     }
 
     pub fn load_cursor(&mut self, cursor: CursorImage) -> Result<(), SpyglassError> {
-        self.cursor = import_cursor_texture(&mut self.renderer, cursor)?;
+        self.element_cache.cursor = CachedCursor::new(cursor)?;
 
         Ok(())
     }
 
-    pub fn resize(&self, size: Size<i32, Physical>) {
+    pub fn resize(&mut self, size: Size<i32, Physical>) -> Result<(), SpyglassError> {
         self.egl_surface.resize(size.w, size.h, 0, 0);
+        self.clear_egui_target()?;
+
+        Ok(())
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -293,11 +375,34 @@ impl HostPresenter {
         host_size: (Size<i32, Physical>, Size<i32, Logical>),
         objects: &[SceneObject],
         bg_colour: Rgb<u8>,
-        textures: &OverlayTextures,
+        textures: OverlayTextures,
         egui_data: &[DebugWindow],
         cursor_position: Option<Point<f64, Logical>>,
     ) -> Result<(), SpyglassError> {
-        self.ensure_text_textures(objects)?;
+        let mut elements = Vec::new();
+
+        if let Some(pos) = cursor_position {
+            elements.push(
+                self.element_cache
+                    .cursor
+                    .element(&mut self.renderer, pos, host_size)?,
+            );
+        }
+
+        if !egui_data.is_empty() {
+            elements.push(self.render_egui_element(host_size.0, |egui| {
+                egui.render_config_egui(host_size.1.to_f64(), host_size.0, egui_data);
+            })?);
+        }
+
+        elements.extend(collect_scene_elements(
+            &mut self.renderer,
+            host_size.0,
+            objects,
+            textures,
+            &mut self.element_cache,
+            &mut self.text_data,
+        )?);
 
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
@@ -306,28 +411,16 @@ impl HostPresenter {
                 self.renderer
                     .render(&mut target, host_size.0, Transform::Flipped180)?;
 
-            render_scene_to_frame(
-                &mut frame,
-                host_size,
-                objects,
-                bg_colour,
-                textures,
-                &self.image_textures,
-                &self.text_textures,
-            )?;
+            let damage = [Rectangle::from_size(host_size.0)];
 
-            if !egui_data.is_empty() {
-                self.egui_context
-                    .render_config_egui(host_size.1.to_f64(), host_size.0, egui_data);
-            }
+            frame.clear(to_color(bg_colour), &damage)?;
 
-            if let Some(cursor_pos) = cursor_position {
-                draw_cursor_quad(&mut frame, &self.cursor, cursor_pos, host_size)?;
-            }
+            draw_render_elements(&mut frame, 1.0, &elements, &damage)?;
 
             drop(frame.finish()?);
         }
 
+        drop(elements);
         drop(target);
 
         self.commit_egl_frame(surface, qh, request_frame)
@@ -342,34 +435,37 @@ impl HostPresenter {
         host_size: (Size<i32, Physical>, Size<i32, Logical>),
         objects: &[SceneObject],
         bg_colour: Rgb<u8>,
-        textures: &OverlayTextures,
+        textures: OverlayTextures,
         cursor_position: Option<Point<f64, Logical>>,
         mut build_ui: impl FnMut(&mut egui::Ui, egui::TextureId, Size<i32, Physical>),
     ) -> Result<(), SpyglassError> {
-        self.ensure_text_textures(objects)?;
-
         let (offscreen_egui_id, offscreen_size) = {
             let offscreen = self.ensure_offscreen(host_size.0)?;
             (offscreen.egui_id, offscreen.size)
         };
 
         let offscreen_result: Result<(), SpyglassError> = (|| {
+            let scene_elements = collect_scene_elements(
+                &mut self.renderer,
+                host_size.0,
+                objects,
+                textures,
+                &mut self.element_cache,
+                &mut self.text_data,
+            )?;
+
             let offscreen = self.offscreen.as_mut().expect("offscreen just ensured");
             let mut target = self.renderer.bind(&mut offscreen.texture)?;
             let mut frame = self
                 .renderer
                 .render(&mut target, offscreen_size, Transform::Normal)?;
 
-            render_scene_to_frame(
-                &mut frame,
-                host_size,
-                objects,
-                bg_colour,
-                textures,
-                &self.image_textures,
-                &self.text_textures,
-            )?;
+            let damage = [Rectangle::from_size(offscreen_size)];
 
+            frame.clear(to_color(bg_colour), &damage)?;
+            draw_render_elements(&mut frame, 1.0, &scene_elements, &damage)?;
+
+            drop(scene_elements);
             frame.finish().map(drop).map_err(Into::into)
         })();
 
@@ -378,6 +474,20 @@ impl HostPresenter {
             return Err(err);
         }
 
+        let mut elements = Vec::with_capacity(2);
+        if let Some(pos) = cursor_position {
+            elements.push(
+                self.element_cache
+                    .cursor
+                    .element(&mut self.renderer, pos, host_size)?,
+            );
+        }
+        elements.push(self.render_egui_element(host_size.0, |egui| {
+            egui.paint_ui(host_size.1.to_f64(), host_size.0, |ui| {
+                build_ui(ui, offscreen_egui_id, offscreen_size);
+            });
+        })?);
+
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
 
         {
@@ -385,20 +495,15 @@ impl HostPresenter {
                 self.renderer
                     .render(&mut target, host_size.0, Transform::Flipped180)?;
 
-            frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
+            let damage = [Rectangle::from_size(host_size.0)];
 
-            self.egui_context
-                .paint_ui(host_size.1.to_f64(), host_size.0, |ui| {
-                    build_ui(ui, offscreen_egui_id, offscreen_size);
-                });
-
-            if let Some(cursor_pos) = cursor_position {
-                draw_cursor_quad(&mut frame, &self.cursor, cursor_pos, host_size)?;
-            }
+            frame.clear(to_color(bg_colour), &damage)?;
+            draw_render_elements(&mut frame, 1.0, &elements, &damage)?;
 
             drop(frame.finish()?);
         }
 
+        drop(elements);
         drop(target);
 
         self.commit_egl_frame(surface, qh, request_frame)
@@ -419,10 +524,7 @@ impl HostPresenter {
         Ok(())
     }
 
-    pub fn handle_image_load_event(
-        &mut self,
-        result: &LoadImageResult,
-    ) -> Result<(), SpyglassError> {
+    pub fn handle_image_load_event(&mut self, result: &LoadImageResult) {
         match result {
             LoadImageResult::Loaded {
                 path,
@@ -431,31 +533,37 @@ impl HostPresenter {
             } => {
                 trace!(?path, ?generation, "recv image");
 
-                let image = self.image_textures.entry(path.clone()).or_default();
+                let image = self.element_cache.images.entry(path.clone()).or_default();
 
                 // this event is for an older version of the image, discard
                 if *generation < image.generation {
-                    return Ok(());
+                    return;
                 }
 
                 let (w, h) = buffer.dimensions();
+                let (Ok(buf_w), Ok(buf_h)) = (i32::try_from(w), i32::try_from(h)) else {
+                    warn!(?path, w, h, "image dimensions exceed i32::MAX");
+                    return;
+                };
 
-                let texture = self.renderer.import_memory(
+                let buffer = MemoryRenderBuffer::from_slice(
                     buffer,
                     Fourcc::Abgr8888,
-                    (w.cast_signed(), h.cast_signed()).into(),
-                    false,
-                )?;
+                    Size::new(buf_w, buf_h),
+                    1,
+                    Transform::Normal,
+                    None,
+                );
 
                 image.generation = *generation;
-                image.texture = Some((Size::new(w, h), texture));
+                image.buffer = Some((Size::new(w, h), buffer));
             }
             LoadImageResult::Failed { path, generation } => {
-                let image = self.image_textures.entry(path.clone()).or_default();
+                let image = self.element_cache.images.entry(path.clone()).or_default();
 
                 // this event is for an older version of the image, discard
                 if *generation < image.generation {
-                    return Ok(());
+                    return;
                 }
 
                 image.generation = *generation;
@@ -464,401 +572,72 @@ impl HostPresenter {
                 self.pending = *pending;
             }
         }
-
-        Ok(())
     }
 }
 
-// renders the scene to a generic target
-fn render_scene_to_frame(
-    frame: &mut GlowFrame,
-    host_size: (Size<i32, Physical>, Size<i32, Logical>),
-    objects: &[SceneObject],
-    bg_colour: Rgb<u8>,
-    textures: &OverlayTextures,
-    image_textures: &HashMap<PathBuf, CachedImage>,
-    text_textures: &HashMap<String, TextTexture>,
-) -> Result<(), SpyglassError> {
-    frame.clear(to_color(bg_colour), &[Rectangle::from_size(host_size.0)])?;
+impl CachedCursor {
+    fn new(mut cursor: CursorImage) -> Result<Self, SpyglassError> {
+        premultiply_alpha(&MulDiv::default(), &mut cursor.pixels)?;
 
-    // split the objects into too sides, before and after minecraft
-    // minecraft is a virtual object with index 0.
-    let split = objects.partition_point(|obj| obj.depth() < 0);
-    for object in &objects[..split] {
-        draw_scene_object(
-            frame,
-            object,
-            textures.main.as_ref(),
-            image_textures,
-            text_textures,
-            &textures.overlays,
-            host_size.0,
-        )?;
+        let buffer = MemoryRenderBuffer::from_slice(
+            &cursor.pixels,
+            Fourcc::Abgr8888,
+            (cursor.size.w, cursor.size.h),
+            1,
+            Transform::Normal,
+            None,
+        );
+
+        Ok(Self {
+            hotspot: cursor.hotspot,
+            base_size: cursor.base_size,
+            loaded_size: cursor.loaded_size,
+            size: cursor.size,
+            buffer,
+        })
     }
 
-    if let Some(ref guest_texture) = textures.main {
-        draw_main_guest_quad(frame, guest_texture, host_size.0)?;
+    fn element(
+        &self,
+        renderer: &mut GlowRenderer,
+        cursor_pos: Point<f64, Logical>,
+        (physical, logical): (Size<i32, Physical>, Size<i32, Logical>),
+    ) -> Result<SpyglassRenderElement, SpyglassError> {
+        let sx = f64::from(physical.w) / f64::from(logical.w);
+        let sy = f64::from(physical.h) / f64::from(logical.h);
+
+        let loaded_size = f64::from(self.loaded_size.max(1));
+        let base_size = f64::from(self.base_size);
+        let scale_x = (base_size * sx) / loaded_size;
+        let scale_y = (base_size * sy) / loaded_size;
+
+        let dst_loc = Point::<f64, Physical>::new(
+            f64::mul_add(f64::from(self.hotspot.x), -scale_x, cursor_pos.x * sx).round(),
+            f64::mul_add(f64::from(self.hotspot.y), -scale_y, cursor_pos.y * sy).round(),
+        );
+        #[expect(clippy::cast_possible_truncation)]
+        let dst_size = Size::<i32, Logical>::new(
+            (f64::from(self.size.w) * scale_x)
+                .round()
+                .clamp(0.0, f64::from(i32::MAX)) as i32,
+            (f64::from(self.size.h) * scale_y)
+                .round()
+                .clamp(0.0, f64::from(i32::MAX)) as i32,
+        );
+
+        let src = Rectangle::from_size(Size::new(f64::from(self.size.w), f64::from(self.size.h)));
+
+        Ok(MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            dst_loc,
+            &self.buffer,
+            None,
+            Some(src),
+            Some(dst_size),
+            Kind::Cursor,
+        )?
+        .into())
     }
-
-    for object in &objects[split..] {
-        draw_scene_object(
-            frame,
-            object,
-            textures.main.as_ref(),
-            image_textures,
-            text_textures,
-            &textures.overlays,
-            host_size.0,
-        )?;
-    }
-
-    for overlay in &textures.unmanaged_overlays {
-        draw_overlay_guest_quad(frame, overlay, host_size.0)?;
-    }
-
-    Ok(())
-}
-
-/// draws a text overlay
-fn draw_text_quad(
-    frame: &mut GlowFrame,
-    host_size: Size<i32, Physical>,
-    text_texture: &TextTexture,
-    placement: Point<i32, Physical>,
-) -> Result<(), SpyglassError> {
-    let Some(texture) = text_texture.texture.as_ref() else {
-        return Ok(());
-    };
-
-    let tex_size = texture.size();
-    let src = Rectangle::<i32, Buffer>::from_size(tex_size).to_f64();
-    let dst = Rectangle::new(placement, Size::new(tex_size.w, tex_size.h));
-
-    let Some(local) = Rectangle::<i32, Physical>::from_size(host_size)
-        .intersection(dst)
-        .map(|r| Rectangle::new(r.loc - dst.loc, r.size))
-    else {
-        return Ok(());
-    };
-
-    frame.render_texture_from_to(texture, src, dst, &[local], &[], Transform::Normal, 1.0)?;
-
-    Ok(())
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
-fn rasterize_text_texture(
-    renderer: &mut GlowRenderer,
-    text_data: &mut TextData,
-    text: &str,
-) -> Result<Option<GlesTexture>, SpyglassError> {
-    let metrics = Metrics::new(24.0, 40.0);
-    let mut buffer = cosmic_text::Buffer::new(&mut text_data.font_system, metrics);
-
-    let attrs = Attrs::new();
-    buffer.set_size(None, None);
-
-    buffer.set_rich_text(
-        [(
-            text,
-            Attrs::new().color(cosmic_text::Color::rgb(0xFF, 0x00, 0x00)),
-        )],
-        &attrs,
-        Shaping::Advanced,
-        None,
-    );
-    buffer.shape_until_scroll(&mut text_data.font_system, false);
-
-    let (mut max_w, mut max_h) = (0.0_f32, 0.0_f32);
-
-    for run in buffer.layout_runs() {
-        max_w = max_w.max(run.line_w);
-        max_h = max_h.max(run.line_top + run.line_height);
-    }
-
-    let size = Size::<_, Logical>::new(max_w.ceil().max(0.0) as u32, max_h.ceil().max(0.0) as u32);
-
-    let Some(mut pixmap) = Pixmap::new(size.w, size.h) else {
-        return Ok(None);
-    };
-
-    let text_color = cosmic_text::Color::rgb(0xFF, 0xFF, 0xFF);
-    let mut paint = Paint::default();
-
-    buffer.draw(
-        &mut text_data.font_system,
-        &mut text_data.swash_cache,
-        text_color,
-        |x, y, rw, rh, c| {
-            paint.set_color_rgba8(c.r(), c.g(), c.b(), c.a());
-
-            if let Some(rect) = Rect::from_xywh(x as f32, y as f32, rw as f32, rh as f32) {
-                pixmap.fill_rect(rect, &paint, tiny_skia::Transform::identity(), None);
-            }
-        },
-    );
-
-    let buffer_size = {
-        let (Ok(w), Ok(h)) = (i32::try_from(size.w), i32::try_from(size.h)) else {
-            return Ok(None);
-        };
-
-        Size::<i32, Buffer>::new(w, h)
-    };
-
-    let texture = renderer.import_memory(pixmap.data(), Fourcc::Abgr8888, buffer_size, false)?;
-
-    Ok(Some(texture))
-}
-
-/// draws an overlay texture (aka, ninb)
-fn draw_overlay_guest_quad(
-    frame: &mut GlowFrame,
-    overlay: &OverlayQuad,
-    host_size: Size<i32, Physical>,
-) -> Result<(), SpyglassError> {
-    let tex_size = overlay.texture.size();
-    let src = Rectangle::<i32, Buffer>::from_size(tex_size).to_f64();
-    let dst = overlay.dest;
-
-    let Some(local) = Rectangle::<i32, Physical>::from_size(host_size)
-        .intersection(dst)
-        .map(|r| Rectangle::new(r.loc - dst.loc, r.size))
-    else {
-        return Ok(());
-    };
-
-    frame.render_texture_from_to(
-        &overlay.texture,
-        src,
-        dst,
-        &[local],
-        &[],
-        Transform::Normal,
-        overlay.alpha,
-    )?;
-
-    Ok(())
-}
-
-/// draws the main guest texture (aka, minecraft)
-fn draw_main_guest_quad(
-    frame: &mut GlowFrame,
-    guest_texture: &GlesTexture,
-    host_size: Size<i32, Physical>,
-) -> Result<(), SpyglassError> {
-    let guest_size = guest_texture.size();
-
-    let guest: Size<i32, Physical> = crate::compositor::fit::retag(guest_size);
-    let src = Rectangle::<i32, Buffer>::from_size(guest_size).to_f64();
-    let dst = Fit::centred(host_size, guest).dst;
-
-    let Some(local) = Rectangle::<i32, Physical>::from_size(host_size)
-        .intersection(dst)
-        .map(|r| Rectangle::new(r.loc - dst.loc, r.size))
-    else {
-        return Ok(());
-    };
-
-    frame.render_texture_from_to(
-        guest_texture,
-        src,
-        dst,
-        &[local],
-        &[],
-        Transform::Normal,
-        1.0,
-    )?;
-
-    Ok(())
-}
-
-fn draw_scene_object(
-    frame: &mut GlowFrame,
-    object: &SceneObject,
-    guest_texture: Option<&GlesTexture>,
-    image_textures: &HashMap<PathBuf, CachedImage>,
-    text_textures: &HashMap<String, TextTexture>,
-    overlays: &HashMap<u32, OverlayQuad>,
-    host_size: Size<i32, Physical>,
-) -> Result<(), SpyglassError> {
-    match object {
-        SceneObject::Image {
-            path,
-            anchor,
-            offset,
-            size,
-            ..
-        } => draw_image_quad(
-            frame,
-            path,
-            *anchor,
-            *offset,
-            *size,
-            host_size,
-            image_textures,
-        ),
-        SceneObject::Mirror { src, dst, .. } => {
-            let Some(guest_texture) = guest_texture else {
-                return Ok(());
-            };
-            draw_mirror_quad(frame, guest_texture, *src, *dst)
-        }
-        SceneObject::Overlay { window_id, .. } => {
-            if let Some(quad) = overlays.get(window_id) {
-                draw_overlay_guest_quad(frame, quad, host_size)?;
-            }
-            Ok(())
-        }
-        SceneObject::Text { place, text, .. } => {
-            if let Some(texture) = text_textures.get(text) {
-                draw_text_quad(frame, host_size, texture, *place)?;
-            }
-
-            Ok(())
-        }
-    }
-}
-
-fn draw_mirror_quad(
-    frame: &mut GlowFrame,
-    guest_texture: &GlesTexture,
-    src: Rectangle<i32, Physical>,
-    dst: Rectangle<i32, Physical>,
-) -> Result<(), SpyglassError> {
-    if src.size.w <= 0 || src.size.h <= 0 || dst.size.w <= 0 || dst.size.h <= 0 {
-        return Ok(());
-    }
-
-    let src_f = Rectangle::<f64, Buffer>::new(
-        (f64::from(src.loc.x), f64::from(src.loc.y)).into(),
-        (f64::from(src.size.w), f64::from(src.size.h)).into(),
-    );
-
-    frame.render_texture_from_to(
-        guest_texture,
-        src_f,
-        dst,
-        &[Rectangle::from_size(dst.size)],
-        &[],
-        Transform::Normal,
-        1.0,
-    )?;
-
-    Ok(())
-}
-
-fn import_cursor_texture(
-    renderer: &mut GlowRenderer,
-    mut cursor: CursorImage,
-) -> Result<CursorTexture, SpyglassError> {
-    premultiply_alpha(&MulDiv::default(), &mut cursor.pixels)?;
-
-    let texture = renderer.import_memory(
-        &cursor.pixels,
-        Fourcc::Abgr8888,
-        (cursor.size.w, cursor.size.h).into(),
-        false,
-    )?;
-
-    Ok(CursorTexture {
-        hotspot: cursor.hotspot,
-        base_size: cursor.base_size,
-        loaded_size: cursor.loaded_size,
-        texture,
-    })
-}
-
-#[expect(clippy::cast_possible_truncation)]
-fn draw_cursor_quad(
-    frame: &mut GlowFrame,
-    cursor: &CursorTexture,
-    cursor_pos: Point<f64, Logical>,
-    (physical, logical): (Size<i32, Physical>, Size<i32, Logical>),
-) -> Result<(), SpyglassError> {
-    let sx = f64::from(physical.w) / f64::from(logical.w);
-    let sy = f64::from(physical.h) / f64::from(logical.h);
-
-    let tex_size: Size<i32, Buffer> = cursor.texture.size();
-
-    let src = Rectangle::<i32, Buffer>::from_size(tex_size).to_f64();
-
-    // scale from the loaded cursor nominal size to the target physical size
-    let loaded_size = f64::from(cursor.loaded_size.max(1));
-    let base_size = f64::from(cursor.base_size);
-    let tex_size_x = (base_size * sx) / loaded_size;
-    let tex_size_y = (base_size * sy) / loaded_size;
-
-    let dst_loc = Point::<i32, Physical>::new(
-        f64::mul_add(f64::from(cursor.hotspot.x), -tex_size_x, cursor_pos.x * sx).round() as i32,
-        f64::mul_add(f64::from(cursor.hotspot.y), -tex_size_y, cursor_pos.y * sy).round() as i32,
-    );
-    let dst_size = Size::<i32, Physical>::new(
-        (f64::from(tex_size.w) * tex_size_x).round() as i32,
-        (f64::from(tex_size.h) * tex_size_y).round() as i32,
-    );
-    let dst = Rectangle::new(dst_loc, dst_size);
-
-    frame.render_texture_from_to(
-        &cursor.texture,
-        src,
-        dst,
-        &[Rectangle::from_size(dst.size)],
-        &[],
-        Transform::Normal,
-        1.0,
-    )?;
-
-    Ok(())
-}
-
-fn draw_image_quad(
-    frame: &mut GlowFrame,
-    path: &Path,
-    anchor: Option<AnchorPosition>,
-    offset: Point<i32, Physical>,
-    size: (Option<i32>, Option<i32>),
-    host_size: Size<i32, Physical>,
-    image_textures: &HashMap<PathBuf, CachedImage>,
-) -> Result<(), SpyglassError> {
-    let Some(cached) = image_textures.get(path) else {
-        return Ok(());
-    };
-
-    let Some((tex_size, texture)) = cached.texture.as_ref() else {
-        return Ok(());
-    };
-
-    let w = size
-        .0
-        .unwrap_or_else(|| i32::try_from(tex_size.w).unwrap_or(i32::MAX));
-    let h = size
-        .1
-        .unwrap_or_else(|| i32::try_from(tex_size.h).unwrap_or(i32::MAX));
-    if w <= 0 || h <= 0 {
-        return Ok(());
-    }
-
-    let dst = resolve_rect(anchor, offset, Size::new(w, h), host_size);
-
-    let tex_size = tex_size.to_f64();
-    let src = Rectangle::<f64, Buffer>::new(Point::new(0.0, 0.0), (tex_size.w, tex_size.h).into());
-
-    frame.render_texture_from_to(
-        texture,
-        src,
-        dst,
-        &[Rectangle::from_size(dst.size)],
-        &[],
-        Transform::Normal,
-        1.0,
-    )?;
-
-    Ok(())
 }
 
 struct WaylandNativeDisplay(*mut c_void);

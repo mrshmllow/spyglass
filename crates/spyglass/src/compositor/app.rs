@@ -401,11 +401,10 @@ impl App {
     }
 
     pub(crate) fn handle_image_load_event(&mut self, msg: &LoadImageResult) {
-        if let Err(err) = self.host.presenter.handle_image_load_event(msg) {
-            error!(?err, ?msg, "error loading image from event");
-        }
+        self.host.presenter.handle_image_load_event(msg);
 
         self.host.dirty = true;
+
         if let Err(err) = self.redraw() {
             error!(?err, "failed to redraw after image load event");
         }
@@ -425,55 +424,65 @@ impl App {
 
         let egui_data = self.config.tick();
 
-        let guest_texture = self.guest.surface_textures(
-            &mut self.host.presenter.renderer,
-            self.config.get_windows(),
-            self.host_size,
-        )?;
-
-        match self.mode {
+        let outcome = match self.mode {
             AppMode::Playing => {
+                let guest_texture = self.guest.surface_textures(
+                    &mut self.host.presenter.renderer,
+                    self.config.get_windows(),
+                    self.host_size,
+                );
                 self.host
-                    .present(self.config.objects(), &guest_texture, &egui_data);
+                    .present(self.config.objects(), guest_texture, &egui_data);
+                None
             }
             AppMode::VisualEdit => {
                 let mut outcome = EditorOutcome::Continue;
                 let objects = self.config.objects().to_vec();
-                self.host.present_visual_edit(
-                    &objects,
-                    &guest_texture,
-                    |ui, preview, preview_size| {
-                        outcome =
-                            self.visual_editor
-                                .draw(ui, (preview, preview_size), &self.config);
-                    },
-                );
-
-                match outcome {
-                    EditorOutcome::SetPreview { doc, layer } => {
-                        self.host.dirty = true;
-                        self.config.preview(doc, layer);
-                        self.apply_config_changes()?;
-                    }
-                    EditorOutcome::SetDebug(enabled) => {
-                        self.host.dirty = true;
-                        self.config.set_debug(enabled);
-                        self.apply_config_changes()?;
-                    }
-                    EditorOutcome::Commit(config_doc) => {
-                        self.mode = AppMode::Playing;
-                        self.host.dirty = true;
-                        self.config.commit_doc(config_doc)?;
-                        self.apply_config_changes()?;
-                    }
-                    EditorOutcome::Quit => {
-                        self.mode = AppMode::Playing;
-                        self.host.dirty = true;
-                        self.config.clear_preview()?;
-                        self.apply_config_changes()?;
-                    }
-                    EditorOutcome::Continue => {}
+                {
+                    let guest_texture = self.guest.surface_textures(
+                        &mut self.host.presenter.renderer,
+                        self.config.get_windows(),
+                        self.host_size,
+                    );
+                    self.host.present_visual_edit(
+                        &objects,
+                        guest_texture,
+                        |ui, preview, preview_size| {
+                            outcome =
+                                self.visual_editor
+                                    .draw(ui, (preview, preview_size), &self.config);
+                        },
+                    );
                 }
+                Some(outcome)
+            }
+        };
+
+        if let Some(outcome) = outcome {
+            match outcome {
+                EditorOutcome::SetPreview { doc, layer } => {
+                    self.host.dirty = true;
+                    self.config.preview(doc, layer);
+                    self.apply_config_changes()?;
+                }
+                EditorOutcome::SetDebug(enabled) => {
+                    self.host.dirty = true;
+                    self.config.set_debug(enabled);
+                    self.apply_config_changes()?;
+                }
+                EditorOutcome::Commit(config_doc) => {
+                    self.mode = AppMode::Playing;
+                    self.host.dirty = true;
+                    self.config.commit_doc(config_doc)?;
+                    self.apply_config_changes()?;
+                }
+                EditorOutcome::Quit => {
+                    self.mode = AppMode::Playing;
+                    self.host.dirty = true;
+                    self.config.clear_preview()?;
+                    self.apply_config_changes()?;
+                }
+                EditorOutcome::Continue => {}
             }
         }
 

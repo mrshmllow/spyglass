@@ -39,6 +39,7 @@
               pkgs.libgbm
               pkgs.libdisplay-info
               pkgs.alsa-lib
+              pkgs.mesa-demos
 
               pkgs.xwayland-satellite
 

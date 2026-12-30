@@ -3,10 +3,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use backend_kdl::schema::Position;
 use smithay::{
     backend::renderer::{
-        ContextId, Texture,
-        gles::GlesTexture,
+        element::{
+            Kind,
+            surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+        },
         glow::GlowRenderer,
-        utils::{import_surface_tree, with_renderer_surface_state},
+        utils::with_renderer_surface_state,
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Physical, Point, Rectangle, Size},
@@ -17,12 +19,9 @@ use smithay::{
 };
 use wayland_protocols::xdg::shell::server::xdg_toplevel;
 
-use crate::{
-    compositor::{
-        fit::{self, Align, retag},
-        guest::{ConfiguredState, OverlayQuad},
-    },
-    error::SpyglassError,
+use crate::compositor::{
+    fit::{self, Align, retag},
+    guest::ConfiguredState,
 };
 
 static GLOBAL_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -166,31 +165,38 @@ impl GuestWindow {
     pub(crate) fn get_overlay_quad(
         &mut self,
         renderer: &mut GlowRenderer,
-        id: &ContextId<GlesTexture>,
         alpha: f32,
         host_size: Option<Size<i32, Physical>>,
-    ) -> Result<Option<OverlayQuad>, SpyglassError> {
-        let surface = self.surface();
+    ) -> Option<Vec<WaylandSurfaceRenderElement<GlowRenderer>>> {
+        let surface = self.surface().clone();
 
-        import_surface_tree(renderer, surface)?;
+        let Some((location, size)) = with_renderer_surface_state(&surface, |s| {
+            if let Some(surface_size) = s.surface_size() {
+                let surface_size = retag(surface_size);
+                return Some((self.resolve_position(host_size, surface_size), surface_size));
+            }
 
-        let quad =
-            with_renderer_surface_state(surface, |s| s.texture::<GlesTexture>(id.clone()).cloned())
-                .flatten()
-                .map(|texture| {
-                    let size = retag(texture.size());
-                    let location = self.resolve_position(host_size, size);
+            None
+        })
+        .flatten() else {
+            self.last_rect = None;
 
-                    OverlayQuad {
-                        dest: Rectangle::new(location, size),
-                        texture,
-                        alpha,
-                    }
-                });
+            return None;
+        };
 
-        self.last_rect = quad.as_ref().map(|x| x.dest);
+        self.last_rect = Some(Rectangle::new(location, size));
 
-        Ok(quad)
+        let elements: Vec<WaylandSurfaceRenderElement<GlowRenderer>> =
+            render_elements_from_surface_tree(
+                renderer,
+                &surface,
+                location,
+                1.0,
+                alpha,
+                Kind::Unspecified,
+            );
+
+        Some(elements)
     }
 
     // resolves the window position taking into account anchoring and anchor offsets.

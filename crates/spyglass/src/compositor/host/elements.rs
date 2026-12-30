@@ -1,0 +1,344 @@
+use std::collections::{HashMap, hash_map::Entry};
+
+use crate::{
+    compositor::{
+        fit::retag,
+        guest::OverlayTextures,
+        host::{
+            Size,
+            presenter::{CachedImage, ElementCache},
+        },
+    },
+    config::{SceneObject, resolved::resolve_rect},
+};
+use backend_kdl::schema::AnchorPosition;
+use cosmic_text::{Attrs, Metrics, Shaping};
+use smithay::{
+    backend::{
+        allocator::Fourcc,
+        renderer::{
+            element::{
+                Kind,
+                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+                surface::WaylandSurfaceRenderElement,
+                texture::{TextureBuffer, TextureRenderElement},
+            },
+            gles::GlesTexture,
+            glow::GlowRenderer,
+        },
+    },
+    utils::{Buffer, Logical, Physical, Point, Rectangle, Transform},
+};
+use tiny_skia::{Paint, PixmapMut, Rect};
+
+use crate::{
+    compositor::host::presenter::{CachedText, TextData},
+    error::SpyglassError,
+};
+
+smithay::render_elements! {
+    pub SpyglassRenderElement<=GlowRenderer>;
+    Wayland = WaylandSurfaceRenderElement<GlowRenderer>,
+    Texture = TextureRenderElement<GlesTexture> ,
+    Memory = MemoryRenderBufferRenderElement<GlowRenderer>,
+}
+
+impl CachedText {
+    fn rasterize(
+        text_data: &mut TextData,
+        text: &str,
+    ) -> Result<Option<MemoryRenderBuffer>, SpyglassError> {
+        let metrics = Metrics::new(24.0, 40.0);
+        let mut buffer = cosmic_text::Buffer::new(&mut text_data.font_system, metrics);
+
+        let attrs = Attrs::new();
+        buffer.set_size(None, None);
+
+        buffer.set_rich_text(
+            [(
+                text,
+                Attrs::new().color(cosmic_text::Color::rgb(0xFF, 0x00, 0x00)),
+            )],
+            &attrs,
+            Shaping::Advanced,
+            None,
+        );
+        buffer.shape_until_scroll(&mut text_data.font_system, false);
+
+        let (mut max_w, mut max_h) = (0.0_f32, 0.0_f32);
+
+        for run in buffer.layout_runs() {
+            max_w = max_w.max(run.line_w);
+            max_h = max_h.max(run.line_top + run.line_height);
+        }
+
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let size =
+            Size::<u32, Logical>::new(max_w.ceil().max(0.0) as u32, max_h.ceil().max(0.0) as u32);
+
+        if size.w == 0 || size.h == 0 {
+            return Ok(None);
+        }
+
+        let (Ok(w), Ok(h)) = (i32::try_from(size.w), i32::try_from(size.h)) else {
+            return Ok(None);
+        };
+        let buffer_size = Size::<i32, Buffer>::new(w, h);
+
+        let text_color = cosmic_text::Color::rgb(0xFF, 0xFF, 0xFF);
+
+        let mut pixels =
+            MemoryRenderBuffer::new(Fourcc::Abgr8888, buffer_size, 1, Transform::Normal, None);
+
+        pixels.render().draw(|mem| {
+            mem.fill(0);
+
+            let mut pixmap = PixmapMut::from_bytes(mem, size.w, size.h).unwrap();
+            let mut paint = Paint::default();
+
+            buffer.draw(
+                &mut text_data.font_system,
+                &mut text_data.swash_cache,
+                text_color,
+                |x, y, rw, rh, c| {
+                    paint.set_color_rgba8(c.r(), c.g(), c.b(), c.a());
+
+                    #[expect(clippy::cast_precision_loss)]
+                    let rect = Rect::from_xywh(x as f32, y as f32, rw as f32, rh as f32);
+                    if let Some(rect) = rect {
+                        pixmap.fill_rect(rect, &paint, tiny_skia::Transform::identity(), None);
+                    }
+                },
+            );
+
+            Ok::<_, SpyglassError>(vec![Rectangle::from_size(buffer_size)])
+        })?;
+
+        Ok(Some(pixels))
+    }
+
+    fn element(
+        &self,
+        renderer: &mut GlowRenderer,
+        place: Point<i32, Physical>,
+    ) -> Result<Option<SpyglassRenderElement>, SpyglassError> {
+        let Some(ref buffer) = self.buffer else {
+            return Ok(None);
+        };
+
+        Ok(Some(
+            MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                place.to_f64(),
+                buffer,
+                None,
+                None,
+                None,
+                Kind::Unspecified,
+            )?
+            .into(),
+        ))
+    }
+}
+
+impl CachedImage {
+    fn element(
+        &self,
+        renderer: &mut GlowRenderer,
+        anchor: Option<AnchorPosition>,
+        offset: Point<i32, Physical>,
+        host_size: Size<i32, Physical>,
+        size: (Option<i32>, Option<i32>),
+    ) -> Result<Option<SpyglassRenderElement>, SpyglassError> {
+        let Some((ref tex_size, ref buffer)) = self.buffer else {
+            return Ok(None);
+        };
+
+        let w = size
+            .0
+            .unwrap_or_else(|| i32::try_from(tex_size.w).unwrap_or(i32::MAX));
+        let h = size
+            .1
+            .unwrap_or_else(|| i32::try_from(tex_size.h).unwrap_or(i32::MAX));
+
+        if w <= 0 || h <= 0 {
+            return Ok(None);
+        }
+
+        let dst = resolve_rect(anchor, offset, Size::new(w, h), host_size);
+        let src = Rectangle::from_size(tex_size.to_f64());
+
+        Ok(Some(
+            MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                dst.loc.to_f64(),
+                buffer,
+                None,
+                Some(src),
+                Some(retag(dst.size)),
+                Kind::Unspecified,
+            )?
+            .into(),
+        ))
+    }
+}
+
+fn mirror_element(
+    guest_texture: &TextureBuffer<GlesTexture>,
+    src: Rectangle<i32, Physical>,
+    dst: Rectangle<i32, Physical>,
+) -> Option<SpyglassRenderElement> {
+    if src.size.w <= 0 || src.size.h <= 0 || dst.size.w <= 0 || dst.size.h <= 0 {
+        return None;
+    }
+
+    let src_f = Rectangle::<f64, Logical>::new(
+        (f64::from(src.loc.x), f64::from(src.loc.y)).into(),
+        (f64::from(src.size.w), f64::from(src.size.h)).into(),
+    );
+
+    Some(
+        TextureRenderElement::from_texture_buffer(
+            dst.loc.to_f64(),
+            guest_texture,
+            Some(1.0),
+            Some(src_f),
+            Some(retag(dst.size)),
+            Kind::Unspecified,
+        )
+        .into(),
+    )
+}
+
+pub struct GetSceneElementArguments<'a> {
+    pub renderer: &'a mut GlowRenderer,
+    pub host_size: Size<i32, Physical>,
+    pub object: &'a SceneObject,
+    pub cache: &'a mut ElementCache,
+    pub text_data: &'a mut TextData,
+    pub overlays: &'a mut HashMap<u32, Vec<WaylandSurfaceRenderElement<GlowRenderer>>>,
+    pub guest_texture: Option<&'a TextureBuffer<GlesTexture>>,
+    pub out: &'a mut Vec<SpyglassRenderElement>,
+}
+
+fn get_scene_element(arguments: GetSceneElementArguments) -> Result<(), SpyglassError> {
+    let GetSceneElementArguments {
+        renderer,
+        host_size,
+        object,
+        cache,
+        text_data,
+        overlays,
+        guest_texture,
+        out,
+    } = arguments;
+
+    match object {
+        SceneObject::Image {
+            path,
+            anchor,
+            offset,
+            size,
+            ..
+        } => {
+            let Some(image) = cache.images.get(path) else {
+                return Ok(());
+            };
+
+            let Some(elem) = image.element(renderer, *anchor, *offset, host_size, *size)? else {
+                return Ok(());
+            };
+
+            out.push(elem);
+        }
+        SceneObject::Mirror { src, dst, .. } => {
+            let Some(guest_texture) = guest_texture else {
+                return Ok(());
+            };
+
+            let Some(mirror) = mirror_element(guest_texture, *src, *dst) else {
+                return Ok(());
+            };
+
+            out.push(mirror);
+        }
+        SceneObject::Overlay { window_id, .. } => {
+            let Some(elements) = overlays.remove(window_id) else {
+                return Ok(());
+            };
+
+            out.extend(elements.into_iter().map(Into::into));
+        }
+        SceneObject::Text { place, text, .. } => {
+            let cached = match cache.texts.entry(text.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(CachedText {
+                    buffer: CachedText::rasterize(text_data, text)?,
+                }),
+            };
+
+            if let Some(elem) = cached.element(renderer, *place)? {
+                out.push(elem);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub fn collect_scene_elements(
+    renderer: &mut GlowRenderer,
+    host_size: Size<i32, Physical>,
+    objects: &[SceneObject],
+    mut overlay_textures: OverlayTextures,
+    cache: &mut ElementCache,
+    text_data: &mut TextData,
+) -> Result<Vec<SpyglassRenderElement>, SpyglassError> {
+    let mut elements = Vec::new();
+
+    let split = objects.partition_point(|obj| obj.depth() < 0);
+
+    // elements array is built front to back
+    // floating elements
+    elements.extend(
+        overlay_textures
+            .unmanaged_overlays
+            .into_iter()
+            .rev()
+            .flatten()
+            .map(Into::into),
+    );
+
+    // next highest
+    for object in objects[split..].iter().rev() {
+        get_scene_element(GetSceneElementArguments {
+            renderer,
+            host_size,
+            object,
+            cache,
+            text_data,
+            overlays: &mut overlay_textures.overlays,
+            guest_texture: overlay_textures.main_texture.as_ref(),
+            out: &mut elements,
+        })?;
+    }
+
+    if let Some(main) = overlay_textures.main {
+        elements.extend(main.into_iter().map(Into::into));
+    }
+
+    for object in objects[..split].iter().rev() {
+        get_scene_element(GetSceneElementArguments {
+            renderer,
+            host_size,
+            object,
+            cache,
+            text_data,
+            overlays: &mut overlay_textures.overlays,
+            guest_texture: overlay_textures.main_texture.as_ref(),
+            out: &mut elements,
+        })?;
+    }
+
+    Ok(elements)
+}

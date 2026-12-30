@@ -97,6 +97,7 @@ use crate::error::SpyglassError;
 use crate::xkb_state::XkbState;
 
 mod egui_state;
+mod elements;
 mod presenter;
 
 trait Global: Proxy + 'static {
@@ -476,19 +477,19 @@ impl Host {
         }
     }
 
-    fn apply_scale(&mut self) {
+    fn apply_scale(&mut self) -> Result<(), SpyglassError> {
         if let Err(err) = self.set_cursor_config(self.last_cursor_config.0.clone()) {
             warn!(?err, "failed to reload cursor for new scale");
         }
 
         let Phase::Mapped { physical, logical } = self.window.phase else {
-            return;
+            return Ok(());
         };
 
         let new_physical = to_physical(logical, self.get_scale_120());
 
         if new_physical == physical {
-            return;
+            return Ok(());
         }
 
         self.window.phase = Phase::Mapped {
@@ -500,7 +501,9 @@ impl Host {
             size: new_physical,
             states: None,
         });
-        self.presenter.resize(new_physical);
+        self.presenter.resize(new_physical)?;
+
+        Ok(())
     }
 
     fn on_xdg_surface_configure(&mut self, xdg_surface: &XdgSurface, serial: u32) {
@@ -539,7 +542,7 @@ impl Host {
         self.window.phase = Phase::Mapped { physical, logical };
 
         // todo bubble this somehow
-        self.presenter.resize(physical);
+        let _ = self.presenter.resize(physical);
 
         if previous_physical != Some(physical) || states.is_some() {
             self.push_event(HostEvent::Configure {
@@ -554,7 +557,7 @@ impl Host {
             self.pending_configure_commit = false;
         } else if previous_physical.is_none() {
             // paint the background so the surface has something to show
-            self.present(&[], &OverlayTextures::default(), &[]);
+            self.present(&[], OverlayTextures::default(), &[]);
         } else {
             self.pending_configure_commit = true;
         }
@@ -813,7 +816,7 @@ impl Host {
     pub(crate) fn present(
         &mut self,
         objects: &[SceneObject],
-        textures: &OverlayTextures,
+        textures: OverlayTextures,
         egui_data: &[DebugWindow],
     ) {
         let Phase::Mapped {
@@ -843,7 +846,7 @@ impl Host {
     pub(crate) fn present_visual_edit(
         &mut self,
         objects: &[SceneObject],
-        textures: &OverlayTextures,
+        textures: OverlayTextures,
         build_ui: impl FnMut(&mut egui::Ui, egui::TextureId, Size<i32, Physical>),
     ) {
         let Phase::Mapped {
@@ -1344,7 +1347,7 @@ impl Dispatch<WlSurface, ()> for Host {
             }
             wl_surface::Event::PreferredBufferScale { factor } if factor > 0 => {
                 state.scale_120 = factor * 120;
-                state.apply_scale();
+                let _ = state.apply_scale();
             }
             _ => {}
         }
@@ -1534,7 +1537,7 @@ impl Dispatch<WpFractionalScaleV1, ()> for Host {
             && scale > 0
         {
             state.fractional_scale_120 = Some(scale.cast_signed());
-            state.apply_scale();
+            let _ = state.apply_scale();
         }
     }
 }
