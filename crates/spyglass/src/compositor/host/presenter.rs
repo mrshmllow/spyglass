@@ -56,12 +56,20 @@ pub struct CachedImage {
     pub buffer: Option<(Size<u32, Logical>, MemoryRenderBuffer)>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum CursorImagePixelsType {
+    Premultiplied,
+    StraightAlpha,
+}
+
+#[derive(Debug)]
 pub struct CursorImage {
     pub size: Size<i32, Buffer>,
     pub hotspot: Point<u32, Logical>,
     pub base_size: NonZeroU32,
     pub loaded_size: u32,
     pub pixels: RgbaImage,
+    pub pixels_type: CursorImagePixelsType,
 }
 
 pub struct CachedCursor {
@@ -81,6 +89,7 @@ pub struct CursorCache {
     active: CursorIcon,
     by_icon: HashMap<CursorIcon, PathBuf>,
     by_path: HashMap<PathBuf, CachedCursor>,
+    mul_div: MulDiv,
 }
 
 impl CursorCache {
@@ -107,7 +116,7 @@ impl CursorCache {
     }
 
     pub fn insert_path(&mut self, path: PathBuf, cursor: CursorImage) -> Result<(), SpyglassError> {
-        let cached = CachedCursor::new(cursor)?;
+        let cached = CachedCursor::new(cursor, &self.mul_div)?;
         self.by_path.insert(path, cached);
         Ok(())
     }
@@ -653,8 +662,10 @@ impl HostPresenter {
 }
 
 impl CachedCursor {
-    fn new(mut cursor: CursorImage) -> Result<Self, SpyglassError> {
-        premultiply_alpha(&MulDiv::default(), &mut cursor.pixels)?;
+    fn new(mut cursor: CursorImage, mul_div: &MulDiv) -> Result<Self, SpyglassError> {
+        if cursor.pixels_type == CursorImagePixelsType::StraightAlpha {
+            premultiply_alpha(mul_div, &mut cursor.pixels)?;
+        }
 
         let buffer = MemoryRenderBuffer::from_slice(
             &cursor.pixels,

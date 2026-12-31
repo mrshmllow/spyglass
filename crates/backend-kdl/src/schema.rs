@@ -127,17 +127,12 @@ impl Default for Theme {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CursorOverride {
-    Icon(String),
-}
-
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct CursorConfig {
     pub name: Option<String>,
     pub size: Option<NonZeroU32>,
-    pub wildcard: Option<CursorOverride>,
-    pub overrides: HashMap<String, CursorOverride>,
+    pub wildcard: Option<String>,
+    pub overrides: HashMap<String, String>,
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -459,7 +454,7 @@ fn parse_partial_theme(node: &KdlNode) -> Result<PartialTheme, LocatedError> {
     Ok(PartialTheme { background })
 }
 
-fn parse_cursor_override(node: &KdlNode) -> Result<CursorOverride, LocatedError> {
+fn parse_cursor_override(node: &KdlNode) -> Result<String, LocatedError> {
     let mut r = NodeReader::new(node)?;
     let entry = r.arg_entry("override")?;
     let value: String = decode_value(entry)?;
@@ -473,7 +468,7 @@ fn parse_cursor_override(node: &KdlNode) -> Result<CursorOverride, LocatedError>
         ));
     }
 
-    Ok(CursorOverride::Icon(value))
+    Ok(value)
 }
 
 fn parse_cursor_theme(node: &KdlNode) -> Result<CursorConfig, LocatedError> {
@@ -1882,13 +1877,13 @@ cursor-theme name="Adwaita" size=24 {
             Some(CursorConfig {
                 name: Some(name),
                 size: Some(size),
-                wildcard: Some(CursorOverride::Icon(wc)),
+                wildcard: Some(wc),
                 overrides,
             }) if name == "Adwaita"
                 && size.get() == 24
                 && wc == "left_ptr"
                 && overrides.len() == 1
-                && overrides.get("default") == Some(&CursorOverride::Icon("crosshair".to_string()))
+                && overrides.get("default") == Some(&"crosshair".to_string())
         );
 
         let props_only_src = r#"cursor-theme name="Adwaita" size=32"#;

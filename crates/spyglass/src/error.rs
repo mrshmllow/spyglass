@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use backend_kdl::{schema::CursorConfig, types::ConfigError};
 use miette::Diagnostic;
@@ -65,6 +65,14 @@ pub enum SpyglassError {
         path: PathBuf,
     },
 
+    #[error("failed to read cursor file {}", path.display())]
+    #[diagnostic()]
+    ImageReadError {
+        #[source]
+        error: std::io::Error,
+        path: Arc<PathBuf>,
+    },
+
     /// guest dmabuf feedback could not be built
     #[error("failed to build dmabuf feedback")]
     #[diagnostic()]
@@ -120,21 +128,28 @@ pub enum SpyglassError {
         reason: String,
     },
 
-    #[error("could not find load suitable cursor icon with theme {0:?}")]
+    #[error("could not find load suitable cursor icon with theme {config:?} for icon {}", .icon_path.display())]
     #[diagnostic()]
-    NoCursorIconError(CursorConfig),
+    NoCursorIconError {
+        config: CursorConfig,
+        icon_path: Arc<PathBuf>,
+    },
 
-    #[error("could not parse xcusor theme with theme {0:?}")]
+    #[error("could not parse xcusor theme with theme {config:?}")]
     #[diagnostic()]
-    FailXcursorParseError(CursorConfig),
+    FailXcursorParseError {
+        config: CursorConfig,
+        #[source]
+        err: std::io::Error,
+    },
 
     #[error("{0:?} had unsupported format")]
     #[diagnostic()]
     UnsupportedImageFormatError(PathBuf),
 
-    #[error("failed to load xcursor rgba pixels into an image")]
+    #[error("failed to load cursor rgba pixels into an image")]
     #[diagnostic()]
-    XCursorRgbaImageLoadError,
+    CursorRgbaImageLoadError,
 
     #[error(transparent)]
     #[diagnostic()]
@@ -142,7 +157,11 @@ pub enum SpyglassError {
 
     #[error(transparent)]
     #[diagnostic()]
-    ImageResizeError(#[from] fast_image_resize::ImageError),
+    ImagePixelTypeError(#[from] fast_image_resize::ImageError),
+
+    #[error(transparent)]
+    #[diagnostic()]
+    ImageResizeError(#[from] fast_image_resize::ResizeError),
 
     #[error(transparent)]
     #[diagnostic()]
@@ -182,6 +201,10 @@ pub enum SpyglassError {
         #[related]
         errors: Vec<Self>,
     },
+
+    #[error("The cursor override path {} was not Cursor data", .0.display())]
+    #[diagnostic()]
+    NonCursorIco(Arc<PathBuf>),
 }
 
 #[derive(Error, Diagnostic, Debug)]

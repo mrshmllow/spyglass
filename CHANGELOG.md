@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added support for `.cur` and xcursor data file overrides for cursor shapes.
+
+### Fixed
+
+- Fixed re-premultiplying xcursor image data.
+
 ## [v0.4.0]
 
 ### Added
