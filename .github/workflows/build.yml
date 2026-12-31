@@ -21,6 +21,7 @@ jobs:
         with:
           persist-credentials: false
       - run: nix build -v -L .#spyglass
+      - run: nix flake check -v -L
   build-flatpak:
     runs-on: ubuntu-latest
     container:
