@@ -81,6 +81,7 @@ pub struct CursorCache {
     active: CursorIcon,
     by_icon: HashMap<CursorIcon, PathBuf>,
     by_path: HashMap<PathBuf, CachedCursor>,
+    mul_div: MulDiv,
 }
 
 impl CursorCache {
@@ -107,7 +108,7 @@ impl CursorCache {
     }
 
     pub fn insert_path(&mut self, path: PathBuf, cursor: CursorImage) -> Result<(), SpyglassError> {
-        let cached = CachedCursor::new(cursor)?;
+        let cached = CachedCursor::new(cursor, &self.mul_div)?;
         self.by_path.insert(path, cached);
         Ok(())
     }
@@ -653,8 +654,8 @@ impl HostPresenter {
 }
 
 impl CachedCursor {
-    fn new(mut cursor: CursorImage) -> Result<Self, SpyglassError> {
-        premultiply_alpha(&MulDiv::default(), &mut cursor.pixels)?;
+    fn new(mut cursor: CursorImage, mul_div: &MulDiv) -> Result<Self, SpyglassError> {
+        premultiply_alpha(mul_div, &mut cursor.pixels)?;
 
         let buffer = MemoryRenderBuffer::from_slice(
             &cursor.pixels,

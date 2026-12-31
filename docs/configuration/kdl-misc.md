@@ -2,7 +2,13 @@
 
 ## Cursor
 
-You may change the cursor theme. Any pointer shape can be overridden with another.
+You may change the cursor theme.
+Omitting `name` or `size` will fallback to `$XCURSOR_THEME` and `$XCURSOR_SIZE`.
+Any pointer shape can be overridden with another, or with an image file.
+Valid image types exclusively include:
+
+- Windows `.cur` files.
+- Xcursor data file, aka `Xcursor data version 1.0`.
 
 Modern Minecraft uses a variety of pointer shapes (hovering buttons, links, etc) so you may want to only override the default pointer.
 
@@ -24,12 +30,24 @@ Modern Minecraft uses a variety of pointer shapes (hovering buttons, links, etc)
     names are valid in your cursor theme.
 
 ```kdl title="~/.config/spyglass/config.kdl"
+// replace the default shape with the Adwaita crosshair
 cursor-theme name="Adwaita" size=24 {
-    // replace the default icon with the Adwaita crosshair
     default "crosshair"
+}
 
-    // replace every icon with the Adwaita crosshair
+// replace every shape with the Adwaita crosshair
+cursor-theme name="Adwaita" {
     * "crosshair"
+}
+
+// replace every shape with a windows .cur file.
+cursor-theme {
+    * "/home/user/.config/spyglass/cursor.cur"
+}
+
+// replace the pointer shape with xcursor data.
+cursor-theme {
+    pointer "/home/user/.config/spyglass/xcursor-data"
 }
 ```
 
