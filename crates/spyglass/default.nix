@@ -5,6 +5,7 @@
       pkgs,
       craneIndividualCrateArgs,
       craneFileSetForCrate,
+      self',
       ...
     }:
     let
@@ -29,6 +30,8 @@
             pkgs.libxkbcommon
             pkgs.wayland
           ];
+
+          env.SPYGLASS_XKB_SHIM = "${self'.packages.xkb-shim}/lib/libspyglass_xkb_shim.so";
 
           postInstall = ''
             wrapProgram $out/bin/spyglass \

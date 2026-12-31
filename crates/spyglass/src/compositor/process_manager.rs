@@ -2,6 +2,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::os::fd::OwnedFd;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::{
@@ -13,11 +14,12 @@ use calloop::generic::Generic;
 use calloop::{Interest, LoopHandle, Mode, PostAction};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
-use tracing::{error, info, instrument, warn};
+use tracing::{debug, error, info, instrument, warn};
 
 use crate::error::SpyglassError;
 
 const MAX_LOG_LINE_BYTES: usize = 64 * 1024;
+const LIBSPYGLASS_XKB_SHIM: Option<&str> = std::option_env!("SPYGLASS_XKB_SHIM");
 
 pub struct ProcessManager {
     sender: calloop::channel::Sender<ProcessCmd>,
@@ -115,14 +117,23 @@ impl WorkerState {
             .map(ChildKey::Keyed)
             .unwrap_or(ChildKey::Counter(self.next_id));
 
-        let child = Command::new(command)
-            .args(arguments)
+        let mut cmd = Command::new(command);
+
+        cmd.args(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .env_remove("WAYLAND_SOCKET")
             .env("DISPLAY", x_display)
-            .env("WAYLAND_DISPLAY", wayland_display)
+            .env("WAYLAND_DISPLAY", wayland_display);
+
+        if let Some(shim) = locate_xkb_shim() {
+            cmd.env("LD_PRELOAD", ld_preload_value(&shim));
+        } else {
+            error!("No xkb shim found! This is likely a bug in the packaging of Spyglass.");
+        }
+
+        let child = cmd
             .spawn()
             .inspect_err(|err| error!(?err, "failed to spawn!"));
 
@@ -313,4 +324,45 @@ impl Drop for ProcessManager {
             let _ = handle.join();
         }
     }
+}
+
+#[instrument(ret)]
+fn locate_xkb_shim() -> Option<PathBuf> {
+    if let Some(loc) = LIBSPYGLASS_XKB_SHIM {
+        let loc_path: PathBuf = loc.into();
+
+        return loc_path.is_file().then_some(loc_path);
+    }
+
+    let exe = std::env::current_exe().ok()?;
+    let cargo_target = exe.parent()?.join("libspyglass_xkb_shim.so");
+
+    debug!(?cargo_target, "testing for xkb shim");
+
+    if cargo_target.is_file() {
+        return Some(cargo_target);
+    }
+
+    let lib_dir = exe.parent()?.parent()?.join("lib/libspyglass_xkb_shim.so");
+
+    debug!(?lib_dir, "testing for xkb shim");
+
+    if lib_dir.is_file() {
+        return Some(lib_dir);
+    }
+
+    None
+}
+
+fn ld_preload_value(shim: &Path) -> OsString {
+    let mut val = OsString::from(shim);
+
+    if let Some(existing) = std::env::var_os("LD_PRELOAD")
+        && !existing.is_empty()
+    {
+        val.push(":");
+        val.push(existing);
+    }
+
+    val
 }

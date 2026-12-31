@@ -23,6 +23,7 @@ To migrate, add a `cursor-theme` block:
 
 + cursor-theme name="Adwaita" size=24 { * "crosshair" }
 ```
+- Removed an old broken geometry injection hack and replaced with the xkb shim.
 
 ### Fixed
 
@@ -32,6 +33,9 @@ To migrate, add a `cursor-theme` block:
 - Fixed not bounding cursor-icon size.
 - Fixed not rejecting empty cursor theme / icon strings.
 - Fixed not tracking the guest's requested cursor shape.
+- Fixed Ninjabrain Bot failing to read keyboard under xwayland because libxkbcommon. This is done
+  with a small `.so` shim that removes the failing geometry mask from libuiohook's XkbGetKeyboard
+  call.
 
 ### Changed
 
