@@ -21,7 +21,8 @@ type RealXkbGetKeyboard = unsafe extern "C" fn(*mut c_void, c_uint, c_uint) -> *
 // https://github.com/kwhat/libuiohook/blob/6b79eff65e144325d1103cc422cc1fea8246ab21/src/x11/input_helper.c#L1876,
 // subsequently causing Ninjabrain Bot to fail it's jnativehook initialisation.
 #[unsafe(no_mangle)]
-pub extern "C" fn XkbGetKeyboard(
+#[expect(clippy::missing_safety_doc)]
+pub unsafe extern "C" fn XkbGetKeyboard(
     dpy: *mut c_void,
     which: c_uint,
     device_spec: c_uint,

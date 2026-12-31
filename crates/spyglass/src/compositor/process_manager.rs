@@ -130,7 +130,7 @@ impl WorkerState {
         if let Some(shim) = locate_xkb_shim() {
             cmd.env("LD_PRELOAD", ld_preload_value(&shim));
         } else {
-            error!("No xkb shim found! This is likely a bug in the packaging of Spyglass.")
+            error!("No xkb shim found! This is likely a bug in the packaging of Spyglass.");
         }
 
         let child = cmd
