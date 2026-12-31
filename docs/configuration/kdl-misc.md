@@ -37,12 +37,16 @@ cursor-theme name="Adwaita" size=24 {
     // replace the pointer shape with xcursor data.
     pointer "/home/user/.config/spyglass/xcursor-data"
 }
+```
 
+```kdl title="~/.config/spyglass/config.kdl"
 // replace every shape with the Adwaita crosshair
 cursor-theme name="Adwaita" {
     * "crosshair"
 }
+```
 
+```kdl title="~/.config/spyglass/config.kdl"
 // replace every shape with a windows .cur file.
 cursor-theme {
     * "/home/user/.config/spyglass/cursor.cur"
