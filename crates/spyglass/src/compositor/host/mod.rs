@@ -1869,7 +1869,7 @@ fn load_cursor_from_path(
 
         // apparently, this is actually bgra.
         let mut data = cursor_image.pixels_rgba;
-        for px in data.chunks_exact_mut(4) {
+        for px in data.as_chunks_mut::<4>().0 {
             px.swap(0, 2);
         }
 
