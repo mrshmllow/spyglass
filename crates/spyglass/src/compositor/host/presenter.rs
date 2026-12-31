@@ -56,12 +56,13 @@ pub struct CachedImage {
     pub buffer: Option<(Size<u32, Logical>, MemoryRenderBuffer)>,
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum CursorImagePixelsType {
     Premultiplied,
     StraightAlpha,
 }
 
+#[derive(Debug)]
 pub struct CursorImage {
     pub size: Size<i32, Buffer>,
     pub hotspot: Point<u32, Logical>,
