@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use crate::compositor::host::presenter::CursorImagePixelsType;
 use crate::config::{DebugWindow, Initial, SceneObject};
 use backend_kdl::schema::CursorConfig;
 use ico::ResourceType;
@@ -1798,76 +1799,85 @@ fn load_cursor_from_path(
 
     let target = base_size.get().saturating_mul(scale.max(1).cast_unsigned());
 
-    let (w, h, size, data, xhot, yhot) = if let Ok(dir) = ico::IconDir::read(&mut cursor) {
-        if dir.resource_type() != ResourceType::Cursor {
-            return Err(SpyglassError::NonCursorIco(icon_path.to_path_buf().into()));
-        }
+    let (w, h, size, data, xhot, yhot, pixels_type) =
+        if let Ok(dir) = ico::IconDir::read(&mut cursor) {
+            if dir.resource_type() != ResourceType::Cursor {
+                return Err(SpyglassError::NonCursorIco(icon_path.to_path_buf().into()));
+            }
 
-        let nominal = |width: u32| width.saturating_mul(3) / 4;
+            let nominal = |width: u32| width.saturating_mul(3) / 4;
 
-        let (cursor_image, size, hotspot) = dir
-            .entries()
-            .iter()
-            .filter(|entry| entry.width() == entry.height())
-            .map(|entry| (entry, nominal(entry.width())))
-            .min_by_key(|(entry, size)| {
-                (
-                    size.saturating_mul(120).abs_diff(target),
-                    Reverse(*size),
-                    // a cur file can contain many bit depths of the same size, so tie break on the
-                    // highest.
-                    Reverse(bits_per_pixel(entry)),
-                )
-            })
-            .and_then(|(entry, size)| entry.cursor_hotspot().map(|hot| (entry, size, hot)))
-            .ok_or_else(|| SpyglassError::NoCursorIconError {
-                config: config.clone(),
-                icon_path: icon_path.to_path_buf().into(),
-            })?;
+            let (cursor_image, size, hotspot) = dir
+                .entries()
+                .iter()
+                .filter(|entry| entry.width() == entry.height())
+                .map(|entry| (entry, nominal(entry.width())))
+                .min_by_key(|(entry, size)| {
+                    (
+                        size.saturating_mul(120).abs_diff(target),
+                        Reverse(*size),
+                        // a cur file can contain many bit depths of the same size, so tie break on the
+                        // highest.
+                        Reverse(bits_per_pixel(entry)),
+                    )
+                })
+                .and_then(|(entry, size)| entry.cursor_hotspot().map(|hot| (entry, size, hot)))
+                .ok_or_else(|| SpyglassError::NoCursorIconError {
+                    config: config.clone(),
+                    icon_path: icon_path.to_path_buf().into(),
+                })?;
 
-        (
-            cursor_image.width(),
-            cursor_image.height(),
-            size,
-            cursor_image
-                .decode()
-                .map_err(|err| SpyglassError::FailXcursorParseError {
+            (
+                cursor_image.width(),
+                cursor_image.height(),
+                size,
+                cursor_image
+                    .decode()
+                    .map_err(|err| SpyglassError::FailXcursorParseError {
+                        config: config.clone(),
+                        err,
+                    })?
+                    .into_rgba_data(),
+                u32::from(hotspot.0),
+                u32::from(hotspot.1),
+                CursorImagePixelsType::StraightAlpha,
+            )
+        } else {
+            cursor.set_position(0);
+
+            let cursor_images = parse_xcursor_stream(&mut cursor).map_err(|err| {
+                SpyglassError::FailXcursorParseError {
                     config: config.clone(),
                     err,
-                })?
-                .into_rgba_data(),
-            u32::from(hotspot.0),
-            u32::from(hotspot.1),
-        )
-    } else {
-        cursor.set_position(0);
-
-        let cursor_images = parse_xcursor_stream(&mut cursor).map_err(|err| {
-            SpyglassError::FailXcursorParseError {
-                config: config.clone(),
-                err,
-            }
-        })?;
-
-        let cursor_image = cursor_images
-            .into_iter()
-            .min_by_key(|x| (x.size.saturating_mul(120).abs_diff(target), Reverse(x.size)))
-            .ok_or_else(|| SpyglassError::NoCursorIconError {
-                config: config.clone(),
-                icon_path: icon_path.to_path_buf().into(),
+                }
             })?;
 
-        (
-            cursor_image.width,
-            cursor_image.height,
-            cursor_image.size as u32,
-            cursor_image.pixels_rgba,
-            cursor_image.xhot,
-            cursor_image.yhot,
-        )
-    };
+            let cursor_image = cursor_images
+                .into_iter()
+                .min_by_key(|x| (x.size.saturating_mul(120).abs_diff(target), Reverse(x.size)))
+                .ok_or_else(|| SpyglassError::NoCursorIconError {
+                    config: config.clone(),
+                    icon_path: icon_path.to_path_buf().into(),
+                })?;
 
-    let pixels = RgbaImage::from_raw(w, h, data).ok_or(SpyglassError::XCursorRgbaImageLoadError)?;
+            // apparently, this is actually bgra.
+            let mut data = cursor_image.pixels_rgba;
+            for px in data.chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+
+            (
+                cursor_image.width,
+                cursor_image.height,
+                cursor_image.size as u32,
+                data,
+                cursor_image.xhot,
+                cursor_image.yhot,
+                CursorImagePixelsType::Premultiplied,
+            )
+        };
+
+    let pixels = RgbaImage::from_raw(w, h, data).ok_or(SpyglassError::CursorRgbaImageLoadError)?;
 
     Ok(CursorImage {
         size: Size::new(w.cast_signed(), h.cast_signed()),
@@ -1875,5 +1885,6 @@ fn load_cursor_from_path(
         base_size,
         loaded_size: size,
         pixels,
+        pixels_type,
     })
 }

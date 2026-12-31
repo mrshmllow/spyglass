@@ -141,7 +141,7 @@ pub enum SpyglassError {
 
     #[error("failed to load cursor rgba pixels into an image")]
     #[diagnostic()]
-    XCursorRgbaImageLoadError,
+    CursorRgbaImageLoadError,
 
     #[error(transparent)]
     #[diagnostic()]

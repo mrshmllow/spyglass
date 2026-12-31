@@ -56,12 +56,19 @@ pub struct CachedImage {
     pub buffer: Option<(Size<u32, Logical>, MemoryRenderBuffer)>,
 }
 
+#[derive(PartialEq)]
+pub enum CursorImagePixelsType {
+    Premultiplied,
+    StraightAlpha,
+}
+
 pub struct CursorImage {
     pub size: Size<i32, Buffer>,
     pub hotspot: Point<u32, Logical>,
     pub base_size: NonZeroU32,
     pub loaded_size: u32,
     pub pixels: RgbaImage,
+    pub pixels_type: CursorImagePixelsType,
 }
 
 pub struct CachedCursor {
@@ -655,7 +662,9 @@ impl HostPresenter {
 
 impl CachedCursor {
     fn new(mut cursor: CursorImage, mul_div: &MulDiv) -> Result<Self, SpyglassError> {
-        premultiply_alpha(mul_div, &mut cursor.pixels)?;
+        if cursor.pixels_type == CursorImagePixelsType::StraightAlpha {
+            premultiply_alpha(mul_div, &mut cursor.pixels)?;
+        }
 
         let buffer = MemoryRenderBuffer::from_slice(
             &cursor.pixels,
