@@ -343,7 +343,7 @@ fn locate_xkb_shim() -> Option<PathBuf> {
         return Some(cargo_target);
     }
 
-    let lib_dir = exe.parent()?.join("lib/libspyglass_xkb_shim.so");
+    let lib_dir = exe.parent()?.parent()?.join("lib/libspyglass_xkb_shim.so");
 
     debug!(?lib_dir, "testing for xkb shim");
 
