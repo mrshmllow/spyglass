@@ -105,7 +105,7 @@ impl FromKdlValue for bool {
     }
 }
 
-impl_from_kdl_int!(u32, u64, i32);
+impl_from_kdl_int!(u32, u64, i32, u8);
 impl_from_kdl_str!(HexColor, Regex);
 
 impl FromKdlValue for Duration {
@@ -170,6 +170,13 @@ impl FromKdlValue for NonZeroU32 {
 impl FromKdlValue for NonNaNFinite {
     fn from_kdl_value(value: &KdlValue) -> Result<Self, String> {
         let f = f64::from_kdl_value(value)?;
+        Self::try_from(f).map_err(|err| format!("expected finite number: {err}"))
+    }
+}
+
+impl FromKdlValue for NonNaNFinite<f32> {
+    fn from_kdl_value(value: &KdlValue) -> Result<Self, String> {
+        let f = f32::from_kdl_value(value)?;
         Self::try_from(f).map_err(|err| format!("expected finite number: {err}"))
     }
 }

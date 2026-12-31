@@ -1,4 +1,5 @@
 use bitflags::bitflags;
+use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::num::NonZeroU32;
@@ -18,7 +19,7 @@ use crate::de::{
     FromKdlValue, NodeReader, decode_value, from_kdl_str, missing_child, parse_flag_node,
     parse_scalar_node, set_once, undefined_layer, undefined_uses, unknown_node,
 };
-use crate::types::LocatedError;
+use crate::types::{COLOUR_KEY_MAX_MAPS, LocatedError};
 
 const OPACITY_RANGE: RangeInclusive<f32> = 0.0..=1.0;
 const CURSOR_SIZE_RANGE: RangeInclusive<NonZeroU32> =
@@ -190,12 +191,15 @@ pub struct Rect<S = Scalar<u32>> {
     pub h: S,
 }
 
+pub type ColourKeys = IndexMap<HexColor, (Option<HexColor>, Option<u8>)>;
+
 #[derive(Debug, Clone)]
 pub struct Mirror {
     pub name: Arc<String>,
     pub depth: i32,
     pub src: Rect,
     pub dst: Rect<Option<Scalar<u32>>>,
+    pub colour_keys: Arc<ColourKeys>,
 }
 
 #[derive(Debug, Clone)]
@@ -593,17 +597,68 @@ fn parse_rect<S: RectSize>(node: &KdlNode) -> Result<Rect<S>, LocatedError> {
     })
 }
 
+struct ParsedColourKey {
+    input: HexColor,
+    output: Option<HexColor>,
+    tolerance: Option<u8>,
+}
+
+fn parse_colour_key(node: &KdlNode) -> Result<ParsedColourKey, LocatedError> {
+    let mut r = NodeReader::new(node)?;
+    let input = r.arg::<HexColor>("in")?.with_a(255);
+    let output = r.opt_arg()?;
+    let tolerance = if let Some(entry) = r.opt_prop_entry("tolerance") {
+        let tolerance: u8 = decode_value(entry)?;
+
+        Some(tolerance)
+    } else {
+        None
+    };
+
+    r.finish()?;
+    Ok(ParsedColourKey {
+        input,
+        output,
+        tolerance,
+    })
+}
+
 fn parse_mirror(node: &KdlNode) -> Result<Mirror, LocatedError> {
     let mut r = NodeReader::new(node)?;
     let name = r.arg("name")?;
     let depth = r.opt_prop("depth")?.unwrap_or(0);
     let mut src = None;
     let mut dst = None;
+    let mut colour_keys = IndexMap::new();
 
     for child in r.children() {
         match child.name().value() {
             "src" => set_once(&mut src, child, parse_rect(child)?)?,
             "dst" => set_once(&mut dst, child, parse_rect(child)?)?,
+            "key" => {
+                let key = parse_colour_key(child)?;
+
+                if colour_keys.contains_key(&key.input) {
+                    return Err(LocatedError::new(
+                        format!(
+                            "mirror {name} has duplicated colour key {:}",
+                            key.input.display_rgb()
+                        ),
+                        child.span(),
+                    ));
+                }
+
+                if colour_keys.len() >= COLOUR_KEY_MAX_MAPS {
+                    return Err(LocatedError::new(
+                        format!(
+                            "there may only be {COLOUR_KEY_MAX_MAPS} colour keys in a single mirror",
+                        ),
+                        child.span(),
+                    ));
+                }
+
+                colour_keys.insert(key.input, (key.output, key.tolerance));
+            }
             _ => return Err(unknown_node(child)),
         }
     }
@@ -614,6 +669,7 @@ fn parse_mirror(node: &KdlNode) -> Result<Mirror, LocatedError> {
         depth,
         src: src.ok_or_else(|| missing_child(node, "src"))?,
         dst: dst.ok_or_else(|| missing_child(node, "dst"))?,
+        colour_keys: colour_keys.into(),
     })
 }
 
@@ -1421,6 +1477,7 @@ image "overlay" {
                         w: None,
                         h: None,
                     },
+                    colour_keys,
                 }),
                 Component::Image(Image {
                     name: i_name,
@@ -1434,7 +1491,10 @@ image "overlay" {
                         h: Some(Scalar::Px(200)),
                     },
                 }),
-            ] if **m_name == "eye" && **i_name == "overlay" && path == &PathBuf::from("/tmp/a.png")
+            ] if **m_name == "eye"
+                && colour_keys.is_empty()
+                && **i_name == "overlay"
+                && path == &PathBuf::from("/tmp/a.png")
         );
     }
 
@@ -1638,6 +1698,18 @@ layer "wide" { }
             "cursor-theme name=\"Adwaita\"\ncursor-theme name=\"Breeze\"",
             r#"layer "thin" { cursor-theme name="Adwaita" size=24 }"#,
             r#"while "cursor-free" { cursor-theme name="Adwaita" }"#,
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"nope\"\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" \"nope\"\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" \"#FFC0CB\" \"#000000\"\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=-0.1\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=1.1\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=#nan\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=#inf\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=\"0.1\"\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=0.1 tolerance=0.2\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" bogus=1\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" { child }\n}",
         ];
 
         for src in cases {
@@ -2012,5 +2084,66 @@ use "some-text"
                 ]
         );
         assert_matches!(doc.base.uses.as_slice(), [ComponentId(0)]);
+    }
+
+    #[test]
+    fn mirror_colour_keys() {
+        let hex = |s: &str| HexColor::from_str(s).unwrap();
+
+        let src = r##"
+mirror "pie-chart" depth=2 {
+    src anchor="bottom-right" x=0 y=-180 w=320 h=170
+    dst anchor="right" x=-20 y=0 w=(px)320 h=(px)170
+
+    key "#C11800"
+    key "#C11800" "#FFC0CB"
+    key "#C11800" "#FFC0CB" tolerance=100
+}
+"##;
+
+        let doc: ConfigDoc = parse_config(src, "keys.kdl".into()).unwrap();
+        assert_matches!(
+            doc.components.as_slice(),
+            [Component::Mirror(Mirror { name, colour_keys, .. })]
+                if **name == "pie-chart"
+                    && matches!(
+                        colour_keys.iter().collect::<Vec<_>>().as_slice(),
+                        [(k, (Some(out), Some(t)))]
+                            if **k == hex("#C11800") && *out == hex("#FFC0CB") && *t == 100
+                    )
+        );
+
+        let all_forms_src = r##"
+mirror "forms" {
+    src x=0 y=0 w=10 h=10
+    dst x=0 y=0
+
+    key "#C11800"
+    key "#00FF00" "#FFC0CB"
+    key "#0000FF" "#11223344" tolerance=100
+    key "#FFFFFF" tolerance=0
+    key "#000000" tolerance=255
+}
+"##;
+
+        let doc: ConfigDoc = parse_config(all_forms_src, "forms.kdl".into()).unwrap();
+        assert_matches!(
+            doc.components.as_slice(),
+            [Component::Mirror(Mirror { colour_keys, .. })]
+                if matches!(
+                    colour_keys.iter().collect::<Vec<_>>().as_slice(),
+                    [
+                        (k0, (None, None)),
+                        (k1, (Some(o1), None)),
+                        (k2, (Some(o2), Some(t2))),
+                        (k3, (None, Some(t3))),
+                        (k4, (None, Some(t4))),
+                    ] if **k0 == hex("#C11800")
+                        && **k1 == hex("#00FF00") && *o1 == hex("#FFC0CB")
+                        && **k2 == hex("#0000FF") && *o2 == hex("#11223344") && *t2 == 100
+                        && **k3 == hex("#FFFFFF") && *t3 == 0
+                        && **k4 == hex("#000000") && *t4 == 255
+                )
+        );
     }
 }

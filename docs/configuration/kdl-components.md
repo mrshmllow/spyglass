@@ -52,6 +52,15 @@ image "background" depth=-1 {
 
 Mirrors take a source and destination. Both can be [Anchored](./kdl-intro#anchored-positions) and support [Scalar Units](./kdl-intro#scalar-units).
 
+Mirrors can be colour-keyed, replacing one colour with another.
+You may add a tolerance between `0..=255`, representing how much a colour channel may differ
+before it is keyed, the default value being `0`.
+
+You may have up to 32 `#!kdl key` entries and they are tried in order.
+
+Alpha is ignored on the first `#!kdl key` argument but not ignored on the second.
+Omitting the second colour implies `#00000000`.
+
 ```kdl title="~/.config/spyglass/config.kdl"
 // Boat-eye measurement mirror for 384x16384 tall resolution
 mirror "eye-measure" depth=2 {
@@ -69,6 +78,18 @@ mirror "e-counter" depth=2 {
 mirror "pie-chart" depth=2 {
     src anchor="bottom-right" x=0 y=-180 w=320 h=170
     dst anchor="right" x=-20 y=0 w=(px)320 h=(px)170
+}
+
+mirror "keyed-mirror" depth=2 {
+    src // ...
+    dst // ...
+
+    /// replace this Red with Transparency
+    key "#AA0000"
+    /// replace this Red with Green
+    key "#BB0000" "#00AA00"
+    /// replace colours close to this Blue with Pink
+    key "#0000AA" "#AA00AA" tolerance=100
 }
 ```
 

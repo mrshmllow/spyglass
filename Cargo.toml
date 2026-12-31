@@ -34,6 +34,7 @@ xdg = "3.0.0"
 bitflags = "2.13.2"
 regex = "1.13.2"
 hex_color = "3.0.0"
+indexmap = "2.15.0"
 
 [profile.release]
 opt-level = 3

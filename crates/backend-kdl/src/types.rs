@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use thiserror::Error;
 
+pub const COLOUR_KEY_MAX_MAPS: usize = 32;
+
 #[derive(Debug, Error, Diagnostic)]
 pub enum ConfigError {
     #[error("failed to read config file `{}`: {source}", path.display())]
