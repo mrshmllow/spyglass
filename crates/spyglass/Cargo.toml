@@ -35,7 +35,13 @@ thiserror.workspace = true
 glow = "0.17.0"
 input-event-codes = "6.2.0"
 bitflags.workspace = true
-image = { version = "0.25.10", features = ["bmp", "jpeg", "png", "rayon", "webp"], default-features = false }
+image = { version = "0.25.10", features = [
+  "bmp",
+  "jpeg",
+  "png",
+  "rayon",
+  "webp",
+], default-features = false }
 xcursor = "0.3.12"
 fast_image_resize = { version = "6.2.0", features = ["image"] }
 backend-kdl.path = "../backend-kdl"
