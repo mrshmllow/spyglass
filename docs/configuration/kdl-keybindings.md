@@ -68,11 +68,6 @@ All possible values for the keys are listed in https://xkbcommon.org/doc/current
 | ++left-alt++ | `alt` |
 | ++shift++ | `shift` |
 | ++super++ / ++win++ | `super`, `logo`, `mod4` |
-| ++left-button++ | `lmb`, `m1`, `mouse1`, `leftmouse` |
-| ++middle-button++ | `mmb`, `m3`, `mouse3`, `middlemouse` |
-| ++right-button++ | `rmb`, `m2`, `mouse2`, `rightmouse` |
-| ++x-button1++ | `mb4`, `m4`, `mouse4` |
-| ++x-button2++ | `mb5`, `m5`, `mouse5` |
 
 ### Mouse Button Aliases
 
