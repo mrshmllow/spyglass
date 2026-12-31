@@ -113,6 +113,7 @@ modules:
       - ln -sfn "$CARGO_HOME/vendor" "$CARGO_HOME/registry/src/index.crates.io-flatpak"
       - cargo --offline build -r -v
       - install -Dm755 target/release/spyglass /app/extensions/spyglass/libexec/spyglass
+      - install -Dm755 target/release/libspyglass_xkb_shim.so /app/extensions/spyglass/lib/libspyglass_xkb_shim.so
       - install -d /app/extensions/spyglass/bin
       - |
         cat <<'EOF' > /app/extensions/spyglass/bin/spyglass
