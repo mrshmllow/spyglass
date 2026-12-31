@@ -40,6 +40,7 @@ To migrate, add a `cursor-theme` block:
 ### Changed
 
 - Rewritten presentation code to use Smithay elements rather than juggling raw Gles textures.
+- Binding wayland socket is now done with a `spyglass-` name prefix.
 
 ## [v0.3.0]
 

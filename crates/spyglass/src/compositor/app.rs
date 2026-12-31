@@ -1,9 +1,9 @@
 use crate::config::RemapDisposition;
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     os::{fd::OwnedFd, unix::net::UnixStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
@@ -18,7 +18,7 @@ use rgb::Rgb;
 use rustix::net::sockopt::socket_peercred;
 use smithay::{
     input::pointer::CursorIcon,
-    reexports::wayland_server::Display,
+    reexports::wayland_server::{BindError, Display},
     utils::{Logical, Physical, Point, Size},
     wayland::{compositor::CompositorClientState, socket::ListeningSocketSource},
 };
@@ -52,6 +52,38 @@ use backend_kdl::schema::XkbLayout;
 
 pub const SPYGLASS_CLIPBOARD_MIME: &str = "application/x-spyglass-clipboard";
 const ANIMATION_TICK: Duration = Duration::from_millis(33);
+const SOCKET_PREFIX: &str = "spyglass";
+const SOCKET_SLOTS: std::ops::Range<usize> = 0..32;
+
+fn host_socket_name(host_display: Option<&OsStr>) -> Option<&OsStr> {
+    host_display.and_then(|value| Path::new(value).file_name())
+}
+
+fn bind_listening_socket_with<T>(
+    host_display: Option<&OsStr>,
+    mut try_bind: impl FnMut(&str) -> Result<T, BindError>,
+) -> Result<T, BindError> {
+    let host_name = host_socket_name(host_display);
+
+    for i in SOCKET_SLOTS {
+        let name = format!("{SOCKET_PREFIX}-{i}");
+        if host_name == Some(OsStr::new(&name)) {
+            continue;
+        }
+
+        match try_bind(&name) {
+            Ok(socket) => return Ok(socket),
+            Err(BindError::AlreadyInUse) => {}
+            Err(err) => return Err(err),
+        }
+    }
+
+    Err(BindError::AlreadyInUse)
+}
+
+fn bind_listening_socket(host_display: Option<&OsStr>) -> Result<ListeningSocketSource, BindError> {
+    bind_listening_socket_with(host_display, |name| ListeningSocketSource::with_name(name))
+}
 
 #[derive(Copy, Clone)]
 pub enum AppMode {
@@ -260,7 +292,8 @@ impl App {
             },
         )?;
 
-        let socket = ListeningSocketSource::new_auto()?;
+        let host_display = std::env::var_os("WAYLAND_DISPLAY");
+        let socket = bind_listening_socket(host_display.as_deref())?;
         let socket_name = self.socket_name.insert(socket.socket_name().to_owned());
 
         handle.insert_source(socket, |client: UnixStream, (), state| {
