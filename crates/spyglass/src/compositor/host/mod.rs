@@ -1787,7 +1787,10 @@ fn load_cursor_from_path(
     config: &CursorConfig,
     scale: i32,
 ) -> Result<CursorImage, SpyglassError> {
-    let cursor_data = fs::read(icon_path)?;
+    let cursor_data = fs::read(icon_path).map_err(|error| SpyglassError::ImageReadError {
+        error,
+        path: icon_path.to_path_buf().into(),
+    })?;
     let mut cursor = Cursor::new(cursor_data);
 
     let base_size = config.size.unwrap_or_else(|| {

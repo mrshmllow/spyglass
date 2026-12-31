@@ -65,6 +65,14 @@ pub enum SpyglassError {
         path: PathBuf,
     },
 
+    #[error("failed to read cursor file {}", path.display())]
+    #[diagnostic()]
+    ImageReadError {
+        #[source]
+        error: std::io::Error,
+        path: Arc<PathBuf>,
+    },
+
     /// guest dmabuf feedback could not be built
     #[error("failed to build dmabuf feedback")]
     #[diagnostic()]
