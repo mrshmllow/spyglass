@@ -57,9 +57,6 @@ impl About {
                     ui.add_space(16.0);
 
                     ui.add(egui::Label::new(
-                        RichText::new(concat!("ref: ", env!("BUILD_GIT"))).monospace(),
-                    ));
-                    ui.add(egui::Label::new(
                         RichText::new(concat!("rustc: ", env!("BUILD_RUSTC"))).monospace(),
                     ));
                     ui.add(egui::Label::new(

@@ -18,15 +18,6 @@ fn main() {
     println!("cargo::rerun-if-changed=Cargo.lock");
     println!("cargo::rerun-if-changed=Cargo.toml");
 
-    let git = env::var("GIT_HASH")
-        .ok()
-        .or_else(|| run("git", &["describe", "--always", "--dirty"]));
-
-    println!(
-        "cargo:rustc-env=BUILD_GIT={}",
-        git.as_deref().unwrap_or("unknown")
-    );
-
     for var in ["TARGET", "PROFILE", "OPT_LEVEL"] {
         println!("cargo:rustc-env=BUILD_{var}={}", env::var(var).unwrap());
     }

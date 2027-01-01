@@ -86,12 +86,10 @@ _nfpm format:
 [private]
 [script]
 _pkg format:
-    GIT_HASH="$(git describe --always --dirty 2>/dev/null || echo unknown)"
     mkdir -p "dist/staging/{{ format }}"
     podman build \
         -f package/Containerfile \
         --target "{{ format }}" \
-        --build-arg "GIT_HASH=$GIT_HASH" \
         --build-context "xwayland-satellite=$XWAYLAND_SATELLITE_PATH" \
         --output "type=local,dest=dist/staging/{{ format }}" \
         .

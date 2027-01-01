@@ -62,17 +62,13 @@ jobs:
           persist-credentials: false
       - name: Resolve build inputs
         id: meta
-        run: |
-          echo "git_hash=$(git describe --always --dirty 2>/dev/null || echo unknown)" >> "$GITHUB_OUTPUT"
-          nix develop .#build --command sh -c 'echo "xwayland_satellite_path=$XWAYLAND_SATELLITE_PATH" >> "$GITHUB_OUTPUT"'
+        run: nix develop .#build --command sh -c 'echo "xwayland_satellite_path=$XWAYLAND_SATELLITE_PATH" >> "$GITHUB_OUTPUT"'
       - uses: docker/setup-buildx-action@v4.4.1
       - uses: docker/build-push-action@v7.4.0
         with:
           context: .
           file: package/Containerfile
           target: ${{ matrix.format }}
-          build-args: |
-            GIT_HASH=${{ steps.meta.outputs.git_hash }}
           build-contexts: |
             xwayland-satellite=${{ steps.meta.outputs.xwayland_satellite_path }}
           outputs: type=local,dest=dist/staging/${{ matrix.format }}
