@@ -10,14 +10,14 @@ workflows:
         - 'docker/build-push-action@v7.4.0'
         - 'docker/setup-buildx-action@v4.4.1'
         - 'flatpak/flatpak-github-actions@v6'
-        - 'mic92/niks3-action@v1.12.0'
+        - 'mic92/niks3-action@v1.13.0'
     '.github/workflows/docs.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/configure-pages@v6.0.0'
         - 'actions/deploy-pages@v5.0.1'
         - 'actions/upload-pages-artifact@v5.0.1'
         - 'cachix/install-nix-action@v32.1.1'
-        - 'mic92/niks3-action@v1.12.0'
+        - 'mic92/niks3-action@v1.13.0'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
@@ -71,8 +71,8 @@ dependencies:
         commit: 'sha1-79327416609af08178ad73b352877e51450790b3'
         owner_id: 19473042
         repo_id: 211923252
-    'mic92/niks3-action@v1.12.0':
-        ref: 'v1.12.0'
-        commit: 'sha1-53fc4d8be8e7f3693e1a6be91eede40590b0d1d2'
+    'mic92/niks3-action@v1.13.0':
+        ref: 'v1.13.0'
+        commit: 'sha1-6eb1248f040c37bebec898f7939f1b66532e012c'
         owner_id: 96200
         repo_id: 1234569622
