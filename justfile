@@ -98,6 +98,9 @@ _pkg format:
     just _nfpm "{{ format }}"
 
 [group('package')]
+pkg: pkg-deb pkg-rpm pkg-arch
+
+[group('package')]
 pkg-deb: (_pkg "deb")
 
 [group('package')]
