@@ -1,0 +1,11 @@
+.git
+.direnv
+.justcache
+.pre-commit-config.yaml
+target
+dist
+result
+site
+docs
+package
+mutants.out*

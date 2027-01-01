@@ -52,6 +52,14 @@
               ]))
 
               pkgs.just
+              pkgs.nfpm
+              pkgs.podman
+              pkgs.git
+
+              pkgs.uv
+              pkgs.python3
+              pkgs.git
+              pkgs.jq
 
               zensical
             ];

@@ -1,11 +1,14 @@
-set script-interpreter := ["/usr/bin/env", "nix", "shell", "nixpkgs#bash", "nixpkgs#uv", "nixpkgs#python3", "nixpkgs#git", "--command", "bash"]
+set script-interpreter := ["/usr/bin/env", "nix", "develop", "-L", "--command", "bash"]
 alias kdl := cargo-kdl
 alias docs := docs-serve
 
-default: flatpak-build-x86
+default: artifacts
+
+artifacts: flatpak-build-x86 pkg-deb pkg-rpm pkg-arch
 
 [group('flatpak')]
 [working-directory('package')]
+[script]
 flatpak-build-x86: flatpak-add-remote flatpak-refresh-cargo
     # rofile fuse was causing problems for me personally
     flatpak-builder \
@@ -20,6 +23,7 @@ flatpak-build-x86: flatpak-add-remote flatpak-refresh-cargo
 
 [group('flatpak')]
 [working-directory('package')]
+[script]
 flatpak-build-aarch: flatpak-add-remote flatpak-refresh-cargo
     # rofile fuse was causing problems for me personally
     flatpak-builder \
@@ -44,6 +48,7 @@ flatpak-refresh-cargo:
         $XWAYLAND_SATELLITE_PATH/Cargo.lock -o package/cargo-sources-xwayland-satellite.json
 
 [group('flatpak')]
+[script]
 flatpak-add-remote:
     flatpak remote-add \
         --if-not-exists \
@@ -51,17 +56,52 @@ flatpak-add-remote:
         flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 [group('cargo')]
+[script]
 spyglass: cargo-kdl
     cargo build --release --package spyglass
 
 [group('cargo')]
+[script]
 cargo-kdl:
     cargo build --release --package backend-kdl --target wasm32-wasip2
 
 [group('docs')]
+[script]
 docs-serve:
     zensical serve
 
 [group('docs')]
+[script]
 docs-build:
     zensical build
+
+[private]
+[script]
+_nfpm format:
+    export SPYGLASS_VERSION="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+    export SPYGLASS_ARCH="$(uname -m)"
+    mkdir -p dist
+    nfpm package -f package/nfpm.yaml -p "{{ format }}" -t dist/
+
+[private]
+[script]
+_pkg format:
+    GIT_HASH="$(git describe --always --dirty 2>/dev/null || echo unknown)"
+    mkdir -p "dist/staging/{{ format }}"
+    podman build \
+        -f package/Containerfile \
+        --target "{{ format }}" \
+        --build-arg "GIT_HASH=$GIT_HASH" \
+        --build-context "xwayland-satellite=$XWAYLAND_SATELLITE_PATH" \
+        --output "type=local,dest=dist/staging/{{ format }}" \
+        .
+    just _nfpm "{{ format }}"
+
+[group('package')]
+pkg-deb: (_pkg "deb")
+
+[group('package')]
+pkg-rpm: (_pkg "rpm")
+
+[group('package')]
+pkg-arch: (_pkg "archlinux")
