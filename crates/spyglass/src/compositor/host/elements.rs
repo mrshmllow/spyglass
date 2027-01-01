@@ -237,6 +237,10 @@ fn mirror_element(
         Kind::Unspecified,
     );
 
+    if colour_keys.is_empty() {
+        return Some(inner.into());
+    }
+
     let floatify = |c: &HexColor| c.to_be_bytes().map(|c| f32::from(c) / 255.0);
 
     let uniform = colour_keys
@@ -263,7 +267,7 @@ fn mirror_element(
             "key_count",
             colour_keys.len() as i32,
         )))
-        .collect::<Vec<_>>();
+        .collect();
 
     Some(TextureShaderElement::new(inner, shaders.colour_key.clone(), uniform).into())
 }
