@@ -3,6 +3,7 @@ use crate::compositor::host::elements::{SpyglassRenderElement, collect_scene_ele
 use crate::config::{DebugWindow, SceneObject};
 use crate::{ADWAITA_MONO_BYTES, ADWAITA_SANS_ITALIC_BYTES, ADWAITA_SANS_REGULAR_BYTES};
 use backend_kdl::schema::TextSpan;
+use backend_kdl::types::COLOUR_KEY_MAX_MAPS;
 use cosmic_text::fontdb::Source;
 use cosmic_text::{FontSystem, SwashCache};
 use smithay::backend::renderer::element::Kind;
@@ -12,7 +13,9 @@ use smithay::backend::renderer::element::memory::{
 use smithay::backend::renderer::element::texture::{TextureBuffer, TextureRenderElement};
 use smithay::backend::renderer::utils::draw_render_elements;
 use smithay::input::pointer::CursorIcon;
+use std::borrow::BorrowMut;
 use std::num::NonZeroU32;
+use std::sync::LazyLock;
 use std::{
     collections::HashMap,
     ffi::c_void,
@@ -30,7 +33,9 @@ use smithay::backend::egl::context::PixelFormatRequirements;
 use smithay::backend::egl::display::EGLDisplayHandle;
 use smithay::backend::egl::native::{EGLNativeDisplay, EGLNativeSurface, EGLPlatform};
 use smithay::backend::egl::{EGLContext, EGLDisplay, EGLError, EGLSurface, ffi, wrap_egl_call_ptr};
-use smithay::backend::renderer::gles::GlesTexture;
+use smithay::backend::renderer::gles::{
+    GlesRenderer, GlesTexProgram, GlesTexture, UniformName, UniformType,
+};
 use smithay::backend::renderer::glow::GlowRenderer;
 use smithay::backend::renderer::{Bind, Color32F, Frame, Offscreen, Renderer, TextureFilter};
 use smithay::egl_platform;
@@ -46,6 +51,14 @@ use crate::compositor::guest::OverlayTextures;
 use crate::compositor::host::egui_state::EguiContext;
 use crate::error::SpyglassError;
 use crate::image_thread::LoadImageResult;
+
+pub const COLOUR_KEY_NOTHING_MAP: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
+pub const COLOUR_KEY_DEFAULT_TOLERANCE: u8 = 0;
+
+pub static COLOUR_KEY_U_IN_NAMES: LazyLock<[String; COLOUR_KEY_MAX_MAPS]> =
+    LazyLock::new(|| std::array::from_fn(|i| format!("u_in[{i}]")));
+pub static COLOUR_KEY_U_OUT_NAMES: LazyLock<[String; COLOUR_KEY_MAX_MAPS]> =
+    LazyLock::new(|| std::array::from_fn(|i| format!("u_out[{i}]")));
 
 #[derive(Default)]
 pub struct CachedImage {
@@ -165,6 +178,10 @@ pub struct TextData {
     pub swash_cache: SwashCache,
 }
 
+pub struct PresenterShaders {
+    pub colour_key: GlesTexProgram,
+}
+
 pub struct HostPresenter {
     pub(crate) offscreen: Option<OffscreenTarget>,
     gl: Arc<glow::Context>,
@@ -175,6 +192,7 @@ pub struct HostPresenter {
     pub(crate) main_device: Option<u64>,
 
     element_cache: ElementCache,
+    shaders: PresenterShaders,
 
     /// number of images the loader has queued for decoding
     pending: usize,
@@ -266,6 +284,23 @@ impl HostPresenter {
         font_system.db_mut().set_sans_serif_family("Adwaita Sans");
         font_system.db_mut().set_monospace_family("Adwaita Mono");
 
+        let colour_key = BorrowMut::<GlesRenderer>::borrow_mut(&mut renderer)
+            .compile_custom_texture_shader(
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../gpu/colour_key.frag"
+                )),
+                &(COLOUR_KEY_U_IN_NAMES
+                    .iter()
+                    .chain(COLOUR_KEY_U_OUT_NAMES.iter())
+                    .map(|n| UniformName::new(n, UniformType::_4f)))
+                .chain(std::iter::once(UniformName::new(
+                    "key_count",
+                    UniformType::_1i,
+                )))
+                .collect::<Vec<_>>(),
+            )?;
+
         Ok(Self {
             offscreen: None,
             egui_target: None,
@@ -284,6 +319,7 @@ impl HostPresenter {
                 font_system,
                 swash_cache: SwashCache::new(),
             },
+            shaders: PresenterShaders { colour_key },
         })
     }
 
@@ -490,6 +526,7 @@ impl HostPresenter {
             textures,
             &mut self.element_cache,
             &mut self.text_data,
+            &self.shaders,
         )?);
 
         let mut target = self.renderer.bind(&mut self.egl_surface)?;
@@ -540,6 +577,7 @@ impl HostPresenter {
                 textures,
                 &mut self.element_cache,
                 &mut self.text_data,
+                &self.shaders,
             )?;
 
             let offscreen = self.offscreen.as_mut().expect("offscreen just ensured");

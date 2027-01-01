@@ -6,9 +6,9 @@ use std::{
 };
 
 use backend_kdl::schema::{
-    ActionStatement, AnchorPosition, Component, ComponentId, ConfigDoc, CursorConfig, Input,
-    LayerId, LayerProps, MAXIMUM_RESOLUTION_PX, NonNaNFinite, Position, Resolution, Scalar, State,
-    TextSpan, Theme, WindowRule,
+    ActionStatement, AnchorPosition, ColourKeys, Component, ComponentId, ConfigDoc, CursorConfig,
+    Input, LayerId, LayerProps, MAXIMUM_RESOLUTION_PX, NonNaNFinite, Position, Resolution, Scalar,
+    State, TextSpan, Theme, WindowRule,
 };
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
@@ -30,6 +30,7 @@ pub enum SceneObject {
         depth: i32,
         src: Rectangle<i32, Physical>,
         dst: Rectangle<i32, Physical>,
+        colour_keys: Arc<ColourKeys>,
     },
     Overlay {
         depth: i32,
@@ -451,6 +452,7 @@ fn resolve_objects(
                     depth: mirror.depth,
                     src,
                     dst,
+                    colour_keys: mirror.colour_keys.clone(),
                 });
             }
             Some(Component::Text(text)) => {

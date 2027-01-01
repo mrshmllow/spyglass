@@ -6,13 +6,18 @@ use crate::{
         guest::OverlayTextures,
         host::{
             Size,
-            presenter::{CachedImage, ElementCache},
+            presenter::{
+                COLOUR_KEY_DEFAULT_TOLERANCE, COLOUR_KEY_NOTHING_MAP, COLOUR_KEY_U_IN_NAMES,
+                COLOUR_KEY_U_OUT_NAMES, CachedImage, ElementCache, PresenterShaders,
+            },
         },
     },
     config::{SceneObject, resolved::resolve_rect},
 };
 use backend_kdl::schema::{AnchorPosition, TextSpan};
 use cosmic_text::{Attrs, Color, Metrics, Shaping, Style, Weight};
+use hex_color::HexColor;
+use indexmap::IndexMap;
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -23,7 +28,7 @@ use smithay::{
                 surface::WaylandSurfaceRenderElement,
                 texture::{TextureBuffer, TextureRenderElement},
             },
-            gles::GlesTexture,
+            gles::{GlesTexture, Uniform, UniformValue, element::TextureShaderElement},
             glow::GlowRenderer,
         },
     },
@@ -39,8 +44,10 @@ use crate::{
 smithay::render_elements! {
     pub SpyglassRenderElement<=GlowRenderer>;
     Wayland = WaylandSurfaceRenderElement<GlowRenderer>,
-    Texture = TextureRenderElement<GlesTexture> ,
     Memory = MemoryRenderBufferRenderElement<GlowRenderer>,
+
+    Texture = TextureRenderElement<GlesTexture> ,
+    TextureShader = TextureShaderElement
 }
 
 impl CachedText {
@@ -204,10 +211,13 @@ impl CachedImage {
     }
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 fn mirror_element(
     guest_texture: &TextureBuffer<GlesTexture>,
     src: Rectangle<i32, Physical>,
     dst: Rectangle<i32, Physical>,
+    colour_keys: &IndexMap<HexColor, (Option<HexColor>, Option<u8>)>,
+    shaders: &PresenterShaders,
 ) -> Option<SpyglassRenderElement> {
     if src.size.w <= 0 || src.size.h <= 0 || dst.size.w <= 0 || dst.size.h <= 0 {
         return None;
@@ -218,17 +228,48 @@ fn mirror_element(
         (f64::from(src.size.w), f64::from(src.size.h)).into(),
     );
 
-    Some(
-        TextureRenderElement::from_texture_buffer(
-            dst.loc.to_f64(),
-            guest_texture,
-            Some(1.0),
-            Some(src_f),
-            Some(retag(dst.size)),
-            Kind::Unspecified,
-        )
-        .into(),
-    )
+    let inner = TextureRenderElement::from_texture_buffer(
+        dst.loc.to_f64(),
+        guest_texture,
+        Some(1.0),
+        Some(src_f),
+        Some(retag(dst.size)),
+        Kind::Unspecified,
+    );
+
+    if colour_keys.is_empty() {
+        return Some(inner.into());
+    }
+
+    let floatify = |c: &HexColor| c.to_be_bytes().map(|c| f32::from(c) / 255.0);
+
+    let uniform = colour_keys
+        .iter()
+        .map(|(r#in, (out, tolerance))| {
+            (
+                floatify(r#in),
+                out.as_ref().map_or(COLOUR_KEY_NOTHING_MAP, floatify),
+                (f32::from(tolerance.unwrap_or(COLOUR_KEY_DEFAULT_TOLERANCE)) + 0.5) / 255.0,
+            )
+        })
+        .enumerate()
+        .flat_map(|(i, (r#in, out, tolerance))| {
+            [
+                (
+                    &COLOUR_KEY_U_IN_NAMES[i],
+                    [r#in[0], r#in[1], r#in[2], tolerance],
+                ),
+                (&COLOUR_KEY_U_OUT_NAMES[i], out),
+            ]
+        })
+        .map(|(name, v)| Uniform::new(name, UniformValue::_4f(v[0], v[1], v[2], v[3])))
+        .chain(std::iter::once(Uniform::new(
+            "key_count",
+            colour_keys.len() as i32,
+        )))
+        .collect();
+
+    Some(TextureShaderElement::new(inner, shaders.colour_key.clone(), uniform).into())
 }
 
 pub struct GetSceneElementArguments<'a> {
@@ -240,6 +281,7 @@ pub struct GetSceneElementArguments<'a> {
     pub overlays: &'a mut HashMap<u32, Vec<WaylandSurfaceRenderElement<GlowRenderer>>>,
     pub guest_texture: Option<&'a TextureBuffer<GlesTexture>>,
     pub out: &'a mut Vec<SpyglassRenderElement>,
+    pub shaders: &'a PresenterShaders,
 }
 
 fn get_scene_element(arguments: GetSceneElementArguments) -> Result<(), SpyglassError> {
@@ -252,6 +294,7 @@ fn get_scene_element(arguments: GetSceneElementArguments) -> Result<(), Spyglass
         overlays,
         guest_texture,
         out,
+        shaders,
     } = arguments;
 
     match object {
@@ -272,12 +315,18 @@ fn get_scene_element(arguments: GetSceneElementArguments) -> Result<(), Spyglass
 
             out.push(elem);
         }
-        SceneObject::Mirror { src, dst, .. } => {
+        SceneObject::Mirror {
+            src,
+            dst,
+            colour_keys,
+            ..
+        } => {
             let Some(guest_texture) = guest_texture else {
                 return Ok(());
             };
 
-            let Some(mirror) = mirror_element(guest_texture, *src, *dst) else {
+            let Some(mirror) = mirror_element(guest_texture, *src, *dst, colour_keys, shaders)
+            else {
                 return Ok(());
             };
 
@@ -317,6 +366,7 @@ pub fn collect_scene_elements(
     mut overlay_textures: OverlayTextures,
     cache: &mut ElementCache,
     text_data: &mut TextData,
+    shaders: &PresenterShaders,
 ) -> Result<Vec<SpyglassRenderElement>, SpyglassError> {
     let mut elements = Vec::new();
 
@@ -344,6 +394,7 @@ pub fn collect_scene_elements(
             overlays: &mut overlay_textures.overlays,
             guest_texture: overlay_textures.main_texture.as_ref(),
             out: &mut elements,
+            shaders,
         })?;
     }
 
@@ -361,6 +412,7 @@ pub fn collect_scene_elements(
             overlays: &mut overlay_textures.overlays,
             guest_texture: overlay_textures.main_texture.as_ref(),
             out: &mut elements,
+            shaders,
         })?;
     }
 

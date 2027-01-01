@@ -108,6 +108,7 @@
                 (craneLib.fileset.commonCargoSources ./crates/xkb-shim)
                 (craneLib.fileset.commonCargoSources crate)
                 ./assets
+                ./gpu
               ];
             };
         in
