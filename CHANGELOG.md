@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Added support for `.cur` and xcursor data file overrides for cursor shapes.
-- Mirror colour-keying with tolerance. They are added with the `kdl` child:
+- Mirror colour-keying with tolerance. They are added with the `key` child:
 ```kdl
 mirror "keyed-mirror" {
     src // ...
