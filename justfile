@@ -1,4 +1,4 @@
-set script-interpreter := ["/usr/bin/env", "nix", "develop", "-L", "--command", "bash"]
+set script-interpreter := ["/usr/bin/env", "nix", "develop", ".#build", "-L", "--command", "bash"]
 alias kdl := cargo-kdl
 alias docs := docs-serve
 
@@ -56,22 +56,22 @@ flatpak-add-remote:
         flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 [group('cargo')]
-[script]
+[script("nix develop -L --command bash")]
 spyglass: cargo-kdl
     cargo build --release --package spyglass
 
 [group('cargo')]
-[script]
+[script("nix develop -L --command bash")]
 cargo-kdl:
     cargo build --release --package backend-kdl --target wasm32-wasip2
 
 [group('docs')]
-[script]
+[script("nix develop -L --command bash")]
 docs-serve:
     zensical serve
 
 [group('docs')]
-[script]
+[script("nix develop -L --command bash")]
 docs-build:
     zensical build
 

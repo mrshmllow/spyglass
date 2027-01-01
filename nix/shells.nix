@@ -10,8 +10,29 @@
     }:
     let
       cfg = config.pre-commit;
+      buildPackages = [
+        pkgs.flatpak
+        pkgs.flatpak-builder
+        (pkgs.python3.withPackages (ps: [
+          ps.aiohttp
+          ps.tomlkit
+          ps.pyyaml
+        ]))
+
+        pkgs.just
+        pkgs.nfpm
+        pkgs.podman
+        pkgs.git
+        pkgs.uv
+        pkgs.jq
+      ];
     in
     {
+      devShells.build = pkgs.mkShellNoCC {
+        packages = buildPackages ++ [ pkgs.cargo ];
+        env.XWAYLAND_SATELLITE_PATH = "${inputs.xwayland-satellite}";
+      };
+
       # Adapted from
       # https://github.com/cachix/git-hooks.nix/blob/dcf5072734cb576d2b0c59b2ac44f5050b5eac82/flake-module.nix#L66-L78
       devShells.default =
@@ -43,23 +64,7 @@
 
               pkgs.xwayland-satellite
 
-              pkgs.flatpak
-              pkgs.flatpak-builder
-              (pkgs.python3.withPackages (ps: [
-                ps.aiohttp
-                ps.tomlkit
-                ps.pyyaml
-              ]))
-
-              pkgs.just
-              pkgs.nfpm
-              pkgs.podman
-              pkgs.git
-
-              pkgs.uv
-              pkgs.python3
-              pkgs.git
-              pkgs.jq
+              buildPackages
 
               zensical
             ];

@@ -64,7 +64,7 @@ jobs:
         id: meta
         run: |
           echo "git_hash=$(git describe --always --dirty 2>/dev/null || echo unknown)" >> "$GITHUB_OUTPUT"
-          nix develop --command sh -c 'echo "xwayland_satellite_path=$XWAYLAND_SATELLITE_PATH" >> "$GITHUB_OUTPUT"'
+          nix develop .#build --command sh -c 'echo "xwayland_satellite_path=$XWAYLAND_SATELLITE_PATH" >> "$GITHUB_OUTPUT"'
       - uses: docker/setup-buildx-action@v4.4.1
       - uses: docker/build-push-action@v7.4.0
         with:
@@ -81,7 +81,7 @@ jobs:
       - name: Package
         env:
           PKG_FORMAT: ${{ matrix.format }}
-        run: nix develop --command just _nfpm "$PKG_FORMAT"
+        run: nix develop .#build --command just _nfpm "$PKG_FORMAT"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ matrix.artifact }}
