@@ -7,17 +7,16 @@ use crate::{
         host::{
             Size,
             presenter::{
-                COLOUR_KEY_DEFAULT_TOLERANCE, COLOUR_KEY_NOTHING_MAP, COLOUR_KEY_U_IN_NAMES,
-                COLOUR_KEY_U_OUT_NAMES, CachedImage, ElementCache, PresenterShaders,
+                COLOUR_KEY_NOTHING_MAP, COLOUR_KEY_U_IN_NAMES, COLOUR_KEY_U_OUT_NAMES, CachedImage,
+                ElementCache, PresenterShaders,
             },
         },
     },
     config::{SceneObject, resolved::resolve_rect},
 };
-use backend_kdl::schema::{AnchorPosition, TextSpan};
+use backend_kdl::schema::{AnchorPosition, ColourKeys, TextSpan};
 use cosmic_text::{Attrs, Color, Metrics, Shaping, Style, Weight};
 use hex_color::HexColor;
-use indexmap::IndexMap;
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -216,7 +215,7 @@ fn mirror_element(
     guest_texture: &TextureBuffer<GlesTexture>,
     src: Rectangle<i32, Physical>,
     dst: Rectangle<i32, Physical>,
-    colour_keys: &IndexMap<HexColor, (Option<HexColor>, Option<u8>)>,
+    colour_keys: &ColourKeys,
     shaders: &PresenterShaders,
 ) -> Option<SpyglassRenderElement> {
     if src.size.w <= 0 || src.size.h <= 0 || dst.size.w <= 0 || dst.size.h <= 0 {
@@ -245,11 +244,11 @@ fn mirror_element(
 
     let uniform = colour_keys
         .iter()
-        .map(|(r#in, (out, tolerance))| {
+        .map(|(r#in, out, tolerance)| {
             (
                 floatify(r#in),
                 out.as_ref().map_or(COLOUR_KEY_NOTHING_MAP, floatify),
-                (f32::from(tolerance.unwrap_or(COLOUR_KEY_DEFAULT_TOLERANCE)) + 0.5) / 255.0,
+                (f32::from(*tolerance) + 0.5) / 255.0,
             )
         })
         .enumerate()

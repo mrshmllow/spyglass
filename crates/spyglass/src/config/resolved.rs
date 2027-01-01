@@ -30,7 +30,7 @@ pub enum SceneObject {
         depth: i32,
         src: Rectangle<i32, Physical>,
         dst: Rectangle<i32, Physical>,
-        colour_keys: Arc<ColourKeys>,
+        colour_keys: ColourKeys,
     },
     Overlay {
         depth: i32,

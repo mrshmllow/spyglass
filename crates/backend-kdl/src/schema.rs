@@ -1,5 +1,4 @@
 use bitflags::bitflags;
-use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::num::NonZeroU32;
@@ -25,6 +24,7 @@ const OPACITY_RANGE: RangeInclusive<f32> = 0.0..=1.0;
 const CURSOR_SIZE_RANGE: RangeInclusive<NonZeroU32> =
     NonZeroU32::new(1).unwrap()..=NonZeroU32::new(512).unwrap();
 pub const MAXIMUM_RESOLUTION_PX: u32 = 16384;
+pub const COLOUR_KEY_DEFAULT_TOLERANCE: u8 = 0;
 
 bitflags! {
     /// Modifiers ordered by specificity (number of set bits).
@@ -191,7 +191,7 @@ pub struct Rect<S = Scalar<u32>> {
     pub h: S,
 }
 
-pub type ColourKeys = IndexMap<HexColor, (Option<HexColor>, Option<u8>)>;
+pub type ColourKeys = Vec<(HexColor, Option<HexColor>, u8)>;
 
 #[derive(Debug, Clone)]
 pub struct Mirror {
@@ -199,7 +199,7 @@ pub struct Mirror {
     pub depth: i32,
     pub src: Rect,
     pub dst: Rect<Option<Scalar<u32>>>,
-    pub colour_keys: Arc<ColourKeys>,
+    pub colour_keys: ColourKeys,
 }
 
 #[derive(Debug, Clone)]
@@ -600,20 +600,16 @@ fn parse_rect<S: RectSize>(node: &KdlNode) -> Result<Rect<S>, LocatedError> {
 struct ParsedColourKey {
     input: HexColor,
     output: Option<HexColor>,
-    tolerance: Option<u8>,
+    tolerance: u8,
 }
 
 fn parse_colour_key(node: &KdlNode) -> Result<ParsedColourKey, LocatedError> {
     let mut r = NodeReader::new(node)?;
     let input = r.arg::<HexColor>("in")?.with_a(255);
     let output = r.opt_arg()?;
-    let tolerance = if let Some(entry) = r.opt_prop_entry("tolerance") {
-        let tolerance: u8 = decode_value(entry)?;
-
-        Some(tolerance)
-    } else {
-        None
-    };
+    let tolerance = r
+        .opt_prop("tolerance")?
+        .unwrap_or(COLOUR_KEY_DEFAULT_TOLERANCE);
 
     r.finish()?;
     Ok(ParsedColourKey {
@@ -629,7 +625,7 @@ fn parse_mirror(node: &KdlNode) -> Result<Mirror, LocatedError> {
     let depth = r.opt_prop("depth")?.unwrap_or(0);
     let mut src = None;
     let mut dst = None;
-    let mut colour_keys = IndexMap::new();
+    let mut colour_keys = Vec::new();
 
     for child in r.children() {
         match child.name().value() {
@@ -637,16 +633,6 @@ fn parse_mirror(node: &KdlNode) -> Result<Mirror, LocatedError> {
             "dst" => set_once(&mut dst, child, parse_rect(child)?)?,
             "key" => {
                 let key = parse_colour_key(child)?;
-
-                if colour_keys.contains_key(&key.input) {
-                    return Err(LocatedError::new(
-                        format!(
-                            "mirror {name} has duplicated colour key {:}",
-                            key.input.display_rgb()
-                        ),
-                        child.span(),
-                    ));
-                }
 
                 if colour_keys.len() >= COLOUR_KEY_MAX_MAPS {
                     return Err(LocatedError::new(
@@ -657,7 +643,7 @@ fn parse_mirror(node: &KdlNode) -> Result<Mirror, LocatedError> {
                     ));
                 }
 
-                colour_keys.insert(key.input, (key.output, key.tolerance));
+                colour_keys.push((key.input, key.output, key.tolerance));
             }
             _ => return Err(unknown_node(child)),
         }
@@ -669,7 +655,7 @@ fn parse_mirror(node: &KdlNode) -> Result<Mirror, LocatedError> {
         depth,
         src: src.ok_or_else(|| missing_child(node, "src"))?,
         dst: dst.ok_or_else(|| missing_child(node, "dst"))?,
-        colour_keys: colour_keys.into(),
+        colour_keys,
     })
 }
 
@@ -2107,12 +2093,12 @@ mirror "pie-chart" depth=2 {
                     && matches!(
                         colour_keys.iter().collect::<Vec<_>>().as_slice(),
                         [
-                            (k0, (None, None)),
-                            (k1, (Some(o1), None)),
-                            (k2, (Some(o2), Some(t2))),
-                        ] if **k0 == hex("#C11800")
-                            && **k1 == hex("#C11801") && *o1 == hex("#FFC0CB")
-                            && **k2 == hex("#C11802") && *o2 == hex("#FFC0CB") && *t2 == 100
+                            (k0, None, COLOUR_KEY_DEFAULT_TOLERANCE),
+                            (k1, Some(o1), COLOUR_KEY_DEFAULT_TOLERANCE),
+                            (k2, Some(o2), t2),
+                        ] if *k0 == hex("#C11800")
+                            && *k1 == hex("#C11801") && *o1 == hex("#FFC0CB")
+                            && *k2 == hex("#C11802") && *o2 == hex("#FFC0CB") && *t2 == 100
                     )
         );
 

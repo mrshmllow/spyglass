@@ -24,6 +24,7 @@ mirror "keyed-mirror" {
     key "#0000AA" "#AA00AA" tolerance=100
 }
 ```
+- Mirror colour keys to the visual editor.
 
 ### Fixed
 

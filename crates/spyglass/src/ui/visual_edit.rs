@@ -1,13 +1,19 @@
 use egui::{Color32, Frame, RichText, Stroke};
 use egui_extras::{Column, TableBuilder};
+use hex_color::HexColor;
+use tracing::error;
 
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc},
 };
 
-use backend_kdl::schema::{
-    AnchorPosition, Component, ComponentId, ConfigDoc, LayerId, NonNaNFinite, Scalar, WindowMatch,
+use backend_kdl::{
+    schema::{
+        AnchorPosition, COLOUR_KEY_DEFAULT_TOLERANCE, ColourKeys, Component, ComponentId,
+        ConfigDoc, LayerId, NonNaNFinite, Scalar, WindowMatch,
+    },
+    types::COLOUR_KEY_MAX_MAPS,
 };
 
 use egui::{AsIdSalt, WidgetText, emath::Numeric};
@@ -31,6 +37,7 @@ pub struct VisualEditor {
     // items: Vec<String>,
     draft: Option<ConfigDraft>,
     pending_file_pick: Option<(ComponentId, mpsc::Receiver<Option<PathBuf>>)>,
+    pending_colour_pick: Option<((ComponentId, usize), mpsc::Receiver<Option<[u8; 3]>>)>,
 
     about: Option<About>,
     about_open: bool,
@@ -121,6 +128,29 @@ impl VisualEditor {
             }
         }
 
+        if let Some(((target_id, key_index), rx)) = &self.pending_colour_pick {
+            let key_index = *key_index;
+
+            match rx.try_recv() {
+                Ok(Some(colour)) => {
+                    let target_id = *target_id;
+                    self.pending_colour_pick = None;
+
+                    if let Some(Component::Mirror(mirror)) =
+                        draft.current.components.get_mut(target_id.0)
+                        && let Some((key, ..)) = mirror.colour_keys.get_mut(key_index)
+                    {
+                        *key = HexColor::rgb(colour[0], colour[1], colour[2]);
+                        preview_dirty = true;
+                    }
+                }
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                    self.pending_colour_pick = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
         let mut debug_toggled = None;
 
         match Self::menu_bar(
@@ -175,13 +205,17 @@ impl VisualEditor {
 
         egui::Panel::right("property_panel")
             .resizable(true)
-            .default_size(500.0)
-            .size_range(150.0..=500.0)
+            .default_size(600.0)
+            .size_range(150.0..=600.0)
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
 
-                preview_dirty |=
-                    Self::component_properties_panel(ui, draft, &mut self.pending_file_pick);
+                preview_dirty |= Self::component_properties_panel(
+                    ui,
+                    draft,
+                    &mut self.pending_file_pick,
+                    &mut self.pending_colour_pick,
+                );
             });
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -463,6 +497,7 @@ impl VisualEditor {
         ui: &mut egui::Ui,
         draft: &mut ConfigDraft,
         pending_file_pick: &mut Option<(ComponentId, mpsc::Receiver<Option<PathBuf>>)>,
+        pending_colour_pick: &mut Option<((ComponentId, usize), mpsc::Receiver<Option<[u8; 3]>>)>,
     ) -> bool {
         let Some(id) = draft.selected_component else {
             return false;
@@ -520,6 +555,8 @@ impl VisualEditor {
             Component::Mirror(mirror) => {
                 preview_dirty |= Self::placement(ui, &mut mirror.src, "mirror.src");
                 preview_dirty |= Self::placement_implicit(ui, &mut mirror.dst, "mirror.dst");
+                preview_dirty |=
+                    Self::mirror_keys(ui, &mut mirror.colour_keys, pending_colour_pick, &id);
             }
             Component::WindowRule(rule) => {
                 preview_dirty |= Self::rule_position(ui, &mut rule.place, &mut rule.opacity);
@@ -815,6 +852,120 @@ impl VisualEditor {
                 });
             }
             resp
+        });
+
+        dirty
+    }
+
+    fn mirror_keys(
+        ui: &mut egui::Ui,
+        keys: &mut ColourKeys,
+        pending_colour_pick: &mut Option<((ComponentId, usize), mpsc::Receiver<Option<[u8; 3]>>)>,
+        id: &ComponentId,
+    ) -> bool {
+        let mut dirty = false;
+
+        ui.group(|ui| {
+            ui.heading("Colour Keys");
+
+            let mut to_remove = None;
+
+            egui::ScrollArea::vertical().show_rows(
+                ui,
+                ui.text_style_height(&egui::TextStyle::Body),
+                keys.len(),
+                |ui, row_range| {
+                    for index in row_range {
+                        let Some((key, out, tolerance)) = keys.get_mut(index) else {
+                            break;
+                        };
+
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(pending_colour_pick.is_none(), egui::Button::new("Remove").small()).clicked() {
+                                to_remove = Some(index);
+                                dirty = true;
+                            }
+
+                            let mut rgb = [key.r, key.g, key.b];
+
+                            ui.label("From");
+                            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                *key = HexColor::rgb(rgb[0], rgb[1], rgb[2]);
+                                dirty = true;
+                            }
+
+                            if ui
+                                .add_enabled(
+                                    pending_colour_pick.is_none(),
+                                    egui::Button::new("Pick").small(),
+                                )
+                                .clicked()
+                            {
+                                let (tx, rx) = mpsc::channel();
+
+                                *pending_colour_pick = Some(((*id, index), rx));
+
+                                std::thread::spawn(move || {
+                                    let colour: ashpd::Result<[u8; 3]> =
+                                        pollster::block_on(async {
+                                            let c = ashpd::desktop::Color::pick()
+                                                .send()
+                                                .await?
+                                                .response()?;
+
+                                            Ok([c.red(), c.green(), c.blue()]
+                                                .map(|v| (v * 255.0).round() as u8))
+                                        })
+                                        .inspect_err(|err| error!(?err, addr = ?std::env::var("DBUS_SESSION_BUS_ADDRESS"), "failed to pick colour"));
+
+                                    let _ = tx.send(colour.ok());
+                                });
+                            }
+
+                            ui.label("Tolerance");
+                            dirty |= ui.add(egui::Slider::new(tolerance, 0..=255)).changed();
+
+                            let mut out_enabled = out.is_some();
+
+                            if ui.checkbox(&mut out_enabled, "Replace Colour").changed() {
+                                *out = out_enabled.then_some(HexColor::BLACK);
+                                dirty = true;
+                            }
+
+                            ui.add_enabled_ui(out_enabled, |ui| {
+                                if let Some(out) = out {
+                                    let mut rgba = [out.r, out.g, out.b, out.a];
+
+                                    if ui.color_edit_button_srgba_unmultiplied(&mut rgba).changed()
+                                    {
+                                        *out = HexColor::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+                                        dirty = true;
+                                    }
+                                } else {
+                                    ui.color_edit_button_srgba_unmultiplied(&mut [0, 0, 0, 0]);
+                                }
+                            });
+                        });
+                    }
+                },
+            );
+
+            if let Some(index) = to_remove {
+                keys.remove(index);
+            }
+
+            ui.add_enabled_ui(keys.len() < COLOUR_KEY_MAX_MAPS, |ui| {
+                if ui
+                    .button("Add Colour Key")
+                    .on_disabled_hover_text(format!(
+                        "You may only have {COLOUR_KEY_MAX_MAPS} colour keys in a single mirror."
+                    ))
+                    .clicked()
+                {
+                    keys.push((HexColor::RED, None, COLOUR_KEY_DEFAULT_TOLERANCE));
+                    dirty = true;
+                }
+            });
         });
 
         dirty

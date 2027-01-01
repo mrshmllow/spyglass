@@ -53,7 +53,6 @@ use crate::error::SpyglassError;
 use crate::image_thread::LoadImageResult;
 
 pub const COLOUR_KEY_NOTHING_MAP: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
-pub const COLOUR_KEY_DEFAULT_TOLERANCE: u8 = 0;
 
 pub static COLOUR_KEY_U_IN_NAMES: LazyLock<[String; COLOUR_KEY_MAX_MAPS]> =
     LazyLock::new(|| std::array::from_fn(|i| format!("u_in[{i}]")));
