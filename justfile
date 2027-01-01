@@ -1,6 +1,7 @@
 set script-interpreter := ["/usr/bin/env", "nix", "develop", ".#build", "-L", "--command", "bash"]
-alias kdl := cargo-kdl
 alias docs := docs-serve
+alias c := clippy
+alias cf := clippy-fix
 
 default: artifacts
 
@@ -57,13 +58,20 @@ flatpak-add-remote:
 
 [group('cargo')]
 [script("nix", "develop", "--command", "bash")]
-spyglass: cargo-kdl
+spyglass:
     cargo build --release --package spyglass
 
 [group('cargo')]
-[script("nix", "develop", "--command", "bash")]
-cargo-kdl:
-    cargo build --release --package backend-kdl --target wasm32-wasip2
+clippy:
+    cargo clippy --release --all-targets
+
+[group('cargo')]
+clippy-fix:
+    cargo clippy --release --all-targets --fix
+
+[group('cargo')]
+test:
+    cargo test --workspace
 
 [group('docs')]
 [script("nix", "develop", "--command", "bash")]
