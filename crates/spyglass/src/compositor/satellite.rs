@@ -21,7 +21,8 @@ use tracing::warn;
 
 use crate::error::XWaylandError;
 
-static DEFAULT_PROGRAM_NAME: &str = "xwayland-satellite";
+const DEFAULT_XWAYLAND_SATELLITE_NAME: &str = "xwayland-satellite";
+const BUNDLED_XWAYLAND_SATELLITE: Option<&str> = std::option_env!("SPYGLASS_XWAYLAND_SATELLITE");
 
 pub struct Satellite {
     display: u32,
@@ -51,8 +52,10 @@ impl Satellite {
         let unix_fd = sockets.unix_listener.as_raw_fd();
         let abstract_fd = sockets.abstract_listener.as_raw_fd();
 
-        let mut process =
-            Command::new(provided_path.unwrap_or_else(|| Path::new(DEFAULT_PROGRAM_NAME)));
+        let mut process = Command::new(resolve_xwayland_satellite_path(
+            provided_path,
+            BUNDLED_XWAYLAND_SATELLITE,
+        ));
 
         process
             .args([
@@ -180,4 +183,16 @@ fn bind_x11_sockets(start: u32) -> Result<X11Sockets, XWaylandError> {
     }
 
     Err(XWaylandError::X11NoDisplayError)
+}
+
+fn resolve_xwayland_satellite_path<'a>(
+    provided_path: Option<&'a Path>,
+    bundled_path: Option<&'a str>,
+) -> &'a Path {
+    provided_path.unwrap_or_else(|| {
+        bundled_path
+            .map(Path::new)
+            .filter(|path| path.is_file())
+            .unwrap_or_else(|| Path::new(DEFAULT_XWAYLAND_SATELLITE_NAME))
+    })
 }

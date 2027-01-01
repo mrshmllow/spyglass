@@ -1,0 +1,82 @@
+FROM docker.io/library/rust:1-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS deb-build
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    clang \
+    mold \
+    pkg-config \
+    libclang-dev \
+    libdrm-dev \
+    libgbm-dev \
+    libegl-dev \
+    libgl-dev \
+    libxkbcommon-dev \
+    libwayland-dev \
+    libxcb1-dev \
+    libxcb-cursor-dev \
+    libxcb-composite0-dev \
+    libxcb-randr0-dev \
+    libxcb-res0-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=xwayland-satellite . /xwayland-satellite
+RUN cargo build --release --locked --manifest-path /xwayland-satellite/Cargo.toml --target-dir /tmp/target-xws \
+    && install -Dm755 /tmp/target-xws/release/xwayland-satellite /out/xwayland-satellite \
+    && rm -rf /tmp/target-xws /xwayland-satellite
+WORKDIR /work
+COPY . .
+ARG GIT_HASH=unknown
+ENV SPYGLASS_XKB_SHIM=/usr/lib/spyglass/libspyglass_xkb_shim.so
+ENV SPYGLASS_XWAYLAND_SATELLITE=/usr/lib/spyglass/xwayland-satellite
+RUN CARGO_TARGET_DIR=/tmp/target cargo build --release --locked \
+    && install -Dm755 /tmp/target/release/spyglass /tmp/target/release/libspyglass_xkb_shim.so -t /out \
+    && rm -rf /tmp/target
+
+FROM scratch AS deb
+COPY --from=deb-build /out/ /
+
+FROM docker.io/library/fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5 AS rpm-build
+RUN dnf install -y \
+    rust \
+    cargo \
+    clang \
+    mold \
+    pkgconf-pkg-config \
+    git \
+    libdrm-devel \
+    mesa-libgbm-devel \
+    libxkbcommon-devel \
+    wayland-devel \
+    libglvnd-devel \
+    && dnf clean all
+WORKDIR /work
+COPY . .
+ARG GIT_HASH=unknown
+ENV SPYGLASS_XKB_SHIM=/usr/lib64/spyglass/libspyglass_xkb_shim.so
+RUN CARGO_TARGET_DIR=/tmp/target cargo build --release --locked \
+    && install -Dm755 /tmp/target/release/spyglass /tmp/target/release/libspyglass_xkb_shim.so -t /out \
+    && rm -rf /tmp/target
+
+FROM scratch AS rpm
+COPY --from=rpm-build /out/ /
+
+FROM docker.io/library/archlinux:base-devel@sha256:b24d40a3edadc14246e3a45f250e92e4f3b64a2ba56d0ba9af91e22e3f5f9dd8 AS archlinux-build
+RUN pacman -Syu --noconfirm --needed \
+    rust \
+    clang \
+    mold \
+    pkgconf \
+    git \
+    wayland \
+    libdrm \
+    mesa \
+    libxkbcommon \
+    libglvnd \
+    && pacman -Scc --noconfirm
+WORKDIR /work
+COPY . .
+ARG GIT_HASH=unknown
+ENV SPYGLASS_XKB_SHIM=/usr/lib/spyglass/libspyglass_xkb_shim.so
+RUN CARGO_TARGET_DIR=/tmp/target cargo build --release --locked \
+    && install -Dm755 /tmp/target/release/spyglass /tmp/target/release/libspyglass_xkb_shim.so -t /out \
+    && rm -rf /tmp/target
+
+FROM scratch AS archlinux
+COPY --from=archlinux-build /out/ /
