@@ -56,22 +56,22 @@ flatpak-add-remote:
         flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 [group('cargo')]
-[script("nix develop -L --command bash")]
+[script("nix", "develop", "--command", "bash")]
 spyglass: cargo-kdl
     cargo build --release --package spyglass
 
 [group('cargo')]
-[script("nix develop -L --command bash")]
+[script("nix", "develop", "--command", "bash")]
 cargo-kdl:
     cargo build --release --package backend-kdl --target wasm32-wasip2
 
 [group('docs')]
-[script("nix develop -L --command bash")]
+[script("nix", "develop", "--command", "bash")]
 docs-serve:
     zensical serve
 
 [group('docs')]
-[script("nix develop -L --command bash")]
+[script("nix", "develop", "--command", "bash")]
 docs-build:
     zensical build
 

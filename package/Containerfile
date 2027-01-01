@@ -1,4 +1,15 @@
-FROM docker.io/library/rust:1-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS deb-build
+FROM docker.io/lukemathwalker/cargo-chef:latest-rust-1 AS chef
+WORKDIR /work
+
+FROM chef AS planner
+COPY . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS planner-xws
+COPY --from=xwayland-satellite . .
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM docker.io/library/rust:1-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS deb-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
     clang \
     mold \
@@ -16,21 +27,31 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxcb-randr0-dev \
     libxcb-res0-dev \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=xwayland-satellite . /xwayland-satellite
-RUN cargo build --release --locked --manifest-path /xwayland-satellite/Cargo.toml --target-dir /tmp/target-xws \
-    && install -Dm755 /tmp/target-xws/release/xwayland-satellite /out/xwayland-satellite \
-    && rm -rf /tmp/target-xws /xwayland-satellite
+COPY --from=chef /usr/local/cargo/bin/cargo-chef /usr/local/bin/cargo-chef
+
+FROM deb-base AS deb-xws
+WORKDIR /xwayland-satellite
+COPY --from=planner-xws /work/recipe.json .
+RUN cargo chef cook --release --locked --recipe-path recipe.json
+COPY --from=xwayland-satellite . .
+RUN cargo build --release --locked \
+    && install -Dm755 target/release/xwayland-satellite /out/xwayland-satellite
+
+FROM deb-base AS deb-build
 WORKDIR /work
+COPY --from=planner /work/recipe.json .
+COPY .cargo .cargo
+RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY . .
 ARG GIT_HASH=unknown
 ENV SPYGLASS_XKB_SHIM=/usr/lib/spyglass/libspyglass_xkb_shim.so
 ENV SPYGLASS_XWAYLAND_SATELLITE=/usr/lib/spyglass/xwayland-satellite
-RUN CARGO_TARGET_DIR=/tmp/target cargo build --release --locked \
-    && install -Dm755 /tmp/target/release/spyglass /tmp/target/release/libspyglass_xkb_shim.so -t /out \
-    && rm -rf /tmp/target
+RUN cargo build --release --locked \
+    && install -Dm755 target/release/spyglass target/release/libspyglass_xkb_shim.so -t /out
 
 FROM scratch AS deb
 COPY --from=deb-build /out/ /
+COPY --from=deb-xws /out/ /
 
 FROM docker.io/library/fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5 AS rpm-build
 RUN dnf install -y \
@@ -46,13 +67,16 @@ RUN dnf install -y \
     wayland-devel \
     libglvnd-devel \
     && dnf clean all
+COPY --from=chef /usr/local/cargo/bin/cargo-chef /usr/local/bin/cargo-chef
 WORKDIR /work
+COPY --from=planner /work/recipe.json .
+COPY .cargo .cargo
+RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY . .
 ARG GIT_HASH=unknown
 ENV SPYGLASS_XKB_SHIM=/usr/lib64/spyglass/libspyglass_xkb_shim.so
-RUN CARGO_TARGET_DIR=/tmp/target cargo build --release --locked \
-    && install -Dm755 /tmp/target/release/spyglass /tmp/target/release/libspyglass_xkb_shim.so -t /out \
-    && rm -rf /tmp/target
+RUN cargo build --release --locked \
+    && install -Dm755 target/release/spyglass target/release/libspyglass_xkb_shim.so -t /out
 
 FROM scratch AS rpm
 COPY --from=rpm-build /out/ /
@@ -70,13 +94,16 @@ RUN pacman -Syu --noconfirm --needed \
     libxkbcommon \
     libglvnd \
     && pacman -Scc --noconfirm
+COPY --from=chef /usr/local/cargo/bin/cargo-chef /usr/local/bin/cargo-chef
 WORKDIR /work
+COPY --from=planner /work/recipe.json .
+COPY .cargo .cargo
+RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY . .
 ARG GIT_HASH=unknown
 ENV SPYGLASS_XKB_SHIM=/usr/lib/spyglass/libspyglass_xkb_shim.so
-RUN CARGO_TARGET_DIR=/tmp/target cargo build --release --locked \
-    && install -Dm755 /tmp/target/release/spyglass /tmp/target/release/libspyglass_xkb_shim.so -t /out \
-    && rm -rf /tmp/target
+RUN cargo build --release --locked \
+    && install -Dm755 target/release/spyglass target/release/libspyglass_xkb_shim.so -t /out
 
 FROM scratch AS archlinux
 COPY --from=archlinux-build /out/ /
