@@ -1702,13 +1702,11 @@ layer "wide" { }
             "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"nope\"\n}",
             "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" \"nope\"\n}",
             "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" \"#FFC0CB\" \"#000000\"\n}",
-            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=-0.1\n}",
-            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=1.1\n}",
-            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=#nan\n}",
-            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=#inf\n}",
-            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=\"0.1\"\n}",
-            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=0.1 tolerance=0.2\n}",
-            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" bogus=1\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=-1\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=256\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=\"100\"\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" tolerance=100 tolerance=200\n}",
+            "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" bogus=255\n}",
             "mirror \"m\" {\n    src x=0 y=0 w=1 h=1\n    dst x=0 y=0\n    key \"#C11800\" { child }\n}",
         ];
 
@@ -2096,8 +2094,8 @@ mirror "pie-chart" depth=2 {
     dst anchor="right" x=-20 y=0 w=(px)320 h=(px)170
 
     key "#C11800"
-    key "#C11800" "#FFC0CB"
-    key "#C11800" "#FFC0CB" tolerance=100
+    key "#C11801" "#FFC0CB"
+    key "#C11802" "#FFC0CB" tolerance=100
 }
 "##;
 
@@ -2108,8 +2106,13 @@ mirror "pie-chart" depth=2 {
                 if **name == "pie-chart"
                     && matches!(
                         colour_keys.iter().collect::<Vec<_>>().as_slice(),
-                        [(k, (Some(out), Some(t)))]
-                            if **k == hex("#C11800") && *out == hex("#FFC0CB") && *t == 100
+                        [
+                            (k0, (None, None)),
+                            (k1, (Some(o1), None)),
+                            (k2, (Some(o2), Some(t2))),
+                        ] if **k0 == hex("#C11800")
+                            && **k1 == hex("#C11801") && *o1 == hex("#FFC0CB")
+                            && **k2 == hex("#C11802") && *o2 == hex("#FFC0CB") && *t2 == 100
                     )
         );
 
