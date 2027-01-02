@@ -25,6 +25,7 @@ mirror "keyed-mirror" {
 }
 ```
 - Mirror colour keys to the visual editor.
+- Text component position to visual editor.
 
 ### Fixed
 

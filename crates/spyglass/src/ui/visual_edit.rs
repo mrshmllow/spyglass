@@ -624,8 +624,9 @@ impl VisualEditor {
                     preview_dirty |= Self::rule_position(ui, &mut rule.place, &mut rule.opacity);
                     preview_dirty |= Self::rule_match(ui, &mut rule.r#match);
                 }
-                Component::Text(_) => {
+                Component::Text(text) => {
                     Self::class_header(ui, "Text");
+                    preview_dirty |= Self::text_position(ui, &mut text.place);
                     // todo
                 }
             }
@@ -658,6 +659,26 @@ impl VisualEditor {
         .changed()
     }
 
+    fn text_position(
+        ui: &mut egui::Ui,
+        position: &mut backend_kdl::schema::Position<Scalar<i32>>,
+    ) -> bool {
+        let mut preview_dirty = false;
+
+        Self::properties_section(ui, "Text Position", "text.placement", |ui| {
+            preview_dirty |=
+                Self::required_anchor_selector(ui, &mut position.anchor, "rule.placement.anchor");
+
+            ui.label("Placement");
+            ui.columns(2, |cols| {
+                preview_dirty |= Self::scalar_cell(&mut cols[0], "text.x", "X", &mut position.x);
+                preview_dirty |= Self::scalar_cell(&mut cols[1], "text.y", "Y", &mut position.y);
+            });
+        });
+
+        preview_dirty
+    }
+
     fn rule_position(
         ui: &mut egui::Ui,
         position: &mut backend_kdl::schema::Position,
@@ -671,8 +692,8 @@ impl VisualEditor {
 
             ui.label("Placement");
             ui.columns(2, |cols| {
-                Self::px_cell(&mut cols[0], "X", &mut position.x);
-                Self::px_cell(&mut cols[1], "Y", &mut position.y);
+                preview_dirty |= Self::px_cell(&mut cols[0], "X", &mut position.x);
+                preview_dirty |= Self::px_cell(&mut cols[1], "Y", &mut position.y);
             });
 
             Self::property(ui, "Opacity", |ui| {
@@ -789,14 +810,16 @@ impl VisualEditor {
 
             ui.label("Placement");
             ui.columns(2, |cols| {
-                Self::scalar_cell(&mut cols[0], (salt, "x"), "X", &mut value.x);
-                Self::scalar_cell(&mut cols[1], (salt, "y"), "Y", &mut value.y);
+                preview_dirty |= Self::scalar_cell(&mut cols[0], (salt, "x"), "X", &mut value.x);
+                preview_dirty |= Self::scalar_cell(&mut cols[1], (salt, "y"), "Y", &mut value.y);
             });
 
             ui.label("Size");
             ui.columns(2, |cols| {
-                Self::scalar_cell(&mut cols[0], (salt, "w"), "Width", &mut value.w);
-                Self::scalar_cell(&mut cols[1], (salt, "h"), "Height", &mut value.h);
+                preview_dirty |=
+                    Self::scalar_cell(&mut cols[0], (salt, "w"), "Width", &mut value.w);
+                preview_dirty |=
+                    Self::scalar_cell(&mut cols[1], (salt, "h"), "Height", &mut value.h);
             });
         });
 
@@ -815,20 +838,22 @@ impl VisualEditor {
 
             ui.label("Placement");
             ui.columns(2, |cols| {
-                Self::scalar_cell(&mut cols[0], (salt, "x"), "X", &mut value.x);
-                Self::scalar_cell(&mut cols[1], (salt, "y"), "Y", &mut value.y);
+                preview_dirty |= Self::scalar_cell(&mut cols[0], (salt, "x"), "X", &mut value.x);
+                preview_dirty |= Self::scalar_cell(&mut cols[1], (salt, "y"), "Y", &mut value.y);
             });
 
             ui.label("Size");
-            Self::scalar_cell_optional(ui, (salt, "w"), "Override Width", &mut value.w);
-            Self::scalar_cell_optional(ui, (salt, "h"), "Override Height", &mut value.h);
+            preview_dirty |=
+                Self::scalar_cell_optional(ui, (salt, "w"), "Override Width", &mut value.w);
+            preview_dirty |=
+                Self::scalar_cell_optional(ui, (salt, "h"), "Override Height", &mut value.h);
         });
 
         preview_dirty
     }
 
     fn px_cell(ui: &mut egui::Ui, name: &str, value: &mut i32) -> bool {
-        let mut dirty = true;
+        let mut dirty = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.label(name);
@@ -854,7 +879,7 @@ impl VisualEditor {
         name: &str,
         value: &mut Scalar<T>,
     ) -> bool {
-        let mut dirty = true;
+        let mut dirty = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             ui.label(name);
@@ -923,7 +948,7 @@ impl VisualEditor {
         name: &str,
         value: &mut Option<Scalar<u32>>,
     ) -> bool {
-        let mut dirty = true;
+        let mut dirty = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
 
