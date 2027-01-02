@@ -2091,16 +2091,16 @@ mirror "pie-chart" depth=2 {
             doc.components.as_slice(),
             [Component::Mirror(Mirror { name, colour_keys, .. })]
                 if **name == "pie-chart"
-                    && matches!(
-                        colour_keys.iter().collect::<Vec<_>>().as_slice(),
-                        [
-                            (k0, COLOUR_KEY_NON_VISIBLE, COLOUR_KEY_DEFAULT_TOLERANCE),
-                            (k1, o1, COLOUR_KEY_DEFAULT_TOLERANCE),
-                            (k2, o2, t2),
-                        ] if *k0 == hex("#C11800")
-                            && *k1 == hex("#C11801") && *o1 == hex("#FFC0CB")
-                            && *k2 == hex("#C11802") && *o2 == hex("#FFC0CB") && *t2 == 100
-                    )
+                    && colour_keys.as_slice()
+                        == [
+                            (
+                                hex("#C11800"),
+                                COLOUR_KEY_NON_VISIBLE,
+                                COLOUR_KEY_DEFAULT_TOLERANCE,
+                            ),
+                            (hex("#C11801"), hex("#FFC0CB"), COLOUR_KEY_DEFAULT_TOLERANCE),
+                            (hex("#C11802"), hex("#FFC0CB"), 100),
+                        ]
         );
 
         let all_forms_src = r##"
@@ -2120,20 +2120,18 @@ mirror "forms" {
         assert_matches!(
             doc.components.as_slice(),
             [Component::Mirror(Mirror { colour_keys, .. })]
-                if matches!(
-                    colour_keys.iter().collect::<Vec<_>>().as_slice(),
-                    [
-                        (k0, (None, None)),
-                        (k1, (Some(o1), None)),
-                        (k2, (Some(o2), Some(t2))),
-                        (k3, (None, Some(t3))),
-                        (k4, (None, Some(t4))),
-                    ] if **k0 == hex("#C11800")
-                        && **k1 == hex("#00FF00") && *o1 == hex("#FFC0CB")
-                        && **k2 == hex("#0000FF") && *o2 == hex("#11223344") && *t2 == 100
-                        && **k3 == hex("#FFFFFF") && *t3 == 0
-                        && **k4 == hex("#000000") && *t4 == 255
-                )
+                if colour_keys.as_slice()
+                    == [
+                        (
+                            hex("#C11800"),
+                            COLOUR_KEY_NON_VISIBLE,
+                            COLOUR_KEY_DEFAULT_TOLERANCE,
+                        ),
+                        (hex("#00FF00"), hex("#FFC0CB"), COLOUR_KEY_DEFAULT_TOLERANCE),
+                        (hex("#0000FF"), hex("#11223344"), 100),
+                        (hex("#FFFFFF"), COLOUR_KEY_NON_VISIBLE, 0),
+                        (hex("#000000"), COLOUR_KEY_NON_VISIBLE, 255),
+                    ]
         );
     }
 }
