@@ -7,8 +7,8 @@ use crate::{
         host::{
             Size,
             presenter::{
-                COLOUR_KEY_NOTHING_MAP, COLOUR_KEY_U_IN_NAMES, COLOUR_KEY_U_OUT_NAMES, CachedImage,
-                ElementCache, PresenterShaders,
+                COLOUR_KEY_U_IN_NAMES, COLOUR_KEY_U_OUT_NAMES, CachedImage, ElementCache,
+                PresenterShaders,
             },
         },
     },
@@ -247,7 +247,7 @@ fn mirror_element(
         .map(|(r#in, out, tolerance)| {
             (
                 floatify(r#in),
-                out.as_ref().map_or(COLOUR_KEY_NOTHING_MAP, floatify),
+                floatify(out),
                 (f32::from(*tolerance) + 0.5) / 255.0,
             )
         })

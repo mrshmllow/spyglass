@@ -25,6 +25,7 @@ const CURSOR_SIZE_RANGE: RangeInclusive<NonZeroU32> =
     NonZeroU32::new(1).unwrap()..=NonZeroU32::new(512).unwrap();
 pub const MAXIMUM_RESOLUTION_PX: u32 = 16384;
 pub const COLOUR_KEY_DEFAULT_TOLERANCE: u8 = 0;
+pub const COLOUR_KEY_NON_VISIBLE: HexColor = HexColor::MIN;
 
 bitflags! {
     /// Modifiers ordered by specificity (number of set bits).
@@ -191,7 +192,7 @@ pub struct Rect<S = Scalar<u32>> {
     pub h: S,
 }
 
-pub type ColourKeys = Vec<(HexColor, Option<HexColor>, u8)>;
+pub type ColourKeys = Vec<(HexColor, HexColor, u8)>;
 
 #[derive(Debug, Clone)]
 pub struct Mirror {
@@ -599,14 +600,14 @@ fn parse_rect<S: RectSize>(node: &KdlNode) -> Result<Rect<S>, LocatedError> {
 
 struct ParsedColourKey {
     input: HexColor,
-    output: Option<HexColor>,
+    output: HexColor,
     tolerance: u8,
 }
 
 fn parse_colour_key(node: &KdlNode) -> Result<ParsedColourKey, LocatedError> {
     let mut r = NodeReader::new(node)?;
     let input = r.arg::<HexColor>("in")?.with_a(255);
-    let output = r.opt_arg()?;
+    let output = r.opt_arg()?.unwrap_or(COLOUR_KEY_NON_VISIBLE);
     let tolerance = r
         .opt_prop("tolerance")?
         .unwrap_or(COLOUR_KEY_DEFAULT_TOLERANCE);
@@ -2093,9 +2094,9 @@ mirror "pie-chart" depth=2 {
                     && matches!(
                         colour_keys.iter().collect::<Vec<_>>().as_slice(),
                         [
-                            (k0, None, COLOUR_KEY_DEFAULT_TOLERANCE),
-                            (k1, Some(o1), COLOUR_KEY_DEFAULT_TOLERANCE),
-                            (k2, Some(o2), t2),
+                            (k0, COLOUR_KEY_NON_VISIBLE, COLOUR_KEY_DEFAULT_TOLERANCE),
+                            (k1, o1, COLOUR_KEY_DEFAULT_TOLERANCE),
+                            (k2, o2, t2),
                         ] if *k0 == hex("#C11800")
                             && *k1 == hex("#C11801") && *o1 == hex("#FFC0CB")
                             && *k2 == hex("#C11802") && *o2 == hex("#FFC0CB") && *t2 == 100

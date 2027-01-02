@@ -13,8 +13,8 @@ use std::{
 
 use backend_kdl::{
     schema::{
-        AnchorPosition, COLOUR_KEY_DEFAULT_TOLERANCE, ColourKeys, Component, ComponentId,
-        ConfigDoc, LayerId, NonNaNFinite, Scalar, WindowMatch,
+        AnchorPosition, COLOUR_KEY_DEFAULT_TOLERANCE, COLOUR_KEY_NON_VISIBLE, ColourKeys,
+        Component, ComponentId, ConfigDoc, LayerId, NonNaNFinite, Scalar, WindowMatch,
     },
     types::COLOUR_KEY_MAX_MAPS,
 };
@@ -1056,12 +1056,10 @@ impl VisualEditor {
                 format!("Colour Key {}", index + 1),
                 (index, "group"),
                 |ui| {
-                    Self::properties_section(ui, "Match Colour", (index, "from"), |ui| {
-                        Self::property(ui, "Match Colour", |ui| {
-                            let mut rgb = [key.r, key.g, key.b];
-                            // ui.spacing_mut().interact_size.x = ui.available_width();
+                    Self::property(ui, "Match Colour", |ui| {
+                        let mut rgb = [key.r, key.g, key.b];
 
-                            ui.columns(2, |cols| {
+                        ui.columns(2, |cols| {
                             let w = cols[0].available_width();
                             cols[0].spacing_mut().interact_size.x = w;
 
@@ -1100,45 +1098,24 @@ impl VisualEditor {
                                     });
                                 }
                         });
-                        });
-
-                        Self::property(ui, "Tolerance", |ui| {
-                            let value_box =
-                                ui.spacing().interact_size.x + ui.spacing().item_spacing.x;
-                            ui.spacing_mut().slider_width = ui.available_width() - value_box;
-
-                            dirty |= ui.add(egui::Slider::new(tolerance, 0..=255)).changed();
-                        });
                     });
 
-                    Self::properties_section(ui, "Replacement", (index, "replace"), |ui| {
-                        let mut out_enabled = out.is_some();
+                    Self::property(ui, "Tolerance", |ui| {
+                        let value_box = ui.spacing().interact_size.x + ui.spacing().item_spacing.x;
+                        ui.spacing_mut().slider_width = (ui.available_width() - value_box).max(0.0);
 
-                        if Self::property(ui, "Visible", |ui| {
-                            ui.checkbox(&mut out_enabled, "Visible")
-                        })
-                        .changed()
-                        {
-                            *out = out_enabled.then_some(HexColor::BLACK);
+                        dirty |= ui.add(egui::Slider::new(tolerance, 0..=255)).changed();
+                    });
+
+                    Self::property(ui, "Colour", |ui| {
+                        ui.spacing_mut().interact_size.x = ui.available_width();
+
+                        let mut rgba = [out.r, out.g, out.b, out.a];
+
+                        if ui.color_edit_button_srgba_unmultiplied(&mut rgba).changed() {
+                            *out = HexColor::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
                             dirty = true;
                         }
-
-                        Self::property(ui, "Colour", |ui| {
-                            ui.spacing_mut().interact_size.x = ui.available_width();
-                            ui.add_enabled_ui(out_enabled, |ui| {
-                                if let Some(out) = out {
-                                    let mut rgba = [out.r, out.g, out.b, out.a];
-
-                                    if ui.color_edit_button_srgba_unmultiplied(&mut rgba).changed()
-                                    {
-                                        *out = HexColor::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
-                                        dirty = true;
-                                    }
-                                } else {
-                                    ui.color_edit_button_srgba_unmultiplied(&mut [0, 0, 0, 0]);
-                                }
-                            });
-                        });
                     });
 
                     let remove_button_size =
@@ -1175,7 +1152,11 @@ impl VisualEditor {
                 ))
                 .clicked()
             {
-                keys.push((HexColor::RED, None, COLOUR_KEY_DEFAULT_TOLERANCE));
+                keys.push((
+                    HexColor::RED,
+                    COLOUR_KEY_NON_VISIBLE,
+                    COLOUR_KEY_DEFAULT_TOLERANCE,
+                ));
                 dirty = true;
             }
         });
