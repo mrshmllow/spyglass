@@ -30,6 +30,10 @@ mirror "keyed-mirror" {
 
 - Fixed re-premultiplying xcursor image data.
 
+### Changed
+
+- Rewrite of the visual editor's property panel.
+
 ## [v0.4.0]
 
 ### Added

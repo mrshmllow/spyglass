@@ -1,4 +1,7 @@
-use egui::{Color32, Frame, RichText, Stroke};
+use egui::{
+    Align, Align2, Color32, FontId, Frame, Label, Layout, Rect, RichText, Sense, Stroke, UiBuilder,
+    vec2,
+};
 use egui_extras::{Column, TableBuilder};
 use hex_color::HexColor;
 use tracing::error;
@@ -37,7 +40,7 @@ pub struct VisualEditor {
     // items: Vec<String>,
     draft: Option<ConfigDraft>,
     pending_file_pick: Option<(ComponentId, mpsc::Receiver<Option<PathBuf>>)>,
-    pending_colour_pick: Option<((ComponentId, usize), mpsc::Receiver<Option<[u8; 3]>>)>,
+    pending_colour_pick: PendingColourPick,
 
     about: Option<About>,
     about_open: bool,
@@ -87,6 +90,7 @@ enum MenuBarOption {
 }
 
 type ComponentTableResponse = (Option<(usize, usize)>, Option<(ComponentId, bool)>);
+type PendingColourPick = Option<((ComponentId, usize), mpsc::Receiver<Option<[u8; 3]>>)>;
 
 impl VisualEditor {
     pub fn enter(&mut self, config: &mut ConfigEngine) {
@@ -493,79 +497,139 @@ impl VisualEditor {
         (moved, toggled)
     }
 
+    fn properties_section(
+        ui: &mut egui::Ui,
+        name: impl Into<WidgetText>,
+        salt: impl AsIdSalt,
+        body: impl FnOnce(&mut egui::Ui),
+    ) {
+        egui::CollapsingHeader::new(name)
+            .id_salt(salt)
+            .default_open(true)
+            .show(ui, body);
+    }
+
+    fn property<V>(
+        ui: &mut egui::Ui,
+        label: impl Into<WidgetText>,
+        add: impl FnOnce(&mut egui::Ui) -> V,
+    ) -> V {
+        let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+
+        let mid = rect.center().x;
+
+        let left = Rect::from_min_max(rect.min, egui::pos2(mid, rect.max.y));
+        let right = Rect::from_min_max(egui::pos2(mid, rect.min.y), rect.max);
+
+        let layout = Layout::left_to_right(Align::Center);
+
+        let mut left = ui.new_child(UiBuilder::new().max_rect(left).layout(layout));
+        left.add(Label::new(label).truncate());
+
+        let mut right = ui.new_child(UiBuilder::new().max_rect(right).layout(layout));
+
+        add(&mut right)
+    }
+
+    fn class_header(ui: &mut egui::Ui, name: impl ToString) {
+        let size = vec2(ui.available_width(), 26.0);
+
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+
+        ui.painter()
+            .rect_filled(rect, 3.0, ui.visuals().widgets.inactive.bg_fill);
+
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            name,
+            FontId::proportional(14.0),
+            ui.visuals().strong_text_color(),
+        );
+    }
+
     fn component_properties_panel(
         ui: &mut egui::Ui,
         draft: &mut ConfigDraft,
         pending_file_pick: &mut Option<(ComponentId, mpsc::Receiver<Option<PathBuf>>)>,
-        pending_colour_pick: &mut Option<((ComponentId, usize), mpsc::Receiver<Option<[u8; 3]>>)>,
+        pending_colour_pick: &mut PendingColourPick,
     ) -> bool {
         let Some(id) = draft.selected_component else {
             return false;
         };
 
-        let selected = &mut draft.current.components[id.0];
-        let valid_name = selected.name().clone();
-        let name = Arc::make_mut(selected.name());
-
         let mut preview_dirty = false;
 
-        ui.group(|ui| {
-            ui.heading("Component Properties");
+        ui.spacing_mut().indent = 12.0;
+        ui.visuals_mut().indent_has_left_vline = false;
 
-            ui.label("Name");
-            let name_resp = ui.text_edit_singleline(name);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let selected = &mut draft.current.components[id.0];
+            let valid_name = selected.name().clone();
+            let name = Arc::make_mut(selected.name());
 
-            if name_resp.changed() {
-                if name.is_empty() {
-                    *name = valid_name.to_string();
-                } else {
-                    preview_dirty = true;
+            Self::class_header(ui, "Component");
+            Self::property(ui, "Name", |ui| {
+                let name_resp = ui.text_edit_singleline(name);
+
+                if name_resp.changed() {
+                    if name.is_empty() {
+                        *name = valid_name.to_string();
+                    } else {
+                        preview_dirty = true;
+                    }
+                }
+            });
+
+            match selected {
+                Component::Image(image) => {
+                    Self::class_header(ui, "Image");
+                    Self::property(ui, "Texture Source", |ui| {
+                        if ui
+                            .add_enabled_ui(pending_file_pick.is_none(), |ui| {
+                                ui.add_sized(ui.available_size(), egui::Button::new("Open file…"))
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            let (tx, rx) = mpsc::channel();
+                            *pending_file_pick = Some((id, rx));
+                            std::thread::spawn(move || {
+                                let picked = pollster::block_on(
+                                    rfd::AsyncFileDialog::new()
+                                        .add_filter("Images", &["png", "jpg", "webp"])
+                                        .pick_file(),
+                                )
+                                .map(|file| file.path().to_path_buf());
+
+                                let _ = tx.send(picked);
+                            });
+                        }
+                    });
+
+                    preview_dirty |= Self::placement_implicit(ui, &mut image.dst, "image.dst");
+                }
+                Component::Mirror(mirror) => {
+                    Self::class_header(ui, "Mirror");
+                    preview_dirty |= Self::placement(ui, &mut mirror.src, "mirror.src");
+                    preview_dirty |= Self::placement_implicit(ui, &mut mirror.dst, "mirror.dst");
+
+                    Self::class_header(ui, "Colour Key");
+                    preview_dirty |=
+                        Self::mirror_keys(ui, &mut mirror.colour_keys, pending_colour_pick, id);
+                }
+                Component::WindowRule(rule) => {
+                    Self::class_header(ui, "Window Rule");
+                    preview_dirty |= Self::rule_position(ui, &mut rule.place, &mut rule.opacity);
+                    preview_dirty |= Self::rule_match(ui, &mut rule.r#match);
+                }
+                Component::Text(_) => {
+                    Self::class_header(ui, "Text");
+                    // todo
                 }
             }
         });
-
-        match selected {
-            Component::Image(image) => {
-                ui.group(|ui| {
-                    ui.heading("Image Properties");
-
-                    ui.label(format!("Image: {}", image.path.display()));
-
-                    if ui
-                        .add_enabled(pending_file_pick.is_none(), egui::Button::new("Open file…"))
-                        .clicked()
-                    {
-                        let (tx, rx) = mpsc::channel();
-                        *pending_file_pick = Some((id, rx));
-                        std::thread::spawn(move || {
-                            let picked = pollster::block_on(
-                                rfd::AsyncFileDialog::new()
-                                    .add_filter("Images", &["png", "jpg", "webp"])
-                                    .pick_file(),
-                            )
-                            .map(|file| file.path().to_path_buf());
-
-                            let _ = tx.send(picked);
-                        });
-                    }
-                });
-
-                preview_dirty |= Self::placement_implicit(ui, &mut image.dst, "image.dst");
-            }
-            Component::Mirror(mirror) => {
-                preview_dirty |= Self::placement(ui, &mut mirror.src, "mirror.src");
-                preview_dirty |= Self::placement_implicit(ui, &mut mirror.dst, "mirror.dst");
-                preview_dirty |=
-                    Self::mirror_keys(ui, &mut mirror.colour_keys, pending_colour_pick, &id);
-            }
-            Component::WindowRule(rule) => {
-                preview_dirty |= Self::rule_position(ui, &mut rule.place, &mut rule.opacity);
-                preview_dirty |= Self::rule_match(ui, &mut rule.r#match);
-            }
-            Component::Text(_) => {
-                // todo
-            }
-        }
 
         preview_dirty
     }
@@ -573,16 +637,11 @@ impl VisualEditor {
     fn rule_match(ui: &mut egui::Ui, r#match: &mut WindowMatch) -> bool {
         let mut dirty = false;
 
-        ui.group(|ui| {
-            ui.heading("Window Rule");
-
-            ui.horizontal(|ui| {
-                ui.label("Title Regex (Unimplemented Field)");
+        Self::properties_section(ui, "Match", "window.rule.match", |ui| {
+            Self::property(ui, "Title Regex (Unimplemented Field)", |ui| {
                 dirty |= Self::regex_input(ui, &mut r#match.title);
             });
-
-            ui.horizontal(|ui| {
-                ui.label("appid Regex (Unimplemented Field)");
+            Self::property(ui, "appid Regex (Unimplemented Field)", |ui| {
                 dirty |= Self::regex_input(ui, &mut r#match.app_id);
             });
         });
@@ -605,60 +664,43 @@ impl VisualEditor {
         opacity: &mut f32,
     ) -> bool {
         let mut preview_dirty = false;
-        ui.group(|ui| {
-            ui.heading("Placement");
 
+        Self::properties_section(ui, "Window Position", "rule.placement", |ui| {
             preview_dirty |=
-                Self::required_anchor_selector(ui, &mut position.anchor, "rule-placement");
+                Self::required_anchor_selector(ui, &mut position.anchor, "rule.placement.anchor");
 
-            ui.horizontal(|ui| {
-                ui.label("X Offset");
-                preview_dirty |= ui
-                    .add(egui::DragValue::new(&mut position.x).suffix(ScalarUnit::Px.suffix()))
-                    .changed();
-            });
-            ui.horizontal(|ui| {
-                ui.label("Y Offset");
-                preview_dirty |= ui
-                    .add(egui::DragValue::new(&mut position.y).suffix(ScalarUnit::Px.suffix()))
-                    .changed();
+            ui.label("Placement");
+            ui.columns(2, |cols| {
+                Self::px_cell(&mut cols[0], "X", &mut position.x);
+                Self::px_cell(&mut cols[1], "Y", &mut position.y);
             });
 
-            ui.horizontal(|ui| {
-                ui.label("Opacity");
-                preview_dirty |= ui
-                    .add(
-                        egui::Slider::new(opacity, 0.0..=1.0)
-                            .custom_formatter(|n, _| format!("{:.1}%", n * 100.0))
-                            .custom_parser(|s| {
-                                s.trim()
-                                    .trim_end_matches('%')
-                                    .parse::<f64>()
-                                    .ok()
-                                    .map(|n| n / 100.0)
-                            }),
-                    )
-                    .changed();
+            Self::property(ui, "Opacity", |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let size = egui::vec2(56.0, ui.spacing().interact_size.y);
+                    preview_dirty |= ui
+                        .add_sized(
+                            size,
+                            egui::DragValue::new(opacity)
+                                .range(0.0..=1.0)
+                                .speed(0.005)
+                                .custom_formatter(|n, _| format!("{:.1}%", n * 100.0))
+                                .custom_parser(|s| {
+                                    s.trim()
+                                        .trim_end_matches('%')
+                                        .parse::<f64>()
+                                        .ok()
+                                        .map(|n| n / 100.0)
+                                }),
+                        )
+                        .changed();
+
+                    ui.spacing_mut().slider_width = ui.available_width();
+                    preview_dirty |= ui
+                        .add(egui::Slider::new(opacity, 0.0..=1.0).show_value(false))
+                        .changed();
+                });
             });
-        });
-
-        preview_dirty
-    }
-
-    fn placement(
-        ui: &mut egui::Ui,
-        value: &mut backend_kdl::schema::Rect<Scalar<u32>>,
-        salt: impl AsIdSalt + Copy,
-    ) -> bool {
-        let mut preview_dirty = false;
-        ui.group(|ui| {
-            ui.heading("Source");
-
-            preview_dirty |= Self::anchor_selector(ui, &mut value.anchor, (salt, "anchor"));
-            preview_dirty |= Self::required_value(ui, &mut value.x, "X", (salt, "x"));
-            preview_dirty |= Self::required_value(ui, &mut value.y, "Y", (salt, "y"));
-            preview_dirty |= Self::required_value(ui, &mut value.w, "Width", (salt, "w"));
-            preview_dirty |= Self::required_value(ui, &mut value.h, "Height", (salt, "h"));
         });
 
         preview_dirty
@@ -671,31 +713,34 @@ impl VisualEditor {
     ) -> bool {
         let mut dirty = false;
 
-        egui::ComboBox::new(salt, "Anchor")
-            .selected_text(
-                value
-                    .as_mut()
-                    .map_or_else(|| "No Anchor".to_string(), |anchor| format!("{anchor:?}")),
-            )
-            .show_ui(ui, |ui| {
-                dirty |= ui.selectable_value(value, None, "No Anchor").changed();
+        Self::property(ui, "Anchor", |ui| {
+            egui::ComboBox::from_id_salt(salt)
+                .selected_text(
+                    value
+                        .as_mut()
+                        .map_or_else(|| "No Anchor".to_string(), |anchor| format!("{anchor:?}")),
+                )
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    dirty |= ui.selectable_value(value, None, "No Anchor").changed();
 
-                for anchor in [
-                    AnchorPosition::TopLeft,
-                    AnchorPosition::Top,
-                    AnchorPosition::TopRight,
-                    AnchorPosition::Left,
-                    AnchorPosition::Right,
-                    AnchorPosition::BottomLeft,
-                    AnchorPosition::BottomRight,
-                    AnchorPosition::Bottom,
-                    AnchorPosition::Center,
-                ] {
-                    dirty |= ui
-                        .selectable_value(value, Some(anchor), format!("{anchor:?}"))
-                        .changed();
-                }
-            });
+                    for anchor in [
+                        AnchorPosition::TopLeft,
+                        AnchorPosition::Top,
+                        AnchorPosition::TopRight,
+                        AnchorPosition::Left,
+                        AnchorPosition::Right,
+                        AnchorPosition::BottomLeft,
+                        AnchorPosition::BottomRight,
+                        AnchorPosition::Bottom,
+                        AnchorPosition::Center,
+                    ] {
+                        dirty |= ui
+                            .selectable_value(value, Some(anchor), format!("{anchor:?}"))
+                            .changed();
+                    }
+                });
+        });
 
         dirty
     }
@@ -707,27 +752,55 @@ impl VisualEditor {
     ) -> bool {
         let mut dirty = false;
 
-        egui::ComboBox::new(salt, "Anchor")
-            .selected_text(format!("{value:?}"))
-            .show_ui(ui, |ui| {
-                for anchor in [
-                    AnchorPosition::TopLeft,
-                    AnchorPosition::Top,
-                    AnchorPosition::TopRight,
-                    AnchorPosition::Left,
-                    AnchorPosition::Right,
-                    AnchorPosition::BottomLeft,
-                    AnchorPosition::BottomRight,
-                    AnchorPosition::Bottom,
-                    AnchorPosition::Center,
-                ] {
-                    dirty |= ui
-                        .selectable_value(value, anchor, format!("{anchor:?}"))
-                        .changed();
-                }
-            });
+        Self::property(ui, "Anchor", |ui| {
+            egui::ComboBox::from_id_salt(salt)
+                .selected_text(format!("{value:?}"))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    for anchor in [
+                        AnchorPosition::TopLeft,
+                        AnchorPosition::Top,
+                        AnchorPosition::TopRight,
+                        AnchorPosition::Left,
+                        AnchorPosition::Right,
+                        AnchorPosition::BottomLeft,
+                        AnchorPosition::BottomRight,
+                        AnchorPosition::Bottom,
+                        AnchorPosition::Center,
+                    ] {
+                        dirty |= ui
+                            .selectable_value(value, anchor, format!("{anchor:?}"))
+                            .changed();
+                    }
+                });
+        });
 
         dirty
+    }
+
+    fn placement(
+        ui: &mut egui::Ui,
+        value: &mut backend_kdl::schema::Rect<Scalar<u32>>,
+        salt: impl AsIdSalt + Copy,
+    ) -> bool {
+        let mut preview_dirty = false;
+        Self::properties_section(ui, "Mirror Source", (salt, "section"), |ui| {
+            preview_dirty |= Self::anchor_selector(ui, &mut value.anchor, (salt, "anchor"));
+
+            ui.label("Placement");
+            ui.columns(2, |cols| {
+                Self::scalar_cell(&mut cols[0], (salt, "x"), "X", &mut value.x);
+                Self::scalar_cell(&mut cols[1], (salt, "y"), "Y", &mut value.y);
+            });
+
+            ui.label("Size");
+            ui.columns(2, |cols| {
+                Self::scalar_cell(&mut cols[0], (salt, "w"), "Width", &mut value.w);
+                Self::scalar_cell(&mut cols[1], (salt, "h"), "Height", &mut value.h);
+            });
+        });
+
+        preview_dirty
     }
 
     fn placement_implicit(
@@ -736,202 +809,297 @@ impl VisualEditor {
         salt: impl AsIdSalt + Copy,
     ) -> bool {
         let mut preview_dirty = false;
-        ui.group(|ui| {
-            ui.heading("Placement");
 
+        Self::properties_section(ui, "Position and Size", (salt, "section"), |ui| {
             preview_dirty |= Self::anchor_selector(ui, &mut value.anchor, (salt, "placement"));
-            preview_dirty |= Self::required_value(ui, &mut value.x, "X", (salt, "x"));
-            preview_dirty |= Self::required_value(ui, &mut value.y, "Y", (salt, "y"));
-            preview_dirty |= Self::optional_value(ui, &mut value.w, "Override Width", (salt, "w"));
-            preview_dirty |= Self::optional_value(ui, &mut value.h, "Override Height", (salt, "h"));
+
+            ui.label("Placement");
+            ui.columns(2, |cols| {
+                Self::scalar_cell(&mut cols[0], (salt, "x"), "X", &mut value.x);
+                Self::scalar_cell(&mut cols[1], (salt, "y"), "Y", &mut value.y);
+            });
+
+            ui.label("Size");
+            Self::scalar_cell_optional(ui, (salt, "w"), "Override Width", &mut value.w);
+            Self::scalar_cell_optional(ui, (salt, "h"), "Override Height", &mut value.h);
         });
 
         preview_dirty
     }
 
-    fn scalar_editor<T: Numeric + Copy>(
-        ui: &mut egui::Ui,
-        value: &mut Scalar<T>,
-        salt: impl AsIdSalt,
-    ) -> bool {
-        let mut dirty = false;
+    fn px_cell(ui: &mut egui::Ui, name: &str, value: &mut i32) -> bool {
+        let mut dirty = true;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.label(name);
 
-        let unit = ScalarUnit::of(value);
-        dirty |= match value {
-            Scalar::Px(v) => ui
-                .add(egui::DragValue::new(v).suffix(unit.suffix()))
-                .changed(),
-            Scalar::WPercent(v) | Scalar::HPercent(v) => {
-                let mut raw = v.get();
-                let changed = ui
-                    .add(
-                        egui::DragValue::new(&mut raw)
-                            .speed(0.1)
-                            .suffix(unit.suffix()),
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+
+                dirty |= ui
+                    .add_sized(
+                        size,
+                        egui::DragValue::new(value).suffix(ScalarUnit::Px.suffix()),
                     )
                     .changed();
-                if changed && let Ok(next) = NonNaNFinite::try_from(raw) {
-                    *v = next;
-                    true
-                } else {
-                    false
-                }
-            }
-        };
-
-        ui.label("Unit");
-
-        let mut selected = unit;
-        egui::ComboBox::from_id_salt(salt)
-            .selected_text(selected.label())
-            .show_ui(ui, |ui| {
-                for option in [ScalarUnit::Px, ScalarUnit::WPercent, ScalarUnit::HPercent] {
-                    ui.selectable_value(&mut selected, option, option.label());
-                }
             });
-
-        if selected != unit {
-            let current = match *value {
-                Scalar::Px(v) => v.to_f64(),
-                Scalar::WPercent(v) | Scalar::HPercent(v) => v.get(),
-            };
-            *value = match selected {
-                ScalarUnit::Px => Scalar::Px(T::from_f64(current)),
-                ScalarUnit::WPercent => Scalar::WPercent(finite(current)),
-                ScalarUnit::HPercent => Scalar::HPercent(finite(current)),
-            };
-            dirty = true;
-        }
-
-        dirty
-    }
-
-    fn required_value<T: Numeric + Copy>(
-        ui: &mut egui::Ui,
-        value: &mut Scalar<T>,
-        name: impl Into<WidgetText>,
-        salt: impl AsIdSalt,
-    ) -> bool {
-        let mut dirty = false;
-        ui.horizontal(|ui| {
-            ui.label(name);
-            dirty |= Self::scalar_editor(ui, value, salt);
         });
 
         dirty
     }
 
-    fn optional_value(
+    fn scalar_cell<T: Numeric>(
         ui: &mut egui::Ui,
-        value: &mut Option<Scalar<u32>>,
-        name: impl Into<WidgetText>,
         salt: impl AsIdSalt,
+        name: &str,
+        value: &mut Scalar<T>,
     ) -> bool {
-        let mut dirty = false;
-
+        let mut dirty = true;
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
             ui.label(name);
 
+            let mut unit = ScalarUnit::of(value);
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                egui::ComboBox::from_id_salt(salt)
+                    .width(36.0)
+                    .selected_text(unit.label())
+                    .show_ui(ui, |ui| {
+                        for option in [ScalarUnit::Px, ScalarUnit::WPercent, ScalarUnit::HPercent] {
+                            ui.selectable_value(&mut unit, option, option.label());
+                        }
+                    });
+
+                let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+
+                dirty |= match value {
+                    Scalar::Px(v) => ui
+                        .add_sized(size, egui::DragValue::new(v).suffix(unit.suffix()))
+                        .changed(),
+
+                    Scalar::WPercent(v) | Scalar::HPercent(v) => {
+                        let mut raw = v.get();
+                        let changed = ui
+                            .add_sized(
+                                size,
+                                egui::DragValue::new(&mut raw)
+                                    .speed(0.1)
+                                    .suffix(unit.suffix()),
+                            )
+                            .changed();
+
+                        if changed && let Ok(next) = NonNaNFinite::try_from(raw) {
+                            *v = next;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                };
+            });
+
+            if unit != ScalarUnit::of(value) {
+                let current = match *value {
+                    Scalar::Px(v) => v.to_f64(),
+                    Scalar::WPercent(v) | Scalar::HPercent(v) => v.get(),
+                };
+                *value = match unit {
+                    ScalarUnit::Px => Scalar::Px(T::from_f64(current)),
+                    ScalarUnit::WPercent => Scalar::WPercent(finite(current)),
+                    ScalarUnit::HPercent => Scalar::HPercent(finite(current)),
+                };
+
+                dirty = true;
+            }
+        });
+
+        dirty
+    }
+
+    fn scalar_cell_optional(
+        ui: &mut egui::Ui,
+        salt: impl AsIdSalt,
+        name: &str,
+        value: &mut Option<Scalar<u32>>,
+    ) -> bool {
+        let mut dirty = true;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+
             let mut enabled = value.is_some();
-            let resp = ui.checkbox(&mut enabled, "");
+
+            let resp = ui.checkbox(&mut enabled, name);
 
             if resp.changed() {
                 *value = enabled.then_some(Scalar::Px(100));
                 dirty = true;
             }
 
-            if let Some(v) = value {
-                dirty |= Self::scalar_editor(ui, v, salt);
-            } else {
-                ui.add_enabled(false, egui::DragValue::new(&mut 100));
-                ui.label("Unit");
-                ui.add_enabled_ui(false, |ui| {
+            if let Some(value) = value {
+                let mut unit = ScalarUnit::of(value);
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     egui::ComboBox::from_id_salt(salt)
-                        .selected_text(ScalarUnit::Px.label())
-                        .show_ui(ui, |_| {});
+                        .width(36.0)
+                        .selected_text(unit.label())
+                        .show_ui(ui, |ui| {
+                            for option in
+                                [ScalarUnit::Px, ScalarUnit::WPercent, ScalarUnit::HPercent]
+                            {
+                                ui.selectable_value(&mut unit, option, option.label());
+                            }
+                        });
+
+                    let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+
+                    dirty |= match value {
+                        Scalar::Px(v) => ui
+                            .add_sized(size, egui::DragValue::new(v).suffix(unit.suffix()))
+                            .changed(),
+
+                        Scalar::WPercent(v) | Scalar::HPercent(v) => {
+                            let mut raw = v.get();
+                            let changed = ui
+                                .add_sized(
+                                    size,
+                                    egui::DragValue::new(&mut raw)
+                                        .speed(0.1)
+                                        .suffix(unit.suffix()),
+                                )
+                                .changed();
+
+                            if changed && let Ok(next) = NonNaNFinite::try_from(raw) {
+                                *v = next;
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    };
+                });
+
+                if unit != ScalarUnit::of(value) {
+                    let current = match *value {
+                        Scalar::Px(v) => v.to_f64(),
+                        Scalar::WPercent(v) | Scalar::HPercent(v) => v.get(),
+                    };
+                    *value = match unit {
+                        ScalarUnit::Px => Scalar::Px(u32::from_f64(current)),
+                        ScalarUnit::WPercent => Scalar::WPercent(finite(current)),
+                        ScalarUnit::HPercent => Scalar::HPercent(finite(current)),
+                    };
+
+                    dirty = true;
+                }
+            } else {
+                ui.add_enabled_ui(false, |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt(salt)
+                            .width(36.0)
+                            .selected_text(ScalarUnit::Px.label())
+                            .show_ui(ui, |_| {});
+
+                        let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+
+                        ui.add_sized(
+                            size,
+                            egui::DragValue::new(&mut 0).suffix(ScalarUnit::Px.suffix()),
+                        );
+                    });
                 });
             }
-            resp
         });
 
         dirty
     }
 
+    #[expect(clippy::cast_possible_truncation)]
     fn mirror_keys(
         ui: &mut egui::Ui,
         keys: &mut ColourKeys,
-        pending_colour_pick: &mut Option<((ComponentId, usize), mpsc::Receiver<Option<[u8; 3]>>)>,
-        id: &ComponentId,
+        pending_colour_pick: &mut PendingColourPick,
+        id: ComponentId,
     ) -> bool {
         let mut dirty = false;
 
-        ui.group(|ui| {
-            ui.heading("Colour Keys");
+        let mut to_remove = None;
 
-            let mut to_remove = None;
-
-            egui::ScrollArea::vertical().show_rows(
+        for (index, (key, out, tolerance)) in keys.iter_mut().enumerate() {
+            Self::properties_section(
                 ui,
-                ui.text_style_height(&egui::TextStyle::Body),
-                keys.len(),
-                |ui, row_range| {
-                    for index in row_range {
-                        let Some((key, out, tolerance)) = keys.get_mut(index) else {
-                            break;
-                        };
-
-                        ui.horizontal(|ui| {
-                            if ui.add_enabled(pending_colour_pick.is_none(), egui::Button::new("Remove").small()).clicked() {
-                                to_remove = Some(index);
-                                dirty = true;
-                            }
-
+                format!("Colour Key {}", index + 1),
+                (index, "group"),
+                |ui| {
+                    Self::properties_section(ui, "Match Colour", (index, "from"), |ui| {
+                        Self::property(ui, "Match Colour", |ui| {
                             let mut rgb = [key.r, key.g, key.b];
+                            // ui.spacing_mut().interact_size.x = ui.available_width();
 
-                            ui.label("From");
-                            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                            ui.columns(2, |cols| {
+                            let w = cols[0].available_width();
+                            cols[0].spacing_mut().interact_size.x = w;
+
+                            if cols[0].color_edit_button_srgb(&mut rgb).changed() {
                                 *key = HexColor::rgb(rgb[0], rgb[1], rgb[2]);
                                 dirty = true;
                             }
 
-                            if ui
-                                .add_enabled(
-                                    pending_colour_pick.is_none(),
-                                    egui::Button::new("Pick").small(),
-                                )
-                                .clicked()
-                            {
-                                let (tx, rx) = mpsc::channel();
+                            let size = egui::vec2(cols[1].available_width(), cols[1].spacing().interact_size.y);
 
-                                *pending_colour_pick = Some(((*id, index), rx));
+                                if cols[1]
+                                    .add_enabled_ui(
+                                        pending_colour_pick.is_none(),
+                                        |ui| ui.add_sized(size, egui::Button::new("Pick").small()),
+                                    ).inner
+                                    .clicked()
+                                {
+                                    let (tx, rx) = mpsc::channel();
 
-                                std::thread::spawn(move || {
-                                    let colour: ashpd::Result<[u8; 3]> =
-                                        pollster::block_on(async {
-                                            let c = ashpd::desktop::Color::pick()
-                                                .send()
-                                                .await?
-                                                .response()?;
+                                    *pending_colour_pick = Some(((id, index), rx));
 
-                                            Ok([c.red(), c.green(), c.blue()]
-                                                .map(|v| (v * 255.0).round() as u8))
-                                        })
-                                        .inspect_err(|err| error!(?err, addr = ?std::env::var("DBUS_SESSION_BUS_ADDRESS"), "failed to pick colour"));
+                                    std::thread::spawn(move || {
+                                        let colour: ashpd::Result<[u8; 3]> =
+                                            pollster::block_on(async {
+                                                let c = ashpd::desktop::Color::pick()
+                                                    .send()
+                                                    .await?
+                                                    .response()?;
 
-                                    let _ = tx.send(colour.ok());
-                                });
-                            }
+                                                Ok([c.red(), c.green(), c.blue()]
+                                                    .map(|v| (v * 255.0).round() as u8))
+                                            })
+                                            .inspect_err(|err| error!(?err, addr = ?std::env::var("DBUS_SESSION_BUS_ADDRESS"), "failed to pick colour"));
 
-                            ui.label("Tolerance");
+                                        let _ = tx.send(colour.ok());
+                                    });
+                                }
+                        });
+                        });
+
+                        Self::property(ui, "Tolerance", |ui| {
+                            let value_box =
+                                ui.spacing().interact_size.x + ui.spacing().item_spacing.x;
+                            ui.spacing_mut().slider_width = ui.available_width() - value_box;
+
                             dirty |= ui.add(egui::Slider::new(tolerance, 0..=255)).changed();
+                        });
+                    });
 
-                            let mut out_enabled = out.is_some();
+                    Self::properties_section(ui, "Replacement", (index, "replace"), |ui| {
+                        let mut out_enabled = out.is_some();
 
-                            if ui.checkbox(&mut out_enabled, "Replace Colour").changed() {
-                                *out = out_enabled.then_some(HexColor::BLACK);
-                                dirty = true;
-                            }
+                        if Self::property(ui, "Visible", |ui| {
+                            ui.checkbox(&mut out_enabled, "Visible")
+                        })
+                        .changed()
+                        {
+                            *out = out_enabled.then_some(HexColor::BLACK);
+                            dirty = true;
+                        }
 
+                        Self::property(ui, "Colour", |ui| {
+                            ui.spacing_mut().interact_size.x = ui.available_width();
                             ui.add_enabled_ui(out_enabled, |ui| {
                                 if let Some(out) = out {
                                     let mut rgba = [out.r, out.g, out.b, out.a];
@@ -946,26 +1114,45 @@ impl VisualEditor {
                                 }
                             });
                         });
+                    });
+
+                    let remove_button_size =
+                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                    if ui
+                        .add_enabled_ui(pending_colour_pick.is_none(), |ui| {
+                            ui.add_sized(
+                                remove_button_size,
+                                egui::Button::new(format!("Remove Colour Key {}", index + 1))
+                                    .small(),
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        to_remove = Some(index);
+                        dirty = true;
                     }
                 },
             );
+        }
 
-            if let Some(index) = to_remove {
-                keys.remove(index);
+        if let Some(index) = to_remove {
+            keys.remove(index);
+        }
+
+        ui.add_enabled_ui(keys.len() < COLOUR_KEY_MAX_MAPS, |ui| {
+            let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+
+            if ui
+                .add_sized(size, egui::Button::new("Add Colour Key"))
+                .on_disabled_hover_text(format!(
+                    "You may only have {COLOUR_KEY_MAX_MAPS} colour keys in a single mirror."
+                ))
+                .clicked()
+            {
+                keys.push((HexColor::RED, None, COLOUR_KEY_DEFAULT_TOLERANCE));
+                dirty = true;
             }
-
-            ui.add_enabled_ui(keys.len() < COLOUR_KEY_MAX_MAPS, |ui| {
-                if ui
-                    .button("Add Colour Key")
-                    .on_disabled_hover_text(format!(
-                        "You may only have {COLOUR_KEY_MAX_MAPS} colour keys in a single mirror."
-                    ))
-                    .clicked()
-                {
-                    keys.push((HexColor::RED, None, COLOUR_KEY_DEFAULT_TOLERANCE));
-                    dirty = true;
-                }
-            });
         });
 
         dirty
