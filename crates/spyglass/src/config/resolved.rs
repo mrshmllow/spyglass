@@ -7,8 +7,8 @@ use std::{
 
 use backend_kdl::schema::{
     ActionStatement, AnchorPosition, ColourKeys, Component, ComponentId, ConfigDoc, CursorConfig,
-    Input, LayerId, LayerProps, MAXIMUM_RESOLUTION_PX, NonNaNFinite, Position, Resolution, Scalar,
-    State, TextSpan, Theme, WindowRule,
+    Input, LayerId, LayerProps, MAXIMUM_RESOLUTION_PX, Mirror, NonNaNFinite, Position, Resolution,
+    Scalar, State, TextSpan, Theme, WindowRule,
 };
 use smithay::utils::{Physical, Point, Rectangle, Size};
 
@@ -374,6 +374,41 @@ fn resolve_window_states(
     window_states
 }
 
+pub fn resolve_mirror_rects(
+    mirror: &Mirror,
+    guest_size: Size<i32, Physical>,
+    canvas_size: Size<i32, Physical>,
+) -> (Rectangle<i32, Physical>, Rectangle<i32, Physical>) {
+    let src_size = Size::new(
+        saturate_i32(resolve_scalar(mirror.src.w, guest_size)),
+        saturate_i32(resolve_scalar(mirror.src.h, guest_size)),
+    );
+    let src_offset = Point::new(
+        resolve_offset(mirror.src.x, guest_size),
+        resolve_offset(mirror.src.y, guest_size),
+    );
+    let src = resolve_rect(mirror.src.anchor, src_offset, src_size, guest_size);
+
+    let dst_w = mirror.dst.w.map_or(src.size.w, |val| {
+        saturate_i32(resolve_scalar(val, canvas_size))
+    });
+    let dst_h = mirror.dst.h.map_or(src.size.h, |val| {
+        saturate_i32(resolve_scalar(val, canvas_size))
+    });
+    let dst_offset = Point::new(
+        resolve_offset(mirror.dst.x, canvas_size),
+        resolve_offset(mirror.dst.y, canvas_size),
+    );
+    let dst = resolve_rect(
+        mirror.dst.anchor,
+        dst_offset,
+        Size::new(dst_w, dst_h),
+        canvas_size,
+    );
+
+    (src, dst)
+}
+
 fn resolve_objects(
     compiled: &ConfigDoc,
     layers: &[&LayerProps],
@@ -421,32 +456,7 @@ fn resolve_objects(
                 });
             }
             Some(Component::Mirror(mirror)) => {
-                let src_size = Size::new(
-                    saturate_i32(resolve_scalar(mirror.src.w, guest_size)),
-                    saturate_i32(resolve_scalar(mirror.src.h, guest_size)),
-                );
-                let src_offset = Point::new(
-                    resolve_offset(mirror.src.x, guest_size),
-                    resolve_offset(mirror.src.y, guest_size),
-                );
-                let src = resolve_rect(mirror.src.anchor, src_offset, src_size, guest_size);
-
-                let dst_w = mirror.dst.w.map_or(src.size.w, |val| {
-                    saturate_i32(resolve_scalar(val, canvas_size))
-                });
-                let dst_h = mirror.dst.h.map_or(src.size.h, |val| {
-                    saturate_i32(resolve_scalar(val, canvas_size))
-                });
-                let dst_offset = Point::new(
-                    resolve_offset(mirror.dst.x, canvas_size),
-                    resolve_offset(mirror.dst.y, canvas_size),
-                );
-                let dst = resolve_rect(
-                    mirror.dst.anchor,
-                    dst_offset,
-                    Size::new(dst_w, dst_h),
-                    canvas_size,
-                );
+                let (src, dst) = resolve_mirror_rects(mirror, guest_size, canvas_size);
 
                 objects.push(SceneObject::Mirror {
                     depth: mirror.depth,

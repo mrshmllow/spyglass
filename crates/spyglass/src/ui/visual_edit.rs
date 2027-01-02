@@ -1,6 +1,6 @@
 use egui::{
-    Align, Align2, Color32, FontId, Frame, Label, Layout, Rect, RichText, Sense, Stroke, UiBuilder,
-    vec2,
+    Align, Align2, Color32, FontId, Frame, Label, Layout, Pos2, Rect, RichText, Sense, Stroke,
+    StrokeKind, UiBuilder, Vec2, vec2,
 };
 use egui_extras::{Column, TableBuilder};
 use hex_color::HexColor;
@@ -22,9 +22,13 @@ use backend_kdl::{
 use egui::{AsIdSalt, WidgetText, emath::Numeric};
 
 use regex::Regex;
-use smithay::utils::{Physical, Size};
+use smithay::utils::{Physical, Rectangle, Size};
 
-use crate::{config::ConfigEngine, ui::about::About};
+use crate::{
+    compositor::fit::Fit,
+    config::{ConfigEngine, resolved::resolve_mirror_rects},
+    ui::about::About,
+};
 
 pub struct ConfigDraft {
     _baseline: ConfigDoc,
@@ -100,7 +104,7 @@ impl VisualEditor {
         config.preview(draft.current.clone(), draft.selected_layer_id());
     }
 
-    #[expect(clippy::cast_precision_loss)]
+    #[expect(clippy::cast_possible_truncation)]
     pub fn draw(
         &mut self,
         ui: &mut egui::Ui,
@@ -113,47 +117,8 @@ impl VisualEditor {
 
         let mut preview_dirty = false;
 
-        if let Some((target_id, rx)) = &self.pending_file_pick {
-            match rx.try_recv() {
-                Ok(Some(path)) => {
-                    let target_id = *target_id;
-                    self.pending_file_pick = None;
-                    if let Some(Component::Image(image)) =
-                        draft.current.components.get_mut(target_id.0)
-                    {
-                        image.path = path;
-                        preview_dirty = true;
-                    }
-                }
-                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending_file_pick = None;
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-
-        if let Some(((target_id, key_index), rx)) = &self.pending_colour_pick {
-            let key_index = *key_index;
-
-            match rx.try_recv() {
-                Ok(Some(colour)) => {
-                    let target_id = *target_id;
-                    self.pending_colour_pick = None;
-
-                    if let Some(Component::Mirror(mirror)) =
-                        draft.current.components.get_mut(target_id.0)
-                        && let Some((key, ..)) = mirror.colour_keys.get_mut(key_index)
-                    {
-                        *key = HexColor::rgb(colour[0], colour[1], colour[2]);
-                        preview_dirty = true;
-                    }
-                }
-                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending_colour_pick = None;
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
+        Self::consume_file_pending_pick(draft, &mut self.pending_file_pick);
+        Self::consume_pending_colour_pick(draft, &mut self.pending_colour_pick);
 
         let mut debug_toggled = None;
 
@@ -224,14 +189,21 @@ impl VisualEditor {
 
         egui::CentralPanel::default().show(ui, |ui| {
             let available = ui.available_rect_before_wrap();
-            let canvas_size = egui::vec2(preview.1.w as f32, preview.1.h as f32);
+
+            let canvas_size = preview.1.to_f64();
+            let canvas_size = egui::vec2(canvas_size.w as f32, canvas_size.h as f32);
+
             let scale = (available.width() / canvas_size.x)
                 .min(available.height() / canvas_size.y)
-                .min(1.0); // matches shrink_to_fit(); drop .min(1.0) to allow upscaling
+                .min(1.0);
+
             let preview_rect =
                 egui::Rect::from_center_size(available.center(), canvas_size * scale);
+
             egui::Image::new(egui::load::SizedTexture::new(preview.0, canvas_size))
                 .paint_at(ui, preview_rect);
+
+            Self::component_rect_overlay(ui, draft, preview.1, preview_rect, config);
         });
 
         if let Some(enabled) = debug_toggled {
@@ -243,6 +215,121 @@ impl VisualEditor {
             }
         } else {
             EditorOutcome::Continue
+        }
+    }
+
+    fn consume_file_pending_pick(
+        draft: &mut ConfigDraft,
+        pending_file_pick: &mut Option<(ComponentId, mpsc::Receiver<Option<PathBuf>>)>,
+    ) -> bool {
+        let mut preview_dirty = false;
+        if let Some((target_id, rx)) = &pending_file_pick {
+            match rx.try_recv() {
+                Ok(Some(path)) => {
+                    let target_id = *target_id;
+                    *pending_file_pick = None;
+                    if let Some(Component::Image(image)) =
+                        draft.current.components.get_mut(target_id.0)
+                    {
+                        image.path = path;
+                        preview_dirty = true;
+                    }
+                }
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                    *pending_file_pick = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        preview_dirty
+    }
+
+    fn consume_pending_colour_pick(
+        draft: &mut ConfigDraft,
+        pending_colour_pick: &mut PendingColourPick,
+    ) -> bool {
+        let mut preview_dirty = false;
+        if let Some(((target_id, key_index), rx)) = pending_colour_pick {
+            let key_index = *key_index;
+
+            match rx.try_recv() {
+                Ok(Some(colour)) => {
+                    let target_id = *target_id;
+                    *pending_colour_pick = None;
+
+                    if let Some(Component::Mirror(mirror)) =
+                        draft.current.components.get_mut(target_id.0)
+                        && let Some((key, ..)) = mirror.colour_keys.get_mut(key_index)
+                    {
+                        *key = HexColor::rgb(colour[0], colour[1], colour[2]);
+                        preview_dirty = true;
+                    }
+                }
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                    *pending_colour_pick = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        preview_dirty
+    }
+
+    fn component_rect_overlay(
+        ui: &egui::Ui,
+        draft: &ConfigDraft,
+        host_size: Size<i32, Physical>,
+        preview_rect: Rect,
+        config: &ConfigEngine,
+    ) {
+        if host_size.w <= 0 || host_size.h <= 0 {
+            return;
+        }
+
+        let Some(id) = draft.selected_component else {
+            return;
+        };
+
+        let selected = &draft.current.components[id.0];
+        let guest_size = config.get_resolution_override().unwrap_or(host_size);
+
+        if let Component::Mirror(mirror) = selected {
+            let (src, dst) = resolve_mirror_rects(mirror, guest_size, host_size);
+
+            let canvas_rect = rect_from_size(host_size);
+
+            let canvas_to_preview = egui::emath::RectTransform::from_to(canvas_rect, preview_rect);
+
+            let guest_origin = Fit::centred(host_size, guest_size).dst.loc;
+            let src_in_canvas = smithay::utils::Rectangle::new(src.loc + guest_origin, src.size);
+
+            let src = canvas_to_preview.transform_rect(smithay_to_egui(src_in_canvas));
+            let dst = canvas_to_preview.transform_rect(smithay_to_egui(dst));
+
+            let src_points = [
+                src.left_top(),
+                src.right_top(),
+                src.right_bottom(),
+                src.left_bottom(),
+                src.left_top(),
+            ];
+
+            ui.painter().extend(egui::Shape::dashed_line(
+                &src_points,
+                Stroke::new(1.0, Color32::BLUE),
+                10.0,
+                4.0,
+            ));
+
+            let painter = ui.painter_at(preview_rect);
+
+            painter.rect_stroke(
+                dst,
+                0.0,
+                Stroke::new(1.0, Color32::ORANGE),
+                StrokeKind::Inside,
+            );
         }
     }
 
@@ -1039,7 +1126,6 @@ impl VisualEditor {
         dirty
     }
 
-    #[expect(clippy::cast_possible_truncation)]
     fn mirror_keys(
         ui: &mut egui::Ui,
         keys: &mut ColourKeys,
@@ -1089,6 +1175,7 @@ impl VisualEditor {
                                                     .await?
                                                     .response()?;
 
+                                                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                                                 Ok([c.red(), c.green(), c.blue()]
                                                     .map(|v| (v * 255.0).round() as u8))
                                             })
@@ -1200,4 +1287,21 @@ impl ScalarUnit {
 
 fn finite(v: f64) -> NonNaNFinite {
     NonNaNFinite::try_from(v).unwrap_or_else(|_| NonNaNFinite::try_from(0.0).unwrap())
+}
+
+#[expect(clippy::cast_possible_truncation)]
+fn smithay_to_egui<K>(rect: Rectangle<i32, K>) -> Rect {
+    let rect = rect.to_f64();
+
+    Rect::from_min_size(
+        Pos2::new(rect.loc.x as f32, rect.loc.y as f32),
+        Vec2::new(rect.size.w as f32, rect.size.h as f32),
+    )
+}
+
+#[expect(clippy::cast_possible_truncation)]
+fn rect_from_size<K>(size: Size<i32, K>) -> Rect {
+    let size = size.to_f64();
+
+    Rect::from_min_size(Pos2::ZERO, vec2(size.w as f32, size.h as f32))
 }
